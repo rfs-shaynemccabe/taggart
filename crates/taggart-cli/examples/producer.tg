@@ -1,0 +1,7 @@
+; A producer on the react hook: it gets every PROVIDES write, and may
+; propose empirical REQUIRES claims under its own name.
+producer:echo MUST IS Producer
+  HAS hook: react
+  HAS matches: `writes using PROVIDES`
+  HAS implementation: `@example/echo@1.0.0#echo@sha256:ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12`
+REQUIRES MUST ASSERTED-BY producer:echo @modality:empirical

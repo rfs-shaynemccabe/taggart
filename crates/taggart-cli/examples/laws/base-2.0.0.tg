@@ -1,0 +1,7 @@
+; test-laws 2.0.0: it supersedes 1.1.0, but now rejects IMPLEMENTS.
+law/base MUST IS Law
+  HAS hook: admit
+  HAS stratum: 3
+  HAS matches: `writes using IMPLEMENTS`
+  HAS implementation: `@taggart/test-laws@2.0.0#law/test-base@sha256:{{test-laws@2.0.0}}`
+  HAS supersedes: `sha256:{{test-laws@1.1.0}}`

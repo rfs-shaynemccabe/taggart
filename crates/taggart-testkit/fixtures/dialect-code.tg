@@ -1,0 +1,51 @@
+; dialect/code: the fixture dialect, a slimmed README 4.4. Installed by the
+; store owner after genesis, through grammar/claim and the full pipeline.
+
+dialect/code MUST IS Dialect
+  HAS gloss: "Modules, capabilities, and the dependencies between them"
+
+Module MUST IS Type
+Class MUST IS Type
+Interface MUST IS Type
+Capability MUST IS Type
+HiddenDependency MUST IS Type
+  EXTENDS Finding
+
+IMPLEMENTS MUST IS Relation
+  HAS gloss: "S fulfils the contract of interface O"
+  RANGE Interface
+REQUIRES MUST IS Relation
+  HAS gloss: "Module S needs capability O"
+  DOMAIN Module
+  RANGE Capability
+PROVIDES MUST IS Relation
+  HAS gloss: "Module S offers capability O"
+  DOMAIN Module
+  RANGE Capability
+DEPENDS-ON MUST IS Relation
+  HAS gloss: "Module S needs something module O provides"
+  DOMAIN Module
+  RANGE Module
+NEEDS MUST ALIAS REQUIRES
+
+extractor:lsp MUST IS Extractor
+  HAS implementation: `file://./extractors/lsp@sha256:2222222222222222222222222222222222222222222222222222222222222222`
+  HAS anchor: artifact
+  EMITS IS, REQUIRES, PROVIDES, IMPLEMENTS
+extractor:other MUST IS Extractor
+  HAS implementation: `file://./extractors/other@sha256:3333333333333333333333333333333333333333333333333333333333333333`
+  HAS anchor: artifact
+  EMITS DEPENDS-ON
+agent:bob MUST IS Agent
+agent:eve MUST IS Agent
+
+IS MUST ASSERTED-BY extractor:lsp @modality:observed
+REQUIRES MUST ASSERTED-BY extractor:lsp @modality:observed
+PROVIDES MUST ASSERTED-BY extractor:lsp @modality:observed
+IMPLEMENTS MUST ASSERTED-BY extractor:lsp @modality:observed
+REQUIRES MUST ASSERTED-BY Agent @modality:empirical
+
+rule/satisfaction MUST IS Rule
+  HAS rule: `?a ?m REQUIRES ?c, ?b ?n PROVIDES ?c => ?a max(?m, ?n) DEPENDS-ON ?b`
+rule/hidden-dependency MUST IS Rule
+  HAS rule: `?a LIKELY REQUIRES ?c UNLESS ?a REQUIRES ?c => Finding(?a, ?c) LIKELY IS HiddenDependency`

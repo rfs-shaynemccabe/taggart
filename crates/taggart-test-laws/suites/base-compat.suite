@@ -1,0 +1,13 @@
+; What law/test-dependent needs from law/base: it lets `IMPLEMENTS` through.
+; The dependent ships this suite and requires `law/base passes` it.
+suite law/base
+
+case the base lets implementations through
+  write agent:bob
+    mod:a LIKELY IMPLEMENTS iface:x
+  expect pass
+
+case the base lets other writes through
+  write agent:bob
+    mod:a LIKELY REQUIRES cap:x
+  expect pass

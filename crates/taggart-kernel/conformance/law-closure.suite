@@ -1,0 +1,102 @@
+; law/closure: a term is in the bundle if and only if the core or a root law
+; reads it. Reading starts at the laws, the hooks, and the engine sources (the
+; bundle's rules), and follows what each read node's declarations name. `HAS reads: `terms: ...`` names what no
+; declaration does; glosses read nothing.
+suite law/closure
+  given
+    user:owner MUST OWNS store
+
+case a bundle whose every term is read
+  bundle
+    Type MUST IS Type
+    Relation MUST IS Type
+    Attribute MUST IS Type
+    ContextKey MUST IS Type
+    Law MUST IS Type
+    Hook MUST IS Type
+    IS MUST IS Relation
+    hook MUST IS Attribute
+    reads MUST IS Attribute
+    kernel MUST IS ContextKey
+    admit MUST IS Hook
+    law/w MUST IS Law
+      HAS hook: admit
+      HAS reads: `terms: Widget`
+    Widget MUST IS Type
+  expect pass
+
+case a term nothing reads belongs in a dialect
+  bundle
+    Type MUST IS Type
+    Law MUST IS Type
+    ContextKey MUST IS Type
+    Attribute MUST IS Type
+    Relation MUST IS Type
+    IS MUST IS Relation
+    gloss MUST IS Attribute
+    kernel MUST IS ContextKey
+    law/w MUST IS Law
+      HAS gloss: "Mentions Gizmo, which a gloss does not read"
+    Gizmo MUST IS Type
+  expect reject `declared but never read (move to a dialect or plug-in): Gizmo`
+
+case a term read but not declared
+  bundle
+    Type MUST IS Type
+    Law MUST IS Type
+    ContextKey MUST IS Type
+    Attribute MUST IS Type
+    Relation MUST IS Type
+    IS MUST IS Relation
+    reads MUST IS Attribute
+    kernel MUST IS ContextKey
+    law/w MUST IS Law
+      HAS reads: `terms: Sprocket`
+  expect reject `read but never declared (the kernel is incomplete): Sprocket`
+
+case a declared term inside a literal is read
+  bundle
+    Type MUST IS Type
+    Law MUST IS Type
+    ContextKey MUST IS Type
+    Attribute MUST IS Type
+    Relation MUST IS Type
+    IS MUST IS Relation
+    input MUST IS Attribute
+    kernel MUST IS ContextKey
+    law/w MUST IS Law
+      HAS input: `a Widget and its parts`
+    Widget MUST IS Type
+  expect pass
+
+case what an engine source writes is read by the core
+  bundle
+    Type MUST IS Type
+    Rule MUST IS Type
+    ContextKey MUST IS Type
+    Attribute MUST IS Type
+    Relation MUST IS Type
+    IS MUST IS Relation
+    reads MUST IS Attribute
+    kernel MUST IS ContextKey
+    engine:stamp MUST IS Rule
+      HAS reads: `terms: STAMPED`
+    STAMPED MUST IS Relation
+  expect pass
+
+case every instance of a type
+  bundle
+    Type MUST IS Type
+    Law MUST IS Type
+    ContextKey MUST IS Type
+    Attribute MUST IS Type
+    Relation MUST IS Type
+    IS MUST IS Relation
+    reads MUST IS Attribute
+    kernel MUST IS ContextKey
+    law/w MUST IS Law
+      HAS reads: `terms: instances(Colour)`
+    Colour MUST IS Type
+    red MUST IS Colour
+    blue MUST IS Colour
+  expect pass

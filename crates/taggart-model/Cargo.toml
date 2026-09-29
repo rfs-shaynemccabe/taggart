@@ -1,0 +1,13 @@
+[package]
+name = "taggart-model"
+description = "Core Taggart types, canonical encoding, and claim-key digests. Compiles for the host and for wasm32-unknown-unknown."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+sha2 = { version = "0.11", default-features = false }
+hex = { version = "0.4", default-features = false, features = ["alloc"] }

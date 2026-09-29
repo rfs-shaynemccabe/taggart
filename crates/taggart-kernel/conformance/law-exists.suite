@@ -1,0 +1,44 @@
+; law/exists: a claim about a node needs the node's existence claim.
+suite law/exists
+  given
+    user:owner MUST OWNS store
+    Module MUST IS Type
+    Capability MUST IS Type
+    PROVIDES MUST IS Relation
+    mod:a MUST IS Module
+    cap:x MUST IS Capability
+
+case a claim about existing nodes passes
+  write user:owner
+    mod:a MUST PROVIDES cap:x
+  expect pass
+
+case a claim about a node that does not exist is refused
+  write user:owner
+    mod:b MUST PROVIDES cap:x
+  expect reject `mod:b does not exist`
+
+case the object must exist too
+  write user:owner
+    mod:a MUST PROVIDES cap:y
+  expect reject `cap:y does not exist`
+
+case an IS introduces its subject but needs its type
+  write user:owner
+    cap:z MUST IS Nonsense
+  expect reject `Nonsense does not exist`
+
+case an IS of a declared type passes
+  write user:owner
+    cap:z MUST IS Capability
+  expect pass
+
+case attribute values are not nodes
+  write user:owner
+    mod:a MUST HAS gloss: "a module"
+  expect pass
+
+case a retraction passes
+  write user:owner retract
+    mod:b MUST PROVIDES cap:y
+  expect pass

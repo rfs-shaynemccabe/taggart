@@ -1,0 +1,31 @@
+[package]
+name = "taggart-embed"
+description = "Text embeddings for Taggart: bge-small-en-v1.5 on candle, pinned by sha256 in model.lock and fetched once."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["model"]
+# The candle model. Without it the crate only fetches and installs the pinned
+# files, which is all the build tooling needs.
+model = ["dep:candle-core", "dep:candle-nn", "dep:candle-transformers", "dep:tokenizers", "dep:serde_json"]
+
+[dependencies]
+taggart-ports = { workspace = true }
+anyhow = "1"
+sha2 = "0.11"
+hex = "0.4"
+ureq = { version = "3", features = ["platform-verifier"] }
+candle-core = { version = "0.11", optional = true }
+candle-nn = { version = "0.11", optional = true }
+candle-transformers = { version = "0.11", optional = true }
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"], optional = true }
+serde_json = { version = "1", optional = true }
+
+# Apple's BLAS: without it a file takes about half a second to embed.
+[target.'cfg(target_os = "macos")'.dependencies]
+candle-core = { version = "0.11", optional = true, features = ["accelerate"] }
+candle-nn = { version = "0.11", optional = true, features = ["accelerate"] }
+candle-transformers = { version = "0.11", optional = true, features = ["accelerate"] }

@@ -1,0 +1,2 @@
+?k LIKELY IS Cluster, ?g LIKELY IN ?k, ?k LIKELY HAS cohesion: ?c, ?c > 0.7
+  => integrate(recipe/domain, Domain[?k], ?g)

@@ -1,0 +1,18 @@
+[package]
+name = "taggart-inference-producer"
+description = "producer:inference: a process source that refreshes derived nodes by prompting the AI Platform Inference-Server's /v1/prompt endpoint."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "taggart-inference"
+path = "src/main.rs"
+
+[dependencies]
+taggart-source-sdk = { workspace = true }
+taggart-syntax = { workspace = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3", features = ["json", "platform-verifier"] }

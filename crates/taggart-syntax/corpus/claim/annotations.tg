@@ -1,0 +1,8 @@
+mod:payments LIKELY REQUIRES cap:ledger @ 80% #suggested
+mod:payments REQUIRES cap:ledger @kernel:dialect/code @scope:repo:payments
+agent:bob LIKELY INVESTIGATES test:flaky @82.5%
+#suggested MUST IS tag
+$flaky: test:checkout LIKELY HAS flake-rate: 0.2
+mod:checkout VIOLATES $(PaymentAdapter MUST IMPLEMENTS iface:IdempotentClient)
+mod:checkout SATISFIES $sha256:0f3a9c
+mod:checkout NOT VIOLATES $flaky @rev:8f3a

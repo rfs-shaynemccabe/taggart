@@ -1,0 +1,42 @@
+; grammar/claim: claim text into model claims, one per statement.
+suite grammar/claim
+
+case a block is one claim per statement
+  parse
+    mod:a MUST IS Module
+      HAS gloss: "a module"
+      PROVIDES cap:x
+  expect claims 3
+
+case claims print back canonically
+  parse
+    mod:a LIKELY REQUIRES cap:x @ 80%
+    mod:a NOT PROVIDES cap:y
+  expect canonical
+    mod:a LIKELY REQUIRES cap:x @ 80%
+    mod:a NOT PROVIDES cap:y
+
+case text that does not parse is an error
+  parse
+    mod:a MUST
+  expect error
+
+case a final ** names the subtree scope of its directory
+  parse
+    path:web/** MUST-NOT REQUIRES path:db/**
+  expect canonical
+    path:web/ MUST-NOT REQUIRES path:db/
+
+case a wildcard anywhere else is an error
+  parse
+    path:web/*.rs MUST IS File
+  expect error
+
+case a ** before the last segment is an error
+  parse
+    path:web/**/api MUST IS Directory
+  expect error
+
+case empty text is no claims
+  parse
+  expect claims 0

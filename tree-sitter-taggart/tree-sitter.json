@@ -1,0 +1,17 @@
+{
+  "grammars": [
+    {
+      "name": "taggart",
+      "camelcase": "Taggart",
+      "scope": "source.taggart",
+      "path": ".",
+      "file-types": ["tg"]
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "UNLICENSED",
+    "description": "Generated from the Taggart pest grammar by cargo xtask gen-tree-sitter"
+  },
+  "bindings": { "c": false, "go": false, "node": false, "python": false, "rust": false, "swift": false }
+}

@@ -1,0 +1,32 @@
+; The code dialect: modules REQUIRE and PROVIDE capabilities, and a rule
+; derives DEPENDS-ON between them.
+:install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
+
+; The text extractor runs a real artifact: claim-text, which reads each
+; revision's content as the claims it finds.
+:install dialect/text sources/text.tg
+
+cap:x MUST IS Capability
+cap:y MUST IS Capability
+
+:observe mod:a
+  mod:a IS Module
+  mod:a REQUIRES cap:x
+
+:observe mod:b
+  mod:b IS Module
+  mod:b PROVIDES cap:x
+
+:find mod:a DEPENDS-ON mod:b
+:why %1
+
+; A source retracts what it asserted; the derivation goes with it.
+:as extractor:text
+:retract mod:b PROVIDES cap:x
+:find mod:a DEPENDS-ON mod:b
+
+; Writes the laws refuse come back with the law and why.
+:as agent:eve
+mod:a MUST REQUIRES cap:y
+mod:a LIKELY REQUIRES cap:y
+:? ?f LIKELY IS HiddenDependency

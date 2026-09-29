@@ -1,0 +1,129 @@
+; law/normative-write: a norm's author MUST OWNS a scope containing the
+; norm's scope, as of the write. Ownership inherits down PART-OF, store is
+; above every scope, and a member acts for its group. A negative norm is
+; about both ends and splits into one part per end.
+suite law/normative-write
+  given
+    user:owner MUST OWNS store
+    Directory MUST IS Type
+    Directory MUST EXTENDS Scope
+    path:web/ MUST IS Directory
+    path:web/checkout/ MUST IS Directory
+    path:web/checkout/ MUST PART-OF path:web/
+    path:db/ MUST IS Directory
+    group:web MUST IS Principal
+    group:web MUST OWNS path:web/
+    user:alice MUST IS Principal
+    user:alice MUST PART-OF group:web
+    user:mallory MUST IS Principal
+    agent:bob MUST IS Agent
+
+case the store owner writes norms about any scope
+  write user:owner
+    path:db/ MUST REQUIRES cap:x
+  expect pass
+
+case an owner writes norms about its scope
+  write group:web
+    path:web/ MUST REQUIRES cap:x
+  expect pass
+
+case ownership inherits down PART-OF
+  write group:web
+    path:web/checkout/ MUST REQUIRES cap:x
+  expect pass
+
+case a member acts for its group
+  write user:alice
+    path:web/checkout/ SHOULD REQUIRES cap:x
+  expect pass
+
+case ownership does not reach a sibling scope
+  write group:web
+    path:db/ MUST REQUIRES cap:x
+  expect reject `group:web does not own path:db/`
+
+case ownership does not reach up
+  given
+    path:web/checkout/ MUST IS Directory
+    user:carol MUST IS Principal
+    user:carol MUST OWNS path:web/checkout/
+  write user:carol
+    path:web/ MUST REQUIRES cap:x
+  expect reject `user:carol does not own path:web/`
+
+case a connector acts for its principal
+  given
+    connector:review MUST IS Connector
+      HAS acts-for: group:web
+  write connector:review
+    path:web/checkout/ MUST REQUIRES cap:x
+  expect pass
+
+case a connector has no authority its principal lacks
+  given
+    connector:review MUST IS Connector
+      HAS acts-for: group:web
+  write connector:review
+    path:db/ MUST REQUIRES cap:x
+  expect reject `connector:review does not own path:db/`
+
+case a subtree scope is its directory's scope node
+  write group:web
+    path:web/** MUST REQUIRES cap:x
+  expect pass
+
+case an agent without authority is demoted to a suggestion
+  write agent:bob
+    path:web/ MUST REQUIRES cap:x
+  expect demote suggested
+
+case anyone else without authority is refused
+  write user:mallory
+    path:web/ MUST REQUIRES cap:x
+  expect reject `user:mallory does not own path:web/`
+
+case a negative norm needs authority over both ends
+  write group:web
+    path:web/** MUST-NOT REQUIRES path:db/**
+  expect reject `group:web does not own path:db/`
+
+case a negative norm between owned scopes passes
+  write user:owner
+    path:web/** MUST-NOT REQUIRES path:db/**
+  expect pass
+
+case a positive norm is about its subject only
+  write group:web
+    path:web/** MUST REQUIRES path:db/**
+  expect pass
+
+case an owner assigns ownership below its scope
+  write group:web
+    user:alice MUST OWNS path:web/checkout/
+  expect pass
+
+case assigning ownership outside the owner's scope is refused
+  write group:web
+    user:alice MUST OWNS path:db/
+  expect reject `group:web does not own path:db/`
+
+case an acceptance is about the accepted node
+  write user:alice
+    user:alice MUST ACCEPTS path:web/checkout/ @rev:r2
+  expect pass
+
+case accepting a node outside one's scope is refused
+  write user:alice
+    user:alice MUST ACCEPTS path:db/ @rev:r2
+  expect reject `user:alice does not own path:db/`
+
+case an epistemic claim is not a norm
+  write agent:bob
+    path:db/ LIKELY REQUIRES cap:x
+  expect pass
+
+case a retraction passes
+  write user:mallory retract
+    path:web/ MUST REQUIRES cap:x
+  expect pass

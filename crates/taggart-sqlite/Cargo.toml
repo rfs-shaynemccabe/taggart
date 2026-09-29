@@ -1,0 +1,17 @@
+[package]
+name = "taggart-sqlite"
+description = "The SQLite backend: every engine port on one WAL-mode file, with sqlite-vec for the vector index."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+taggart-model = { workspace = true }
+taggart-ports = { workspace = true }
+rusqlite = { version = "0.37", features = ["bundled"] }
+sqlite-vec = "0.1.6"
+serde = "1"
+
+[dev-dependencies]
+tempfile = "3"

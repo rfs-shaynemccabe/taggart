@@ -1,0 +1,77 @@
+> :install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
+installed dialect/code: 46 of 46 claims committed
+warning: health: extractor:lsp is disabled: fetching failed: <root>/./extractors/lsp is not a directory
+warning: health: extractor:other is disabled: fetching failed: <root>/./extractors/other is not a directory
+> cap:x MUST IS Capability
+%1 committed cap:x MUST IS Capability [471ba444]
+> :install dialect/text sources/text.tg
+installed dialect/text: 11 of 11 claims committed
+> :sources
+%1 extractor:lsp (extractor) file://./extractors/lsp@sha256:{{hash}}
+   disabled: fetching failed: <root>/./extractors/lsp is not a directory
+%2 extractor:other (extractor) file://./extractors/other@sha256:{{hash}}
+   disabled: fetching failed: <root>/./extractors/other is not a directory
+%3 extractor:text (extractor) file://target/sources/claim-text-process@sha256:{{claim-text-process}}
+   verified {{claim-text-process}} as process, idle
+> :observe mod:a
+>   mod:a IS Module
+>   mod:a PROVIDES cap:x
+recorded mod:a@r1
+extractor:text on mod:a@r1:
+%1 committed mod:a IS Module [0491c6a0]
+%2 committed mod:a PROVIDES cap:x [40143baa]
+> :install dialect/text sources/text-wasi.tg
+installed dialect/text: 11 of 11 claims committed
+> :sources
+%1 extractor:lsp (extractor) file://./extractors/lsp@sha256:{{hash}}
+   disabled: fetching failed: <root>/./extractors/lsp is not a directory
+%2 extractor:other (extractor) file://./extractors/other@sha256:{{hash}}
+   disabled: fetching failed: <root>/./extractors/other is not a directory
+%3 extractor:text (extractor) file://target/sources/claim-text-wasi@sha256:{{claim-text-wasi}}
+   verified {{claim-text-wasi}} as wasi, running
+> :extract extractor:text mod:a
+extractor:text on mod:a@r1:
+%1 committed mod:a IS Module [0491c6a0]
+%2 committed mod:a PROVIDES cap:x [40143baa]
+> :why mod:a PROVIDES cap:x
+mod:a PROVIDES cap:x [40143baa]
+supports:
+  asserted via extractor:text
+  exists via law/existence
+    because mod:a IS Module
+  exists via law/existence
+    because cap:x MUST IS Capability
+verdicts:
+  passed: law/genesis, law/acyclic, law/admits, law/exists, law/type-check, law/continuity-norms, law/delegation, law/normative-write, law/lineage, law/review
+admitted by:
+  @ {{kernel-laws}}: law/acyclic, law/admits, law/claim-key, law/continuity-norms, law/delegation, law/existence, law/exists, law/genesis, law/lineage, law/normative-write, law/review, law/type-check, law/valid-time
+> :install dialect/text sources/text-tampered.tg
+installed dialect/text: 11 of 11 claims committed
+warning: health: extractor:text is disabled: the artifact is sha256:{{claim-text-process}}, not the pinned sha256:{{hash}}
+> :extract extractor:text mod:a
+error: sources.tgr:25: extractor:text is disabled: the artifact is sha256:{{claim-text-process}}, not the pinned sha256:{{hash}}
+> :install dialect/text sources/text.tg
+installed dialect/text: 11 of 11 claims committed
+> :install dialect/echo sources/echo.tg
+installed dialect/echo: 6 of 6 claims committed
+> :sources
+%1 extractor:lsp (extractor) file://./extractors/lsp@sha256:{{hash}}
+   disabled: fetching failed: <root>/./extractors/lsp is not a directory
+%2 extractor:other (extractor) file://./extractors/other@sha256:{{hash}}
+   disabled: fetching failed: <root>/./extractors/other is not a directory
+%3 extractor:text (extractor) file://target/sources/claim-text-process@sha256:{{claim-text-process}}
+   verified {{claim-text-process}} as process, idle
+%4 producer:echo (producer) file://target/sources/echo-wasi@sha256:{{echo-wasi}}
+   verified {{echo-wasi}} as wasi, running
+> :observe mod:b
+>   mod:b IS Module
+>   mod:b PROVIDES cap:x
+recorded mod:b@r1
+extractor:text on mod:b@r1:
+%1 committed mod:b IS Module [83dfca60]
+%2 committed mod:b PROVIDES cap:x [b84af216]
+> :jobs
+1 proposals from jobs
+%1 committed mod:b LIKELY REQUIRES cap:x [1a7e8a0d]
+> :get mod:b LIKELY REQUIRES cap:x
+%1 mod:b LIKELY REQUIRES cap:x [1a7e8a0d] 100% from producer:echo

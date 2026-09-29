@@ -1,0 +1,109 @@
+; kernel/cluster: similarity and clusters, a plug-in kernel. It is the
+; kernel/cluster section of kernel-draft.md, holding what is built.
+;
+; Clustering is a capability, not a kernel feature: the root kernel knows
+; nothing about similarity. This kernel declares its vocabulary, one
+; extractor, its grants, and one law on the existing admit hook. Installing
+; it means the store owner accepts these grants and this law.
+;
+; Pins name {{cluster-laws}}, {{suite:cluster-writes}} and
+; {{cluster-process}}; `cargo xtask build-laws` writes the stamped kernel to
+; `target/laws/kernel-cluster.tg`, and `:install` stamps it too.
+
+kernel/cluster MUST IS Kernel
+  HAS version: 1
+  HAS gloss: "Similarity and clusters: extractor:cluster, its empirical vocabulary, and law/cluster-writes"
+
+; ---------------------------------------------------------------- types
+
+; Minted by extractor:cluster as `cluster:<medoid path>`. A rebuild that
+; keeps most of a cluster's members keeps its identity: engine:continuity
+; writes `K1 CONTINUES-AS K2` when their members' Jaccard similarity is at
+; least 0.5.
+Cluster MUST IS Type
+  HAS gloss: "A group of nodes close under the embedding model"
+
+; ---------------------------------------------------------------- relations and attributes
+
+; Empirical only, so no source can write these as observed or as a norm.
+SIMILAR-TO MUST IS Relation
+  HAS gloss: "X and Y are close under the embedding model, @score their cosine similarity"
+  DOMAIN Thing
+  RANGE Thing
+  ADMITS empirical
+  HAS scope: commit
+  HAS property: symmetric
+IN MUST IS Relation
+  HAS gloss: "X is a member of cluster Y, on similarity evidence"
+  DOMAIN Thing
+  RANGE Cluster
+  ADMITS empirical
+  HAS scope: commit
+CONTAINS MUST IS Relation
+  HAS gloss: "Cluster X has member Y"
+  INVERSE IN
+  DOMAIN Cluster
+  RANGE Thing
+  ADMITS empirical
+cohesion MUST IS Attribute
+  HAS gloss: "The mean similarity of cluster X's members to its medoid"
+  DOMAIN Cluster
+  RANGE Number
+  ADMITS empirical
+  HAS scope: commit
+  HAS property: functional
+model MUST IS Attribute
+  HAS gloss: "For an extractor: the embedding model its vectors come from"
+  DOMAIN Extractor
+  RANGE Text
+  HAS property: functional
+top-k MUST IS Attribute
+  HAS gloss: "For an extractor: how many nearest neighbours of each node it considers"
+  DOMAIN Extractor
+  RANGE Number
+  HAS property: functional
+
+; ---------------------------------------------------------------- sources
+
+; An extractor, so it is closed-world for what it emits: a rebuild that no
+; longer emits a claim retracts it. The model is bundled in the artifact, so
+; a model change is a new fingerprint, and its first rebuild retracts the old
+; model's claims. It reads the same source tree as extractor:lsp.
+extractor:cluster MUST IS Extractor
+  HAS implementation: `file://target/sources/cluster-process@sha256:{{cluster-process}}`
+  HAS deterministic: true
+  HAS anchor: artifact
+  HAS model: "bge-small-en-v1.5"
+  HAS top-k: 10
+  EMITS SIMILAR-TO, IN, IS, cohesion
+
+; ---------------------------------------------------------------- grants
+
+; Empirical only. Every conclusion built on these is empirical at most, by
+; law/rank, with no similarity-specific law.
+SIMILAR-TO MUST ASSERTED-BY extractor:cluster @modality:empirical
+IN MUST ASSERTED-BY extractor:cluster @modality:empirical
+IS MUST ASSERTED-BY extractor:cluster @modality:empirical
+cohesion MUST ASSERTED-BY extractor:cluster @modality:empirical
+
+; ---------------------------------------------------------------- laws
+
+; The plug-in checks its own limits with a law on an existing hook. It only
+; narrows, so it needs no override.
+law/cluster-writes MUST IS Law
+  HAS gloss: "extractor:cluster types nodes only as clusters; a cluster continues only as a cluster; SIMILAR-TO and IN rest only on content with lineage to genesis"
+  HAS hook: admit
+  HAS stratum: 3
+  HAS verdicts: pass, reject
+  HAS stability: upgradable
+  HAS matches: `writes by extractor:cluster`
+  HAS matches: `writes using SIMILAR-TO`
+  HAS matches: `writes using IN`
+  HAS matches: `writes using CONTINUES-AS`
+  HAS reads: `terms: Cluster, SIMILAR-TO, IN, CONTINUES-AS, extractor:cluster`
+  HAS reads: types
+  HAS reads: extends
+  HAS reads: lineage
+  HAS implementation: `@taggart/cluster-laws@1.0.0#law/cluster-writes@sha256:{{cluster-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:cluster-writes}}`

@@ -1,0 +1,26 @@
+; dialect/summaries over both plug-in kernels: each module extractor:lsp finds
+; derives a summary and findings, and each cohesive cluster extractor:cluster
+; finds derives a domain folded from its members' summaries. producer:inference
+; refreshes them through the Inference-Server at $TAGGART_INFERENCE_URL, with
+; the JWT in $TAGGART_INFERENCE_TOKEN. (The script test points it at a
+; stand-in that answers from the request alone.)
+:install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
+:install dialect/lsp sources/lsp.tg
+:install kernel/cluster ../../taggart-cluster-laws/kernel-cluster.tg
+:install kernel/generative ../../taggart-generative-laws/kernel-generative.tg
+:install dialect/summaries ../../taggart-testkit/fixtures/dialect-summaries.tg
+:sources
+
+:snapshot app:shop ../../taggart-testkit/fixtures/ts-domains
+:extract extractor:lsp app:shop
+:extract extractor:cluster app:shop
+:stale
+
+; Each stale node is a `became stale` event for producer:inference. Its
+; refreshes are governed writes: law/refresh checks the basis, the schema,
+; and that analyze findings are claim text.
+:jobs
+:stale
+:fresh Summary[mod:src/billing/tax]
+:fresh Domain[cluster:src/billing/invoice]
+:? ?m LIKELY USES ?p

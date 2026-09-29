@@ -1,0 +1,10 @@
+; A store kept in a file: run this with `--store FILE`, then store-2.tgr
+; against the same file.
+:install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
+:install dialect/text sources/text.tg
+
+cap:x MUST IS Capability
+
+:observe mod:a
+  mod:a IS Module
+  mod:a REQUIRES cap:x

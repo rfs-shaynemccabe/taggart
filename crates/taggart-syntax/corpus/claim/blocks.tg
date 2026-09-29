@@ -1,0 +1,15 @@
+; indented lines inherit subject and modality (D2)
+IMPLEMENTS MUST IS relation
+  HAS gloss: "X fulfils the contract defined by interface Y"
+  DOMAIN Class, Module
+  RANGE Interface, Contract
+  ADMITS observed, MUST
+  HAS scope: commit            ; trailing comment
+  ASSERTED-BY extractor:lsp @modality:observed
+
+  ; an indented comment line ends nothing
+NEEDS MUST ALIAS REQUIRES
+
+MUST MUST IS modality
+IS MUST IS relation
+HAS MUST IS relation

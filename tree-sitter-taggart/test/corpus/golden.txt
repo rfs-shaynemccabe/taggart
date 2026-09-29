@@ -1,0 +1,445 @@
+================================================================================
+annotations
+================================================================================
+
+mod:payments LIKELY REQUIRES cap:ledger @ 80% #suggested
+mod:payments REQUIRES cap:ledger @kernel:dialect/code @scope:repo:payments
+agent:bob LIKELY INVESTIGATES test:flaky @82.5%
+#suggested MUST IS tag
+$flaky: test:checkout LIKELY HAS flake-rate: 0.2
+mod:checkout VIOLATES $(PaymentAdapter MUST IMPLEMENTS iface:IdempotentClient)
+mod:checkout SATISFIES $sha256:0f3a9c
+mod:checkout NOT VIOLATES $flaky @rev:8f3a
+
+--------------------------------------------------------------------------------
+
+(file
+  (block
+    (header
+      (name)
+      (predicate
+        (modality)
+        (verb_pred
+          (verb)
+          (objects
+            (name)))
+        (confidence)
+        (tag))))
+  (block
+    (header
+      (name)
+      (predicate
+        (verb_pred
+          (verb)
+          (objects
+            (name)))
+        (context)
+        (context))))
+  (block
+    (header
+      (name)
+      (predicate
+        (modality)
+        (verb_pred
+          (verb)
+          (objects
+            (name)))
+        (confidence))))
+  (block
+    (header
+      (tag)
+      (predicate
+        (modality)
+        (verb_pred
+          (verb)
+          (objects
+            (name))))))
+  (block
+    (header
+      (label_decl
+        (label))
+      (name)
+      (predicate
+        (modality)
+        (has_pred
+          (has_kw)
+          (name)
+          (values
+            (value
+              (number)))))))
+  (block
+    (header
+      (name)
+      (predicate
+        (verb_pred
+          (verb)
+          (objects
+            (claim_ref
+              (name)
+              (modality)
+              (verb)
+              (name)))))))
+  (block
+    (header
+      (name)
+      (predicate
+        (verb_pred
+          (verb)
+          (objects
+            (label))))))
+  (block
+    (header
+      (name)
+      (predicate
+        (negation)
+        (verb_pred
+          (verb)
+          (objects
+            (label)))
+        (context)))))
+
+================================================================================
+basics
+================================================================================
+
+; bare, LIKELY, and deontic modalities
+sym:RetryClient IMPLEMENTS iface:IdempotentClient
+mod:payments LIKELY REQUIRES cap:ledger
+PaymentAdapter MUST IMPLEMENTS iface:IdempotentClient
+mod:ui MUST-NOT REQUIRES mod:db
+mod:ui SHOULD-NOT REQUIRES mod:legacy
+mod:api MAY DEPENDS-ON mod:cache
+mod:old NOT LIKELY REQUIRES cap:ledger
+
+--------------------------------------------------------------------------------
+
+(file
+  (block
+    (header
+      (name)
+      (predicate
+        (verb_pred
+          (verb)
+          (objects
+            (name))))))
+  (block
+    (header
+      (name)
+      (predicate
+        (modality)
+        (verb_pred
+          (verb)
+          (objects
+            (name))))))
+  (block
+    (header
+      (name)
+      (predicate
+        (modality)
+        (verb_pred
+          (verb)
+          (objects
+            (name))))))
+  (block
+    (header
+      (name)
+      (predicate
+        (modality)
+        (verb_pred
+          (verb)
+          (objects
+            (name))))))
+  (block
+    (header
+      (name)
+      (predicate
+        (modality)
+        (verb_pred
+          (verb)
+          (objects
+            (name))))))
+  (block
+    (header
+      (name)
+      (predicate
+        (modality)
+        (verb_pred
+          (verb)
+          (objects
+            (name))))))
+  (block
+    (header
+      (name)
+      (predicate
+        (negation)
+        (modality)
+        (verb_pred
+          (verb)
+          (objects
+            (name)))))))
+
+================================================================================
+blocks
+================================================================================
+
+; indented lines inherit subject and modality (D2)
+IMPLEMENTS MUST IS relation
+  HAS gloss: "X fulfils the contract defined by interface Y"
+  DOMAIN Class, Module
+  RANGE Interface, Contract
+  ADMITS observed, MUST
+  HAS scope: commit            ; trailing comment
+  ASSERTED-BY extractor:lsp @modality:observed
+
+  ; an indented comment line ends nothing
+NEEDS MUST ALIAS REQUIRES
+
+MUST MUST IS modality
+IS MUST IS relation
+HAS MUST IS relation
+
+--------------------------------------------------------------------------------
+
+(file
+  (block
+    (header
+      (name)
+      (predicate
+        (modality)
+        (verb_pred
+          (verb)
+          (objects
+            (name)))))
+    (continuation)
+    (entry
+      (predicate
+        (has_pred
+          (has_kw)
+          (name)
+          (values
+            (value
+              (string))))))
+    (continuation)
+    (entry
+      (predicate
+        (verb_pred
+          (verb)
+          (objects
+            (name)
+            (name)))))
+    (continuation)
+    (entry
+      (predicate
+        (verb_pred
+          (verb)
+          (objects
+            (name)
+            (name)))))
+    (continuation)
+    (entry
+      (predicate
+        (verb_pred
+          (verb)
+          (objects
+            (name)
+            (name)))))
+    (continuation)
+    (entry
+      (predicate
+        (has_pred
+          (has_kw)
+          (name)
+          (values
+            (value
+              (name))))))
+    (continuation)
+    (entry
+      (predicate
+        (verb_pred
+          (verb)
+          (objects
+            (name)))
+        (context))))
+  (block
+    (header
+      (name)
+      (predicate
+        (modality)
+        (verb_pred
+          (verb)
+          (objects
+            (name))))))
+  (block
+    (header
+      (name)
+      (predicate
+        (modality)
+        (verb_pred
+          (verb)
+          (objects
+            (name))))))
+  (block
+    (header
+      (name)
+      (predicate
+        (modality)
+        (verb_pred
+          (verb)
+          (objects
+            (name))))))
+  (block
+    (header
+      (name)
+      (predicate
+        (modality)
+        (verb_pred
+          (verb)
+          (objects
+            (name)))))))
+
+================================================================================
+values
+================================================================================
+
+law/claim-key MUST IS law
+  HAS hook: key
+  HAS stratum: 2
+  HAS verdicts: pass, demote, reject
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/claim-key@sha256:abc123`
+  HAS input-cap: 2k tokens
+  HAS level: 1 -> 2
+  HAS partition-merge-similarity: 0.95
+  HAS rule: `?a ?m REQUIRES ?c,
+             ?b ?n PROVIDES ?c => ?a max(?m, ?n) DEPENDS-ON ?b`
+kernel@1 MUST IS root-kernel
+  HAS version: 1
+dialect/code MUST IS dialect
+  EXTENDS kernel@1, kernel/cluster
+
+--------------------------------------------------------------------------------
+
+(file
+  (block
+    (header
+      (name)
+      (predicate
+        (modality)
+        (verb_pred
+          (verb)
+          (objects
+            (name)))))
+    (continuation)
+    (entry
+      (predicate
+        (has_pred
+          (has_kw)
+          (name)
+          (values
+            (value
+              (name))))))
+    (continuation)
+    (entry
+      (predicate
+        (has_pred
+          (has_kw)
+          (name)
+          (values
+            (value
+              (number))))))
+    (continuation)
+    (entry
+      (predicate
+        (has_pred
+          (has_kw)
+          (name)
+          (values
+            (value
+              (name))
+            (value
+              (name))
+            (value
+              (name))))))
+    (continuation)
+    (entry
+      (predicate
+        (has_pred
+          (has_kw)
+          (name)
+          (values
+            (value
+              (backtick))))))
+    (continuation)
+    (entry
+      (predicate
+        (has_pred
+          (has_kw)
+          (name)
+          (values
+            (value
+              (number)
+              (name))))))
+    (continuation)
+    (entry
+      (predicate
+        (has_pred
+          (has_kw)
+          (name)
+          (values
+            (value
+              (number)
+              (op)
+              (number))))))
+    (continuation)
+    (entry
+      (predicate
+        (has_pred
+          (has_kw)
+          (name)
+          (values
+            (value
+              (number))))))
+    (continuation)
+    (entry
+      (predicate
+        (has_pred
+          (has_kw)
+          (name)
+          (values
+            (value
+              (backtick)))))))
+  (block
+    (header
+      (name)
+      (predicate
+        (modality)
+        (verb_pred
+          (verb)
+          (objects
+            (name)))))
+    (continuation)
+    (entry
+      (predicate
+        (has_pred
+          (has_kw)
+          (name)
+          (values
+            (value
+              (number)))))))
+  (block
+    (header
+      (name)
+      (predicate
+        (modality)
+        (verb_pred
+          (verb)
+          (objects
+            (name)))))
+    (continuation)
+    (entry
+      (predicate
+        (verb_pred
+          (verb)
+          (objects
+            (name)
+            (name)))))))
+

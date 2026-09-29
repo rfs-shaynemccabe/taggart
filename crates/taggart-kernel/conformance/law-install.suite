@@ -1,0 +1,75 @@
+; law/install: only who MUST OWNS store installs a law from outside kernel@1,
+; onto a hook kernel@1 declares, with its artifact vendored and its suite
+; passed. An override names its scope and never a frozen or core law. A
+; confront cell names a relation the law's own kernel declares, unless the
+; law overrides law/confront.
+suite law/install
+  given
+    user:owner MUST OWNS store
+    CALLS MUST IS Relation
+
+case the store owner installs a law onto a root hook
+  law law/gate writer:user:owner
+  expect pass
+
+case the system principal installs a law
+  law law/gate
+  expect pass
+
+case anyone else is refused
+  law law/gate writer:agent:bob
+  expect reject `only who MUST OWNS store installs laws`
+
+case a law binds only to a hook kernel@1 declares
+  law law/gate hook:rethink
+  expect reject `which kernel@1 does not declare`
+
+case a law never binds to an effect hook
+  law law/gate hook:react writer:user:owner
+  expect reject `an effect hook: producers bind to it, never laws`
+
+case a law whose artifact cannot be vendored is refused
+  law law/gate unvendored
+  expect reject `law/gate cannot be installed: artifact`
+
+case a core law is never installed
+  law law/gate stability:core
+  expect reject `core laws are the engine's own`
+
+case an override inside a scope
+  law law/strict override:law/admits@mod:a
+  expect pass
+
+case an override needs a scope
+  law law/strict override:law/admits
+  expect reject `overrides law/admits without an @scope`
+
+case a frozen law is never overridden
+  law law/strict override:law/claim-key@store
+  expect reject `cannot override law/claim-key: it is frozen`
+
+case a core law is never overridden
+  law law/strict override:law/fingerprint@store
+  expect reject `cannot override law/fingerprint: it is core`
+
+case an override names a declared law
+  law law/strict override:law/nothing@store
+  expect reject `law/nothing, which is not a declared law`
+
+case a cell on a relation another kernel declares is refused
+  law law/pings hook:confront cell:CALLS
+  expect reject `names a relation fixture does not declare`
+
+case a cell on a relation the law's own kernel declares
+  install user:owner
+    PINGS MUST IS Relation
+  law law/pings hook:confront cell:PINGS
+  expect pass
+
+case a wildcard cell needs an override of law/confront
+  law law/pings hook:confront cell:*
+  expect reject `override law/confront for the cell's scope`
+
+case a law that overrides law/confront may name any relation
+  law law/pings hook:confront cell:* override:law/confront@mod:a
+  expect pass

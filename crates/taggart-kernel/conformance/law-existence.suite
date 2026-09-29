@@ -1,0 +1,107 @@
+; law/existence: a claim is supported by the existence claims of the nodes
+; it is about, so it lives only while they do. A norm a connector wrote for a
+; principal also rests on that principal's OWNS.
+suite law/existence
+  given
+    Module MUST IS Type
+    Capability MUST IS Type
+    PROVIDES MUST IS Relation
+    mod:a MUST IS Module
+    cap:x MUST IS Capability
+
+case a claim is supported by its subject's and object's existence
+  write extractor:lsp
+    mod:a PROVIDES cap:x
+  expect supports
+    mod:a MUST IS Module
+    cap:x MUST IS Capability
+
+case an IS is supported by its type's existence, not its own
+  write user:owner
+    mod:b MUST IS Module
+  expect supports
+    Module MUST IS Type
+
+case an attribute is supported by its subject only
+  write user:owner
+    mod:a MUST HAS gloss: "a module"
+  expect supports
+    mod:a MUST IS Module
+
+case a norm a connector wrote is also supported by its principal's OWNS
+  given
+    Directory MUST IS Type
+    Directory MUST EXTENDS Scope
+    path:web/ MUST IS Directory
+    group:architecture MUST IS Principal
+    group:architecture MUST OWNS path:web/
+    connector:review MUST IS Connector
+      HAS acts-for: group:architecture
+  write connector:review
+    path:web/ MUST PROVIDES cap:x
+  expect supports
+    path:web/ MUST IS Directory
+    cap:x MUST IS Capability
+    group:architecture MUST OWNS path:web/
+
+case an owner's own norm needs no OWNS support
+  given
+    Directory MUST IS Type
+    Directory MUST EXTENDS Scope
+    path:web/ MUST IS Directory
+    group:architecture MUST IS Principal
+    group:architecture MUST OWNS path:web/
+  write group:architecture
+    path:web/ MUST PROVIDES cap:x
+  expect supports
+    path:web/ MUST IS Directory
+    cap:x MUST IS Capability
+
+case nodes that do not exist support nothing
+  write agent:bob
+    mod:q LIKELY PROVIDES cap:q
+  expect supports
+
+case a pin keeps what it pins alive and does not rest on it
+  given
+    user:alice MUST IS Human
+  write user:alice
+    user:alice MUST PINS mod:a
+  expect supports
+    user:alice MUST IS Human
+  expect pins
+    mod:a MUST IS Module
+  expect pinned-by
+
+case an existence claim is kept alive by the live pins on its node
+  given
+    user:alice MUST IS Human
+    user:alice MUST PINS mod:b
+  write user:owner
+    mod:b MUST IS Module
+  expect supports
+    Module MUST IS Type
+  expect pinned-by
+    user:alice MUST PINS mod:b
+
+case a negated pin keeps nothing alive
+  given
+    user:alice MUST IS Human
+  write user:alice
+    user:alice MUST-NOT PINS mod:a
+  expect pins
+
+case a suggested pin keeps nothing alive
+  given
+    agent:bob MUST IS Agent
+  write agent:bob tag:suggested
+    agent:bob LIKELY PINS mod:a
+  expect pins
+
+case a retracted pin keeps nothing alive
+  given
+    user:alice MUST IS Human
+    user:alice MUST PINS mod:a
+  write user:alice retract
+    user:alice MUST PINS mod:a
+  expect pins

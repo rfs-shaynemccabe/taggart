@@ -1,0 +1,66 @@
+> :install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
+installed dialect/code: 46 of 46 claims committed
+warning: health: extractor:lsp is disabled: fetching failed: <root>/./extractors/lsp is not a directory
+warning: health: extractor:other is disabled: fetching failed: <root>/./extractors/other is not a directory
+> :install dialect/text sources/text.tg
+installed dialect/text: 11 of 11 claims committed
+> cap:x MUST IS Capability
+%1 committed cap:x MUST IS Capability [471ba444]
+> cap:y MUST IS Capability
+%1 committed cap:y MUST IS Capability [30a85902]
+> cap:z MUST IS Capability
+%1 committed cap:z MUST IS Capability [6232b2a4]
+> :observe mod:a
+>   mod:a IS Module
+>   mod:a REQUIRES cap:x
+>   mod:a REQUIRES cap:y
+recorded mod:a@r1
+extractor:text on mod:a@r1:
+%1 committed mod:a IS Module [0491c6a0]
+%2 committed mod:a REQUIRES cap:x [fead36c3]
+%3 committed mod:a REQUIRES cap:y [6db45c1a]
+> :observe mod:b
+>   mod:b IS Module
+>   mod:b PROVIDES cap:x
+recorded mod:b@r1
+extractor:text on mod:b@r1:
+%1 committed mod:b IS Module [83dfca60]
+%2 committed mod:b PROVIDES cap:x [b84af216]
+> :observe mod:c
+>   mod:c IS Module
+>   mod:c PROVIDES cap:x
+>   mod:c PROVIDES cap:z
+recorded mod:c@r1
+extractor:text on mod:c@r1:
+%1 committed mod:c IS Module [97d918a2]
+%2 committed mod:c PROVIDES cap:x [4e4631d6]
+%3 committed mod:c PROVIDES cap:z [b95084ed]
+> :? ?a REQUIRES ?c, ?b PROVIDES ?c
+2 matches
+%1 ?a = mod:a, ?b = mod:b, ?c = cap:x  [fead36c3 b84af216]
+%2 ?a = mod:a, ?b = mod:c, ?c = cap:x  [fead36c3 4e4631d6]
+> :? ?a REQUIRES ?c UNLESS ?b PROVIDES ?c
+1 match
+%1 ?a = mod:a, ?c = cap:y  [6db45c1a]
+> :? ?a PROVIDES ?c, ?b PROVIDES ?c, ?a != ?b
+2 matches
+%1 ?a = mod:b, ?b = mod:c, ?c = cap:x  [b84af216 4e4631d6]
+%2 ?a = mod:c, ?b = mod:b, ?c = cap:x  [4e4631d6 b84af216]
+> :? ?a NEEDS cap:y
+1 match
+%1 ?a = mod:a  [6db45c1a]
+> :? ?a REQUIRES cap:y
+1 match
+%1 ?a = mod:a  [6db45c1a]
+> :why %1
+mod:a REQUIRES cap:y [6db45c1a]
+supports:
+  asserted via extractor:text
+  exists via law/existence
+    because mod:a IS Module
+  exists via law/existence
+    because cap:y MUST IS Capability
+verdicts:
+  passed: law/genesis, law/acyclic, law/admits, law/exists, law/type-check, law/continuity-norms, law/delegation, law/normative-write, law/lineage, law/review
+admitted by:
+  @ {{kernel-laws}}: law/acyclic, law/admits, law/claim-key, law/continuity-norms, law/delegation, law/existence, law/exists, law/genesis, law/lineage, law/normative-write, law/review, law/type-check, law/valid-time

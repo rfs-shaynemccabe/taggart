@@ -1,0 +1,14 @@
+[package]
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow = "1"
+pest_meta = "2.9"
+taggart-syntax = { workspace = true, features = ["diagnostics"] }
+taggart-lawbuild = { workspace = true }
+taggart-kernel = { workspace = true }
+taggart-model = { workspace = true }

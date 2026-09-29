@@ -1,0 +1,8 @@
+; bare, LIKELY, and deontic modalities
+sym:RetryClient IMPLEMENTS iface:IdempotentClient
+mod:payments LIKELY REQUIRES cap:ledger
+PaymentAdapter MUST IMPLEMENTS iface:IdempotentClient
+mod:ui MUST-NOT REQUIRES mod:db
+mod:ui SHOULD-NOT REQUIRES mod:legacy
+mod:api MAY DEPENDS-ON mod:cache
+mod:old NOT LIKELY REQUIRES cap:ledger

@@ -1,0 +1,244 @@
+; law/recipe-contract: a recipe bounds its refreshes, and a rule calls only
+; declared recipes of the mode it names, with the inputs they take.
+suite law/recipe-contract
+
+  given
+    Recipe MUST IS Type
+    FnMode MUST IS Type
+    integrate MUST IS FnMode
+    derive MUST IS FnMode
+    analyze MUST IS FnMode
+    Findings MUST IS Type
+    Prompt MUST IS Type
+    Module MUST IS Type
+    Module MUST HAS fidelity: 3
+    FileSummary MUST IS Type
+    FileSummary MUST HAS fidelity: 2
+    Domain MUST IS Type
+    Domain MUST HAS fidelity: 4
+    FileFindings MUST IS Type
+    FileFindings MUST EXTENDS Findings
+    prompt/claims MUST IS Prompt
+    prompt/claims MUST HAS text: `file://prompts/claims.md@sha256:1111`
+
+case a unary derive recipe is a contract
+  node recipe/file-summary
+    recipe/file-summary MUST IS Recipe
+      HAS spec: "Summarize the module"
+      HAS mode: derive
+      HAS signature: `Module -> FileSummary`
+      HAS output: FileSummary
+      HAS reads: `content`
+      HAS input-cap: 4k tokens
+      HAS level: `0 -> 1`
+      HAS verify: `embedding >= 0.5`
+  expect pass
+
+case a recipe needs a mode
+  node recipe/x
+    recipe/x MUST IS Recipe
+      HAS spec: "x"
+      HAS signature: `Module -> FileSummary`
+      HAS output: FileSummary
+  expect reject `declares no`
+
+case a recipe needs a spec
+  node recipe/x
+    recipe/x MUST IS Recipe
+      HAS mode: derive
+      HAS signature: `Module -> FileSummary`
+      HAS output: FileSummary
+  expect reject `nothing to follow`
+
+case the output is the signature's output
+  node recipe/x
+    recipe/x MUST IS Recipe
+      HAS spec: "x"
+      HAS mode: derive
+      HAS signature: `Module -> FileSummary`
+      HAS output: Domain
+  expect reject `is not its signature's output`
+
+case a set-valued signature is refused
+  node recipe/x
+    recipe/x MUST IS Recipe
+      HAS spec: "x"
+      HAS mode: integrate
+      HAS signature: `set<Module> -> Domain`
+      HAS output: Domain
+  expect reject `set-valued`
+
+case derive must move down the fidelity order
+  node recipe/x
+    recipe/x MUST IS Recipe
+      HAS spec: "x"
+      HAS mode: derive
+      HAS signature: `FileSummary -> Domain`
+      HAS output: Domain
+  expect reject `derive must move down`
+
+case integrate must move up the fidelity order
+  node recipe/x
+    recipe/x MUST IS Recipe
+      HAS spec: "x"
+      HAS mode: integrate
+      HAS signature: `Domain -> FileSummary`
+      HAS output: FileSummary
+  expect reject `integrate must move up`
+
+case a fold declares branching and its accumulator kind
+  node recipe/domain
+    recipe/domain MUST IS Recipe
+      HAS spec: "Name the domain"
+      HAS mode: integrate
+      HAS signature: `Domain, FileSummary -> Domain`
+      HAS output: Domain
+      HAS branching: 4
+      HAS accumulator-kind: bounded
+      HAS level: `1 + highest member level`
+  expect pass
+
+case a fold with no branching is refused
+  node recipe/domain
+    recipe/domain MUST IS Recipe
+      HAS spec: "x"
+      HAS mode: integrate
+      HAS signature: `Domain, FileSummary -> Domain`
+      HAS output: Domain
+      HAS accumulator-kind: bounded
+  expect reject `branching`
+
+case a fold's accumulator is bounded or references
+  node recipe/domain
+    recipe/domain MUST IS Recipe
+      HAS spec: "x"
+      HAS mode: integrate
+      HAS signature: `Domain, FileSummary -> Domain`
+      HAS output: Domain
+      HAS branching: 2
+      HAS accumulator-kind: average
+  expect reject `is not bounded or references`
+
+case a fold's level is not a fixed range
+  node recipe/domain
+    recipe/domain MUST IS Recipe
+      HAS spec: "x"
+      HAS mode: integrate
+      HAS signature: `Domain, FileSummary -> Domain`
+      HAS output: Domain
+      HAS branching: 2
+      HAS accumulator-kind: bounded
+      HAS level: `1 -> 2`
+  expect reject `adding members never raises it`
+
+case a level moves up by one
+  node recipe/x
+    recipe/x MUST IS Recipe
+      HAS spec: "x"
+      HAS mode: derive
+      HAS signature: `Module -> FileSummary`
+      HAS output: FileSummary
+      HAS level: `0 -> 2`
+  expect reject `does not move up one level`
+
+case reads must parse
+  node recipe/x
+    recipe/x MUST IS Recipe
+      HAS spec: "x"
+      HAS mode: derive
+      HAS signature: `Module -> FileSummary`
+      HAS output: FileSummary
+      HAS reads: `claims()`
+  expect reject `names no relations`
+
+case an analyze recipe names a prompt and outputs findings
+  node recipe/file-findings
+    recipe/file-findings MUST IS Recipe
+      HAS spec: "Report what the module requires"
+      HAS mode: analyze
+      HAS signature: `Module -> FileFindings`
+      HAS output: FileFindings
+      HAS prompt: prompt/claims
+      HAS reads: `content, claims(PROVIDES, REQUIRES)`
+  expect pass
+
+case an analyze recipe with no prompt is refused
+  node recipe/x
+    recipe/x MUST IS Recipe
+      HAS spec: "x"
+      HAS mode: analyze
+      HAS signature: `Module -> FileFindings`
+      HAS output: FileFindings
+  expect reject `names its system prompt`
+
+case an analyze recipe outputs findings
+  node recipe/x
+    recipe/x MUST IS Recipe
+      HAS spec: "x"
+      HAS mode: analyze
+      HAS signature: `Module -> FileSummary`
+      HAS output: FileSummary
+      HAS prompt: prompt/claims
+  expect reject `must extend Findings`
+
+case an analyze refresh has no embedding check
+  node recipe/x
+    recipe/x MUST IS Recipe
+      HAS spec: "x"
+      HAS mode: analyze
+      HAS signature: `Module -> FileFindings`
+      HAS output: FileFindings
+      HAS prompt: prompt/claims
+      HAS verify: `embedding`
+  expect reject `no embedding check`
+
+case other nodes are not this law's concern
+  node mod:a
+    mod:a MUST IS Module
+  expect pass
+
+case a rule calls a declared recipe
+  given
+    recipe/file-summary MUST IS Recipe
+    recipe/file-summary MUST HAS mode: derive
+    recipe/file-summary MUST HAS signature: `Module -> FileSummary`
+  write system:principal
+    rule/summaries MUST HAS rule: `?m IS Module => Summary[?m] LIKELY IS FileSummary, derive(recipe/file-summary, Summary[?m], ?m)`
+  expect pass
+
+case a rule that calls an undeclared recipe is refused
+  write system:principal
+    rule/summaries MUST HAS rule: `?m IS Module => derive(recipe/nothing, Summary[?m], ?m)`
+  expect reject `not a declared Recipe`
+
+case a rule calls a recipe in its own mode
+  given
+    recipe/file-summary MUST IS Recipe
+    recipe/file-summary MUST HAS mode: derive
+    recipe/file-summary MUST HAS signature: `Module -> FileSummary`
+  write system:principal
+    rule/summaries MUST HAS rule: `?m IS Module => integrate(recipe/file-summary, Summary[?m], ?m)`
+  expect reject `is a derive recipe`
+
+case a rule gives a recipe the inputs it takes
+  given
+    recipe/file-summary MUST IS Recipe
+    recipe/file-summary MUST HAS mode: derive
+    recipe/file-summary MUST HAS signature: `Module -> FileSummary`
+  write system:principal
+    rule/summaries MUST HAS rule: `?m IS Module, ?n IS Module => derive(recipe/file-summary, Summary[?m], ?m, ?n)`
+  expect reject `gives recipe/file-summary 2 inputs`
+
+case a fold takes one member per call
+  given
+    recipe/domain MUST IS Recipe
+    recipe/domain MUST HAS mode: integrate
+    recipe/domain MUST HAS signature: `Domain, FileSummary -> Domain`
+  write system:principal
+    rule/domains MUST HAS rule: `?g IS FileSummary, ?g IN ?k => integrate(recipe/domain, Domain[?k], ?g)`
+  expect pass
+
+case calls to other names are recorded only
+  write system:principal
+    rule/notes MUST HAS rule: `?m IS Module => note(?m)`
+  expect pass

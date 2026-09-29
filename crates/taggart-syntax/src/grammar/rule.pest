@@ -1,0 +1,51 @@
+//! Taggart rule text, the content of a `HAS rule:` backtick literal (grammar/rule).
+//!
+//! Same translatable-subset constraints as claim.pest.
+
+WHITESPACE = _{ " " | "\t" | NEWLINE }
+
+rule_text = { SOI ~ body ~ unless? ~ "=>" ~ heads ~ EOI }
+// A query: a rule body without heads.
+pattern_text = { SOI ~ body ~ unless? ~ EOI }
+
+body   = { cond ~ ("," ~ cond)* }
+unless = { unless_kw ~ cond ~ ("," ~ cond)* }
+cond   = _{ comparison | premise }
+
+comparison = { term ~ cmp ~ term }
+premise    = { term ~ (modality | var)? ~ (has_form | verb_form) }
+
+heads   = { head ~ ("," ~ head)* }
+// A head without a verb is a call: `integrate(recipe/x, Domain[?k], ?g)`.
+head    = { term ~ ((max_mod | modality | var)? ~ (has_form | verb_form))? }
+max_mod = { "max" ~ "(" ~ var ~ ("," ~ var)* ~ ")" }
+
+has_form  = { has_kw ~ name ~ ":" ~ term }
+verb_form = { verb ~ term }
+
+term      = _{ claim_ref | applied | shared | var | backtick | string | number | name }
+applied   = { name ~ "(" ~ args ~ ")" }
+shared    = { name ~ "[" ~ args ~ "]" }
+args      = { term ~ ("," ~ term)* }
+// A claim reference: the id of the claim the pattern keys to (D3).
+claim_ref = { "$(" ~ term ~ (modality | var)? ~ (has_form | verb_form) ~ ")" }
+
+/// prec: 2
+unless_kw = @{ "UNLESS" ~ !name_char }
+/// prec: 2
+modality  = @{ ("SHOULD-NOT" | "MUST-NOT" | "SHOULD" | "MUST" | "MAY" | "LIKELY") ~ !name_char }
+/// prec: 2
+has_kw    = @{ "HAS" ~ !name_char }
+/// prec: 1
+verb      = @{ !keyword ~ ASCII_ALPHA_UPPER ~ (ASCII_ALPHA_UPPER | ASCII_DIGIT | "-")* }
+keyword   = _{ ("HAS" | "UNLESS" | "SHOULD-NOT" | "MUST-NOT" | "SHOULD" | "MUST" | "MAY" | "LIKELY") ~ !name_char }
+
+cmp      = @{ ">=" | "<=" | "!=" | ">" | "<" | "=" ~ !">" }
+name     = @{ name_start ~ (name_char | ":" ~ name_char)* }
+var      = @{ "?" ~ (ASCII_ALPHANUMERIC | "_" | "-")+ }
+backtick = @{ "`" ~ (!"`" ~ ANY)* ~ "`" }
+string   = @{ "\"" ~ (!"\"" ~ ANY)* ~ "\"" }
+number   = @{ "-"? ~ ASCII_DIGIT+ ~ ("." ~ ASCII_DIGIT+)? ~ (ASCII_ALPHA | "%")* }
+
+name_start = _{ ASCII_ALPHA | "_" }
+name_char  = _{ ASCII_ALPHANUMERIC | "_" | "-" | "/" | "." | "@" | "~" | "#" | "*" }

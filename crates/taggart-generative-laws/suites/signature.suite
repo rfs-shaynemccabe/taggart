@@ -1,0 +1,45 @@
+; grammar/signature: one or two single inputs and an output. The claims say
+; each input in order, the output, and whether it is a fold.
+suite grammar/signature
+
+case a unary signature is an input and an output
+  parse signature
+    Module -> FileSummary
+  expect claims 2
+
+case a pairwise signature is two inputs and an output
+  parse signature
+    Symbol, Symbol -> Bridge
+  expect canonical
+    signature MUST HAS input: Symbol
+    signature MUST HAS input: Symbol
+    signature MUST HAS output: Bridge
+
+case an accumulator signature is a fold
+  parse signature
+    Domain, FileSummary -> Domain
+  expect canonical
+    signature MUST HAS input: Domain
+    signature MUST HAS input: FileSummary
+    signature MUST HAS output: Domain
+    signature MUST HAS fold: `true`
+
+case a set-valued input is refused
+  parse signature
+    set<Symbol> -> ConsumerGroup
+  expect error `set-valued`
+
+case arity above two is refused
+  parse signature
+    A, B, C -> D
+  expect error `arity 3`
+
+case a signature needs an arrow
+  parse signature
+    Module
+  expect error `not a signature`
+
+case an input must be a type name
+  parse signature
+    ?m -> Summary
+  expect error `not a type name`

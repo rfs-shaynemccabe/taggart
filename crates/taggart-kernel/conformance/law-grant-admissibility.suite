@@ -1,0 +1,55 @@
+; law/grant-admissibility: an observed grant goes only to a deterministic
+; source anchored on artifact or derived evidence. Runtime evidence,
+; generative output and human reports are at most empirical.
+suite law/grant-admissibility
+  given
+    user:owner MUST OWNS store
+    REQUIRES MUST IS Relation
+    extractor:lsp MUST IS Extractor
+      HAS anchor: artifact
+    extractor:traces MUST IS Extractor
+      HAS anchor: runtime
+    extractor:unanchored MUST IS Extractor
+    agent:bob MUST IS Agent
+    user:alice MUST IS Human
+    rule/r MUST IS Rule
+
+case a deterministic extractor anchored on artifacts observes
+  write user:owner
+    REQUIRES MUST ASSERTED-BY extractor:lsp @modality:observed
+  expect pass
+
+case a rule's conclusions rest on derived evidence
+  write user:owner
+    REQUIRES MUST ASSERTED-BY rule/r @modality:observed
+  expect pass
+
+case runtime evidence is not an observation
+  write user:owner
+    REQUIRES MUST ASSERTED-BY extractor:traces @modality:observed
+  expect reject `extractor:traces cannot observe REQUIRES`
+
+case a source with no declared anchor does not observe
+  write user:owner
+    REQUIRES MUST ASSERTED-BY extractor:unanchored @modality:observed
+  expect reject `anchored on none`
+
+case an agent does not observe
+  write user:owner
+    REQUIRES MUST ASSERTED-BY agent:bob @modality:observed
+  expect reject `it is not deterministic`
+
+case a human reports, and does not observe
+  write user:owner
+    REQUIRES MUST ASSERTED-BY user:alice @modality:observed
+  expect reject `user:alice cannot observe REQUIRES`
+
+case a grant to a type is judged by the type's declarations
+  write user:owner
+    REQUIRES MUST ASSERTED-BY Agent @modality:observed
+  expect reject `Agent cannot observe REQUIRES`
+
+case anyone may be granted empirical
+  write user:owner
+    REQUIRES MUST ASSERTED-BY agent:bob @modality:empirical
+  expect pass

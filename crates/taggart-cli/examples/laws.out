@@ -1,0 +1,90 @@
+> :root
+law root sha256:{{hash}}
+30 laws; 1 roots in the chain
+%1 grammar/claim @ {{kernel-laws}} suite {{hash}}
+%2 grammar/rule @ {{kernel-laws}} suite {{hash}}
+%3 law/acyclic @ {{kernel-laws}} suite {{hash}}
+%4 law/admits @ {{kernel-laws}} suite {{hash}}
+%5 law/belief @ {{kernel-laws}} suite {{hash}}
+%6 law/chain @ {{kernel-laws}} suite {{hash}}
+%7 law/claim-key @ {{kernel-laws}} suite {{hash}}
+%8 law/closure @ {{kernel-laws}} suite {{hash}}
+%9 law/confidence @ {{kernel-laws}} suite {{hash}}
+%10 law/confront @ {{kernel-laws}} suite {{hash}}
+%11 law/continuity-norms @ {{kernel-laws}} suite {{hash}}
+%12 law/delegation @ {{kernel-laws}} suite {{hash}}
+%13 law/existence @ {{kernel-laws}} suite {{hash}}
+%14 law/exists @ {{kernel-laws}} suite {{hash}}
+%15 law/expects @ {{kernel-laws}} suite {{hash}}
+%16 law/genesis @ {{kernel-laws}} suite {{hash}}
+%17 law/grant-admissibility @ {{kernel-laws}} suite {{hash}}
+%18 law/grant-kind @ {{kernel-laws}} suite {{hash}}
+%19 law/independence @ {{kernel-laws}} suite {{hash}}
+%20 law/install @ {{kernel-laws}} suite {{hash}}
+%21 law/lineage @ {{kernel-laws}} suite {{hash}}
+%22 law/normative-write @ {{kernel-laws}} suite {{hash}}
+%23 law/projection @ {{kernel-laws}} suite {{hash}}
+%24 law/rank @ {{kernel-laws}} suite {{hash}}
+%25 law/replay @ {{kernel-laws}} suite {{hash}}
+%26 law/review @ {{kernel-laws}} suite {{hash}}
+%27 law/rule-authority @ {{kernel-laws}} suite {{hash}}
+%28 law/type-check @ {{kernel-laws}} suite {{hash}}
+%29 law/type-check-declare @ {{kernel-laws}} suite {{hash}}
+%30 law/valid-time @ {{kernel-laws}} suite {{hash}}
+> :root proof law/exists
+law/exists is leaf 14 of 30 in law root sha256:{{hash}}
+leaf law/exists @ {{kernel-laws}} suite {{hash}}
+  1 sha256:{{hash}}
+  2 sha256:{{hash}}
+  3 sha256:{{hash}}
+  4 sha256:{{hash}}
+  5 sha256:{{hash}}
+the proof verifies
+> :install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
+installed dialect/code: 46 of 46 claims committed
+warning: health: extractor:lsp is disabled: fetching failed: <root>/./extractors/lsp is not a directory
+warning: health: extractor:other is disabled: fetching failed: <root>/./extractors/other is not a directory
+> :install dialect/base laws/base-1.0.0.tg
+installed dialect/base: 5 of 5 claims committed
+> :install dialect/dependent laws/dependent.tg
+installed dialect/dependent: 8 of 8 claims committed
+> :root proof law/dependent
+law/dependent is leaf 14 of 32 in law root sha256:{{hash}}
+leaf law/dependent @ {{test-laws@1.0.0}} requires `law/base passes sha256:{{hash}}` requires `law/base since sha256:{{test-laws@1.0.0}}` requires `law/base version >=1.0.0, <3`
+  1 sha256:{{hash}}
+  2 sha256:{{hash}}
+  3 sha256:{{hash}}
+  4 sha256:{{hash}}
+  5 sha256:{{hash}}
+the proof verifies
+> :install dialect/base laws/base-1.1.0.tg
+installed dialect/base: 6 of 6 claims committed
+> :root proof law/base
+law/base is leaf 5 of 32 in law root sha256:{{hash}}
+leaf law/base @ {{test-laws@1.1.0}} supersedes {{test-laws@1.0.0}}
+  1 sha256:{{hash}}
+  2 sha256:{{hash}}
+  3 sha256:{{hash}}
+  4 sha256:{{hash}}
+  5 sha256:{{hash}}
+the proof verifies
+> :install dialect/base laws/base-2.0.0.tg
+installed dialect/base: 0 of 6 claims committed
+%1 rejected by law/install: law/base cannot be installed: this would break law/dependent, which requires `law/base passes sha256:{{hash}}`: law/base at sha256:{{test-laws@2.0.0}}… fails suite sha256:{{hash}}…: case `the base lets implementations through` (line 5): line 8: expect pass: expected pass, got Reject { why: ["law/test-base 2.0.0 rejects IMPLEMENTS"] } (6 claims)
+> :root proof law/base
+law/base is leaf 5 of 32 in law root sha256:{{hash}}
+leaf law/base @ {{test-laws@1.1.0}} supersedes {{test-laws@1.0.0}}
+  1 sha256:{{hash}}
+  2 sha256:{{hash}}
+  3 sha256:{{hash}}
+  4 sha256:{{hash}}
+  5 sha256:{{hash}}
+the proof verifies
+> :resolve @taggart/test-laws#law/test-base >=1.0.0, <2
+law/base accepts it, and so does every law that requires something of it
+@taggart/test-laws@1.1.0#law/test-base@sha256:{{test-laws@1.1.0}}
+> :resolve @taggart/test-laws#law/test-base >=1.0.0
+law/base accepts it, and so does every law that requires something of it
+@taggart/test-laws@1.1.0#law/test-base@sha256:{{test-laws@1.1.0}}
+> :replay
+replay reproduces the store: every claim's series, supports and intervals match

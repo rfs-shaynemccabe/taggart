@@ -1,0 +1,62 @@
+//! Taggart claim surface (kernel-draft.md, "Surface conventions").
+//!
+//! This grammar is the single source of the syntax: `cargo xtask gen-tree-sitter`
+//! translates it to tree-sitter. Keep it inside the translatable subset:
+//! no PUSH/PEEK/DROP, and lookahead only inside atomic (@) token rules: either
+//! `!X ~ ANY` over single characters, or a leading or trailing `!X` that marks a
+//! keyword boundary (tree-sitter gets the same effect from longest match and
+//! the `prec` hints).
+
+WHITESPACE = _{ " " | "\t" }
+COMMENT    = _{ ";" ~ (!NEWLINE ~ ANY)* }
+
+// Blocks are separated by line ends; the last one need not end with one.
+file = { SOI ~ NEWLINE* ~ (block ~ NEWLINE+)* ~ block? ~ EOI }
+
+// A header line, then indented lines that inherit its subject and modality (D2).
+// Indentation is one level, so it is a token rather than a stack.
+block        = { header ~ (continuation ~ entry?)* }
+continuation = @{ NEWLINE ~ (" " | "\t")+ }
+header       = { label_decl? ~ subject ~ predicate }
+entry        = { predicate }
+
+label_decl = { label ~ ":" }
+subject    = _{ claim_ref | label | tag | name }
+
+predicate = { negation? ~ modality? ~ (has_pred | verb_pred) ~ annotation* }
+has_pred  = { has_kw ~ name ~ ":" ~ values }
+verb_pred = { verb ~ objects }
+
+objects = { object ~ ("," ~ object)* }
+object  = _{ claim_ref | label | tag | backtick | string | number | name }
+values  = { value ~ ("," ~ value)* }
+value   = { atom+ }
+atom    = _{ claim_ref | label | backtick | string | number | op | var | name }
+
+claim_ref = { "$(" ~ subject ~ negation? ~ modality? ~ verb ~ object ~ ")" }
+
+annotation = _{ context | confidence | tag }
+
+/// prec: 2
+negation = @{ "NOT" ~ !name_char }
+/// prec: 2
+modality = @{ ("SHOULD-NOT" | "MUST-NOT" | "SHOULD" | "MUST" | "MAY" | "LIKELY") ~ !name_char }
+/// prec: 2
+has_kw   = @{ "HAS" ~ !name_char }
+/// prec: 1
+verb     = @{ !keyword ~ ASCII_ALPHA_UPPER ~ (ASCII_ALPHA_UPPER | ASCII_DIGIT | "-")* }
+keyword  = _{ ("HAS" | "NOT" | "SHOULD-NOT" | "MUST-NOT" | "SHOULD" | "MUST" | "MAY" | "LIKELY") ~ !name_char }
+
+name       = @{ name_start ~ (name_char | ":" ~ name_char)* }
+label      = @{ "$" ~ name_char+ ~ (":" ~ name_char+)* }
+tag        = @{ "#" ~ (ASCII_ALPHANUMERIC | "_" | "-")+ }
+var        = @{ "?" ~ (ASCII_ALPHANUMERIC | "_" | "-")+ }
+context    = @{ "@" ~ (ASCII_ALPHANUMERIC | "_" | "-")+ ~ ":" ~ (name_char | ":")+ }
+confidence = @{ "@" ~ (" " | "\t")* ~ ASCII_DIGIT+ ~ ("." ~ ASCII_DIGIT+)? ~ "%" }
+backtick   = @{ "`" ~ (!"`" ~ ANY)* ~ "`" }
+string     = @{ "\"" ~ (!"\"" ~ ANY)* ~ "\"" }
+number     = @{ "-"? ~ ASCII_DIGIT+ ~ ("." ~ ASCII_DIGIT+)? ~ (ASCII_ALPHA | "%")* }
+op         = @{ "->" | "=>" | ">=" | "<=" | "+" | ">" | "<" | "=" }
+
+name_start = _{ ASCII_ALPHA | "_" }
+name_char  = _{ ASCII_ALPHANUMERIC | "_" | "-" | "/" | "." | "@" | "~" | "#" | "*" }

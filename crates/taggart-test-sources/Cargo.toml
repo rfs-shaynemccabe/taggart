@@ -1,0 +1,26 @@
+[package]
+name = "taggart-test-sources"
+description = "Sources for tests and examples: the claim-text extractor and the echo producer, as process binaries and as wasm32-wasip2 components."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "claim-text"
+path = "src/bin/claim-text.rs"
+
+[[bin]]
+name = "echo"
+path = "src/bin/echo.rs"
+
+[dependencies]
+taggart-source-sdk = { workspace = true }
+
+# One WASI component per build: which source the cdylib exports.
+[features]
+wasi-claim-text = ["taggart-source-sdk/extractor"]
+wasi-echo = ["taggart-source-sdk/producer"]

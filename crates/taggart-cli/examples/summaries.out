@@ -1,0 +1,141 @@
+> :install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
+installed dialect/code: 46 of 46 claims committed
+warning: health: extractor:lsp is disabled: fetching failed: <root>/./extractors/lsp is not a directory
+warning: health: extractor:other is disabled: fetching failed: <root>/./extractors/other is not a directory
+> :install dialect/lsp sources/lsp.tg
+installed dialect/lsp: 1 of 1 claims committed
+> :install kernel/cluster ../../taggart-cluster-laws/kernel-cluster.tg
+installed kernel/cluster: 73 of 73 claims committed
+> :install kernel/generative ../../taggart-generative-laws/kernel-generative.tg
+installed kernel/generative: 195 of 195 claims committed
+> :install dialect/summaries ../../taggart-testkit/fixtures/dialect-summaries.tg
+installed dialect/summaries: 69 of 69 claims committed
+> :sources
+%1 extractor:cluster (extractor) file://target/sources/cluster-process@sha256:{{cluster-process}}
+   verified {{cluster-process}} as process, idle
+%2 extractor:lsp (extractor) file://target/sources/lsp-process@sha256:{{lsp-process}}
+   verified {{lsp-process}} as process, idle
+%3 extractor:other (extractor) file://./extractors/other@sha256:{{hash}}
+   disabled: fetching failed: <root>/./extractors/other is not a directory
+%4 producer:inference (producer) file://target/sources/inference-process@sha256:{{inference-process}}
+   verified {{inference-process}} as process, running
+> :snapshot app:shop ../../taggart-testkit/fixtures/ts-domains
+recorded app:shop@r1: a tree of 7 files
+> :extract extractor:lsp app:shop
+extractor:lsp on app:shop@r1:
+%1 committed mod:src/auth/password IS Module [fb9d4ce2]
+%2 committed mod:src/auth/session IS Module [f348d979]
+%3 committed mod:src/auth/token IS Module [bc1e43d4]
+%4 committed mod:src/billing/invoice IS Module [8b6a60f5]
+%5 committed mod:src/billing/payments IS Module [e158b9dc]
+%6 committed mod:src/billing/tax IS Module [b837e90a]
+%7 committed interface:src/auth/password#PasswordHash IS Interface [8f4739f4]
+%8 committed class:src/auth/session#Session IS Class [cea396e5]
+%9 committed interface:src/auth/session#User IS Interface [5c5a6e46]
+%10 committed class:src/billing/invoice#Invoice IS Class [f0101ab3]
+%11 committed interface:src/billing/invoice#LineItem IS Interface [29720049]
+%12 committed interface:src/billing/payments#Payment IS Interface [194fb674]
+%13 committed class:src/billing/payments#PaymentLedger IS Class [1e2b9535]
+%14 committed cap:src/auth/password#PasswordHash IS Capability [3e5606fc]
+%15 committed mod:src/auth/password PROVIDES cap:src/auth/password#PasswordHash [5b49a24f]
+%16 committed cap:src/auth/password#hashPassword IS Capability [04f76d6f]
+%17 committed mod:src/auth/password PROVIDES cap:src/auth/password#hashPassword [4491c297]
+%18 committed cap:src/auth/password#verifyPassword IS Capability [1fe8b804]
+%19 committed mod:src/auth/password PROVIDES cap:src/auth/password#verifyPassword [26e69045]
+%20 committed cap:src/auth/session#Session IS Capability [eb4bc57e]
+%21 committed mod:src/auth/session PROVIDES cap:src/auth/session#Session [d4a7ff6a]
+%22 committed cap:src/auth/session#User IS Capability [88c419ad]
+%23 committed mod:src/auth/session PROVIDES cap:src/auth/session#User [79b7c987]
+%24 committed cap:src/auth/session#login IS Capability [8efdf369]
+%25 committed mod:src/auth/session PROVIDES cap:src/auth/session#login [68524cbe]
+%26 committed cap:src/auth/token#issueToken IS Capability [e1454300]
+%27 committed mod:src/auth/token PROVIDES cap:src/auth/token#issueToken [c311acc3]
+%28 committed cap:src/auth/token#verifyToken IS Capability [8a1950a2]
+%29 committed mod:src/auth/token PROVIDES cap:src/auth/token#verifyToken [e0bb1fcc]
+%30 committed cap:src/billing/invoice#Invoice IS Capability [3ed21004]
+%31 committed mod:src/billing/invoice PROVIDES cap:src/billing/invoice#Invoice [b1869e68]
+%32 committed cap:src/billing/invoice#LineItem IS Capability [9bcb7e36]
+%33 committed mod:src/billing/invoice PROVIDES cap:src/billing/invoice#LineItem [a135b260]
+%34 committed cap:src/billing/payments#Payment IS Capability [184b477a]
+%35 committed mod:src/billing/payments PROVIDES cap:src/billing/payments#Payment [95bceaf1]
+%36 committed cap:src/billing/payments#PaymentLedger IS Capability [00e5fb81]
+%37 committed mod:src/billing/payments PROVIDES cap:src/billing/payments#PaymentLedger [d42a73ba]
+%38 committed cap:src/billing/tax#taxFor IS Capability [b3ac65e9]
+%39 committed mod:src/billing/tax PROVIDES cap:src/billing/tax#taxFor [dc9a6dfe]
+%40 committed cap:src/billing/tax#taxRate IS Capability [414da05b]
+%41 committed mod:src/billing/tax PROVIDES cap:src/billing/tax#taxRate [a508ea8f]
+%42 committed mod:src/auth/session REQUIRES cap:src/auth/password#PasswordHash [f4871fda]
+%43 committed mod:src/auth/session REQUIRES cap:src/auth/password#verifyPassword [c80fd731]
+%44 committed mod:src/auth/token REQUIRES cap:src/auth/session#Session [1c847b1d]
+%45 committed mod:src/billing/invoice REQUIRES cap:src/billing/tax#taxFor [4e700675]
+%46 committed mod:src/billing/payments REQUIRES cap:src/billing/invoice#Invoice [33d12137]
+> :extract extractor:cluster app:shop
+extractor:cluster on app:shop@r1:
+%1 committed cluster:src/auth/token LIKELY IS Cluster [c795fa12]
+%2 committed cluster:src/auth/token LIKELY HAS cohesion: 0.89 [4c2215c7]
+%3 committed mod:src/auth/token LIKELY IN cluster:src/auth/token [fcfb51ab]
+%4 committed mod:src/auth/password LIKELY IN cluster:src/auth/token [c22e6483]
+%5 committed mod:src/auth/session LIKELY IN cluster:src/auth/token [6be61508]
+%6 committed cluster:src/billing/invoice LIKELY IS Cluster [037eef79]
+%7 committed cluster:src/billing/invoice LIKELY HAS cohesion: 0.87 [9278106b]
+%8 committed mod:src/billing/invoice LIKELY IN cluster:src/billing/invoice [130f2565]
+%9 committed mod:src/billing/payments LIKELY IN cluster:src/billing/invoice [204d4a77]
+%10 committed mod:src/billing/tax LIKELY IN cluster:src/billing/invoice [ba272907]
+%11 committed mod:src/auth/password LIKELY SIMILAR-TO mod:src/auth/session @score:0.86 [6054b59c]
+%12 committed mod:src/auth/password LIKELY SIMILAR-TO mod:src/auth/token @score:0.91 [3025479d]
+%13 committed mod:src/auth/session LIKELY SIMILAR-TO mod:src/auth/token @score:0.87 [4907b002]
+%14 committed mod:src/billing/invoice LIKELY SIMILAR-TO mod:src/billing/payments @score:0.89 [6158659b]
+%15 committed mod:src/billing/invoice LIKELY SIMILAR-TO mod:src/billing/tax @score:0.86 [4c17e89c]
+%16 committed mod:src/billing/payments LIKELY SIMILAR-TO mod:src/billing/tax @score:0.82 [fed429b6]
+> :stale
+%1 Domain[cluster:src/auth/token] missing (recipe/domain), not offered: waiting for Summary[mod:src/auth/password], Summary[mod:src/auth/session], Summary[mod:src/auth/token] to be refreshed first
+%2 Domain[cluster:src/billing/invoice] missing (recipe/domain), not offered: waiting for Summary[mod:src/billing/tax], Summary[mod:src/billing/invoice], Summary[mod:src/billing/payments] to be refreshed first
+%3 Findings[mod:src/auth/password] missing (recipe/file-findings), offered
+%4 Findings[mod:src/auth/session] missing (recipe/file-findings), offered
+%5 Findings[mod:src/auth/token] missing (recipe/file-findings), offered
+%6 Findings[mod:src/billing/invoice] missing (recipe/file-findings), offered
+%7 Findings[mod:src/billing/payments] missing (recipe/file-findings), offered
+%8 Findings[mod:src/billing/tax] missing (recipe/file-findings), offered
+%9 Summary[mod:src/auth/password] missing (recipe/file-summary), offered
+%10 Summary[mod:src/auth/session] missing (recipe/file-summary), offered
+%11 Summary[mod:src/auth/token] missing (recipe/file-summary), offered
+%12 Summary[mod:src/billing/invoice] missing (recipe/file-summary), offered
+%13 Summary[mod:src/billing/payments] missing (recipe/file-summary), offered
+%14 Summary[mod:src/billing/tax] missing (recipe/file-summary), offered
+> :jobs
+17 proposals from jobs
+%1 committed producer:inference LIKELY REFRESHES Findings[mod:src/auth/password] @basis:{{hash}} @rev:g{{hash}} [8aee9d67]
+%2 committed producer:inference LIKELY REFRESHES Findings[mod:src/auth/session] @basis:{{hash}} @rev:g{{hash}} [64f2fa4b]
+%3 committed mod:src/auth/session LIKELY USES pattern:repository [d553da69]
+%4 committed producer:inference LIKELY REFRESHES Findings[mod:src/auth/token] @basis:{{hash}} @rev:g{{hash}} [5f583ffe]
+%5 committed producer:inference LIKELY REFRESHES Findings[mod:src/billing/invoice] @basis:{{hash}} @rev:g{{hash}} [fed6c6af]
+%6 committed mod:src/billing/invoice LIKELY USES pattern:repository [7516253d]
+%7 committed producer:inference LIKELY REFRESHES Findings[mod:src/billing/payments] @basis:{{hash}} @rev:g{{hash}} [ebaff1b4]
+%8 committed mod:src/billing/payments LIKELY USES pattern:repository [39381d1a]
+%9 committed producer:inference LIKELY REFRESHES Findings[mod:src/billing/tax] @basis:{{hash}} @rev:g{{hash}} [bbde56ae]
+%10 committed producer:inference LIKELY REFRESHES Summary[mod:src/auth/password] @basis:{{hash}} @rev:g{{hash}} [6ceb0048]
+%11 committed producer:inference LIKELY REFRESHES Summary[mod:src/auth/session] @basis:{{hash}} @rev:g{{hash}} [217702f3]
+%12 committed producer:inference LIKELY REFRESHES Summary[mod:src/auth/token] @basis:{{hash}} @rev:g{{hash}} [72bd3d60]
+%13 committed producer:inference LIKELY REFRESHES Summary[mod:src/billing/invoice] @basis:{{hash}} @rev:g{{hash}} [cbb57f3d]
+%14 committed producer:inference LIKELY REFRESHES Summary[mod:src/billing/payments] @basis:{{hash}} @rev:g{{hash}} [430d95be]
+%15 committed producer:inference LIKELY REFRESHES Summary[mod:src/billing/tax] @basis:{{hash}} @rev:g{{hash}} [80557895]
+%16 committed producer:inference LIKELY REFRESHES Domain[cluster:src/auth/token] @basis:{{hash}} @rev:g{{hash}} [80d8dafe]
+%17 committed producer:inference LIKELY REFRESHES Domain[cluster:src/billing/invoice] @basis:{{hash}} @rev:g{{hash}} [577e13bf]
+> :stale
+(none)
+> :fresh Summary[mod:src/billing/tax]
+Summary[mod:src/billing/tax] is fresh (derive by recipe/file-summary) at basis {{hash}}
+   inputs: mod:src/billing/tax@{{hash}}
+   refreshed@g{{hash}} by producer:inference at basis {{hash}} (seq 9260)
+   no refresh is offered
+> :fresh Domain[cluster:src/billing/invoice]
+Domain[cluster:src/billing/invoice] is fresh (integrate by recipe/domain) at basis {{hash}}
+   inputs: Summary[mod:src/billing/tax]@g{{hash}}, Summary[mod:src/billing/invoice]@g{{hash}}, Summary[mod:src/billing/payments]@g{{hash}}
+   refreshed@g{{hash}} by producer:inference at basis {{hash}} (seq 9288)
+   no refresh is offered
+   verification is due: nobody has reconstructed its inputs from it
+> :? ?m LIKELY USES ?p
+3 matches
+%1 ?m = mod:src/auth/session, ?p = pattern:repository  [d553da69]
+%2 ?m = mod:src/billing/invoice, ?p = pattern:repository  [7516253d]
+%3 ?m = mod:src/billing/payments, ?p = pattern:repository  [39381d1a]

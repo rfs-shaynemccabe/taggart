@@ -1,0 +1,153 @@
+; law/lineage: an observed claim without lineage to genesis is capped to
+; empirical. An anchored write has its revision's lineage: recorded, merged
+; into a trusted ref when the node's scopes declare one, and every agent or
+; pair edit in its history accepted by an owner.
+suite law/lineage
+
+case an observation without lineage is capped to empirical
+  write agent:bob no-lineage
+    mod:a REQUIRES cap:x
+  expect cap empirical
+
+case an observation with lineage passes
+  write extractor:lsp lineage
+    mod:a REQUIRES cap:x
+  expect pass
+
+case a capped write is not capped again
+  write agent:bob no-lineage capped
+    mod:a REQUIRES cap:x
+  expect pass
+
+case only observations need lineage
+  write agent:bob no-lineage
+    mod:a LIKELY REQUIRES cap:x
+  expect pass
+
+case an anchored observation has its revision's lineage
+  revision mod:a r1
+  write extractor:lsp anchor:mod:a@r1
+    mod:a REQUIRES cap:x
+  expect pass
+
+case an unrecorded revision has no lineage
+  write extractor:lsp anchor:mod:a@r9
+    mod:a REQUIRES cap:x
+  expect cap empirical
+
+case with a trusted ref, an unmerged revision has no lineage
+  given
+    store MUST HAS trusted-ref: main
+  revision mod:a r1
+  revision mod:a f1 r1
+  ref main mod:a@r1
+  write extractor:lsp anchor:mod:a@f1
+    mod:a REQUIRES cap:x
+  expect cap empirical
+
+case a merged revision has lineage
+  given
+    store MUST HAS trusted-ref: main
+  revision mod:a r1
+  revision mod:a f1 r1
+  ref main mod:a@f1
+  write extractor:lsp anchor:mod:a@r1
+    mod:a REQUIRES cap:x
+  expect pass
+
+case a scope declares its own trusted ref
+  given
+    Directory MUST IS Type
+    Directory MUST EXTENDS Scope
+    path:web/ MUST IS Directory
+      HAS trusted-ref: release
+    mod:a MUST PART-OF path:web/
+  revision mod:a r1
+  revision mod:a r2 r1
+  ref release mod:a@r1
+  write extractor:lsp anchor:mod:a@r2
+    mod:a REQUIRES cap:x
+  expect cap empirical
+
+case an agent's edit breaks lineage
+  given
+    agent:bob MUST IS Agent
+  revision mod:a r1
+  revision mod:a r2 r1 by:agent:bob
+  write extractor:lsp anchor:mod:a@r2
+    mod:a REQUIRES cap:x
+  expect cap empirical
+
+case a pair's edit breaks lineage
+  given
+    pair:alice MUST IS Pair
+  revision mod:a r1
+  revision mod:a r2 r1 by:pair:alice
+  write extractor:lsp anchor:mod:a@r2
+    mod:a REQUIRES cap:x
+  expect cap empirical
+
+case a human's edit keeps lineage
+  given
+    user:alice MUST IS Human
+  revision mod:a r1
+  revision mod:a r2 r1 by:user:alice
+  write extractor:lsp anchor:mod:a@r2
+    mod:a REQUIRES cap:x
+  expect pass
+
+case an owner's acceptance restores lineage
+  given
+    user:owner MUST OWNS store
+    agent:bob MUST IS Agent
+    user:owner MUST ACCEPTS mod:a @rev:r2
+  revision mod:a r1
+  revision mod:a r2 r1 by:agent:bob
+  write extractor:lsp anchor:mod:a@r2
+    mod:a REQUIRES cap:x
+  expect pass
+
+case an unaccepted edit stays in every later revision
+  given
+    agent:bob MUST IS Agent
+  revision mod:a r1
+  revision mod:a r2 r1 by:agent:bob
+  revision mod:a r3 r2
+  write extractor:lsp anchor:mod:a@r3
+    mod:a REQUIRES cap:x
+  expect cap empirical
+
+case accepting a later revision covers the edit before it
+  given
+    user:owner MUST OWNS store
+    agent:bob MUST IS Agent
+    user:owner MUST ACCEPTS mod:a @rev:r3
+  revision mod:a r1
+  revision mod:a r2 r1 by:agent:bob
+  revision mod:a r3 r2
+  write extractor:lsp anchor:mod:a@r3
+    mod:a REQUIRES cap:x
+  expect pass
+
+case an acceptance that predates the edit does not cover it
+  given
+    user:owner MUST OWNS store
+    agent:bob MUST IS Agent
+    user:owner MUST ACCEPTS mod:a @rev:r1
+  revision mod:a r1
+  revision mod:a r2 r1 by:agent:bob
+  write extractor:lsp anchor:mod:a@r2
+    mod:a REQUIRES cap:x
+  expect cap empirical
+
+case only an owner's acceptance counts
+  given
+    user:owner MUST OWNS store
+    agent:bob MUST IS Agent
+    user:mallory MUST IS Principal
+    user:mallory MUST ACCEPTS mod:a @rev:r2
+  revision mod:a r1
+  revision mod:a r2 r1 by:agent:bob
+  write extractor:lsp anchor:mod:a@r2
+    mod:a REQUIRES cap:x
+  expect cap empirical

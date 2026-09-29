@@ -1,0 +1,26 @@
+(rule_text
+  (body
+    (premise
+      (var)
+      (modality)
+      (has_form
+        (has_kw)
+        (name)
+        (var)))
+    (comparison
+      (var)
+      (cmp)
+      (number))
+    (premise
+      (var)
+      (modality)
+      (verb_form
+        (verb)
+        (var))))
+  (heads
+    (head
+      (var)
+      (modality)
+      (verb_form
+        (verb)
+        (var)))))

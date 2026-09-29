@@ -1,0 +1,63 @@
+; dialect/services-ext: finer-grained topology relations on top of
+; dialect/services. None of them is checked directly; rules translate them
+; into CHILD-OF and ACCESSES, so the hierarchy rollup and the ledger boundary
+; of dialect/services apply to them unchanged.
+
+dialect/services-ext MUST IS Dialect
+  HAS version: 1
+  HAS gloss: "Containment, calls, and data reads, mapped onto dialect/services"
+  EXTENDS dialect/services
+
+; ---------------------------------------------------------------- relations
+
+; Feeds the hierarchy: the inverse direction of CHILD-OF, as a deploy tool
+; writes it.
+CONTAINS MUST IS Relation
+  HAS gloss: "Parent service X deploys and contains child service Y"
+  DOMAIN Service
+  RANGE Service
+  ADMITS observed, empirical
+
+; Feeds the boundary: a synchronous call is an access.
+CALLS MUST IS Relation
+  HAS gloss: "Service X invokes an endpoint of service Y"
+  DOMAIN Service
+  RANGE Service
+  ADMITS observed, empirical
+
+; Feeds the boundary: reading another service's data store is an access.
+READS-FROM MUST IS Relation
+  HAS gloss: "Service X reads data owned by service Y"
+  DOMAIN Service
+  RANGE Service
+  ADMITS observed, empirical
+
+; ---------------------------------------------------------------- sources
+
+extractor:topology MUST IS Extractor
+  HAS gloss: "Reads service topology files: containment, calls, and data reads"
+  HAS implementation: `file://./extractors/topology@sha256:1111111111111111111111111111111111111111111111111111111111111111`
+  HAS deterministic: true
+  HAS anchor: artifact
+  EMITS CONTAINS, CALLS, READS-FROM
+
+CONTAINS MUST ASSERTED-BY extractor:topology @modality:observed
+CALLS MUST ASSERTED-BY extractor:topology @modality:observed
+READS-FROM MUST ASSERTED-BY extractor:topology @modality:observed
+
+; Runtime traces seen by agents are empirical.
+CALLS MUST ASSERTED-BY Agent @modality:empirical
+
+; ---------------------------------------------------------------- rules
+; Each rule keeps its premise's class (?m ranges over observed and empirical).
+; They conclude relations declared in dialect/services; registering a rule is
+; the grant for its head relation (README D6).
+
+rule/contains-child MUST IS Rule
+  HAS rule: `?p ?m CONTAINS ?c => ?c ?m CHILD-OF ?p`
+
+rule/calls-access MUST IS Rule
+  HAS rule: `?a ?m CALLS ?b => ?a ?m ACCESSES ?b`
+
+rule/reads-access MUST IS Rule
+  HAS rule: `?a ?m READS-FROM ?b => ?a ?m ACCESSES ?b`

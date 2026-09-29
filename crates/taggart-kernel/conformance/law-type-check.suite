@@ -1,0 +1,147 @@
+; law/type-check: the relation is declared, not deprecated, and used in the
+; right form; the subject and object have the declared types when their types
+; are known; a norm carries no confidence (M12).
+suite law/type-check
+  given
+    user:owner MUST OWNS store
+    Module MUST IS Type
+    Capability MUST IS Type
+    REQUIRES MUST IS Relation
+      DOMAIN Module
+      RANGE Capability
+    PINNED MUST IS Relation
+      ADMITS MUST
+    size MUST IS Attribute
+    mod:a MUST IS Module
+    cap:x MUST IS Capability
+    cap:y MUST IS Capability
+    DEPENDS MUST IS Relation
+    DEPENDS MUST RENAMED-TO REQUIRES
+    LINKS MUST IS Relation
+    dialect/x MUST DEPRECATES LINKS
+
+case a well-typed claim passes
+  write user:owner
+    mod:a MUST REQUIRES cap:x
+  expect pass
+
+case an undeclared relation is refused
+  write user:owner
+    mod:a MUST FROBS cap:x
+  expect reject `FROBS is not a declared relation`
+
+case the subject must have the domain type
+  write user:owner
+    cap:x MUST REQUIRES cap:y
+  expect reject `REQUIRES needs a subject of type Module; cap:x is a Capability`
+
+case the object must have the range type
+  write user:owner
+    mod:a MUST REQUIRES mod:a
+  expect reject `needs a object of type Capability`
+
+case nodes of unknown type pass
+  write user:owner
+    mod:z MUST REQUIRES cap:z
+  expect pass
+
+case a relation is not an attribute
+  write user:owner
+    mod:a MUST HAS REQUIRES: cap:x
+  expect reject `REQUIRES is a relation, not an attribute`
+
+case an attribute is written with HAS
+  given
+    SIZE MUST IS Attribute
+  write user:owner
+    mod:a MUST SIZE cap:x
+  expect reject `SIZE is an attribute: write `
+
+case a relation admits only its modalities
+  write user:owner
+    mod:a LIKELY PINNED cap:x
+  expect reject `PINNED does not admit empirical claims`
+
+case the genesis claim passes
+  write system:principal
+    user:owner MUST OWNS store
+  expect pass
+
+case a deprecated relation refuses new writes
+  write user:owner
+    mod:a MUST LINKS cap:x
+  expect reject `LINKS is deprecated`
+
+case a renamed relation names its successor
+  write user:owner
+    mod:a MUST DEPENDS cap:x
+  expect reject `DEPENDS is deprecated; existing claims stay readable, new writes are refused: write REQUIRES`
+
+case the successor of a rename is not deprecated
+  write user:owner
+    mod:a MUST REQUIRES cap:x
+  expect pass
+
+case a norm carries no confidence
+  write user:owner
+    mod:a MUST REQUIRES cap:x @ 70%
+  expect reject `a norm carries no confidence`
+
+case a norm holds at full confidence
+  write user:owner
+    mod:a MUST REQUIRES cap:x @ 100%
+  expect pass
+
+case a suggested norm keeps its confidence to rank the review queue
+  write user:owner
+    mod:a MUST REQUIRES cap:x @ 70% #suggested
+  expect pass
+
+case an empirical claim keeps its confidence
+  write user:owner
+    mod:a LIKELY REQUIRES cap:x @ 70%
+  expect pass
+
+case a norm on a scope reaches its parts, so the scope need not fit
+  given
+    path:web/ MUST IS Scope
+  write user:owner
+    path:web/** MUST REQUIRES cap:x
+  expect pass
+
+case a norm on a type fits when its instances would
+  given
+    Service MUST IS Type
+    Service MUST EXTENDS Module
+  write user:owner
+    Service MUST REQUIRES cap:x
+  expect pass
+
+case a norm on an unrelated type does not fit
+  given
+    Service MUST IS Type
+  write user:owner
+    Service MUST REQUIRES cap:x
+  expect reject `REQUIRES needs a subject of type Module`
+
+case a negative norm reaches down its object too
+  given
+    path:web/ MUST IS Scope
+    path:db/ MUST IS Scope
+  write user:owner
+    path:web/** MUST-NOT REQUIRES path:db/**
+  expect pass
+
+case a positive norm does not reach down its object
+  given
+    path:db/ MUST IS Scope
+  write user:owner
+    mod:a MUST REQUIRES path:db/**
+  expect reject `REQUIRES needs a object of type Capability`
+
+case a fact about a scope is still type-checked
+  given
+    path:web/ MUST IS Scope
+  write user:owner
+    path:web/ LIKELY REQUIRES cap:x
+  expect reject `REQUIRES needs a subject of type Module`

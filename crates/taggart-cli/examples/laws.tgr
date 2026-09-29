@@ -1,0 +1,26 @@
+; Laws are vendored from the registry into the fingerprint cache before
+; they load. The law root is a merkle root over every active law's pin,
+; suite, lineage and requirements; genesis cited it, and each change to the
+; law set logs a new one linked to the last.
+:root
+:root proof law/exists
+
+:install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
+:install dialect/base laws/base-1.0.0.tg
+:install dialect/dependent laws/dependent.tg
+:root proof law/dependent
+
+; 1.1.0 supersedes 1.0.0 and passes law/dependent's suite: taken.
+:install dialect/base laws/base-1.1.0.tg
+:root proof law/base
+
+; 2.0.0 fails the suite, so the upgrade is refused, naming law/dependent,
+; and 1.1.0 stays.
+:install dialect/base laws/base-2.0.0.tg
+:root proof law/base
+
+; Resolution turns a range into the exact pin to write: the highest version
+; in range that every dependent still accepts.
+:resolve @taggart/test-laws#law/test-base >=1.0.0, <2
+:resolve @taggart/test-laws#law/test-base >=1.0.0
+:replay

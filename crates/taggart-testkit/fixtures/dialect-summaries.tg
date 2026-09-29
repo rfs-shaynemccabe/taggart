@@ -1,0 +1,88 @@
+; dialect/summaries: what an agent reads before it opens a file. Each module
+; extractor:lsp finds gets a one-sentence summary derived from its content,
+; each cohesive cluster kernel/cluster finds gets a domain folded from its
+; members' summaries, and each module gets findings: what it likely requires,
+; provides or uses that static analysis missed, reported as claims under the
+; producer's grants. Installed after dialect/code, kernel/cluster and
+; kernel/generative.
+
+dialect/summaries MUST IS Dialect
+  HAS gloss: "Generated summaries of modules and the domains they cluster into"
+  EXTENDS kernel/cluster
+  EXTENDS kernel/generative
+
+; Rules that write IS from IS premises are recursive to law/chain.
+store MUST HAS rule-depth: 3
+Module MUST HAS fidelity: 3
+
+FileSummary MUST IS Type
+  HAS gloss: "A module, in a sentence"
+  HAS fidelity: 2
+  HAS schema: `{"type": "object", "required": ["summary"], "properties": {"summary": {"type": "string"}, "topics": {"type": "array", "items": {"type": "string"}}}}`
+Domain MUST IS Type
+  HAS gloss: "What the modules in a cluster do together"
+  HAS fidelity: 4
+  HAS schema: `{"type": "object", "required": ["summary"], "properties": {"summary": {"type": "string"}, "name": {"type": "string"}}}`
+
+Pattern MUST IS Type
+  HAS gloss: "A design pattern a module can use"
+USES MUST IS Relation
+  HAS gloss: "Module S uses design pattern O"
+  DOMAIN Module
+  RANGE Pattern
+  ADMITS empirical
+pattern:retry MUST IS Pattern
+pattern:cache MUST IS Pattern
+pattern:event-emitter MUST IS Pattern
+pattern:singleton MUST IS Pattern
+pattern:dependency-injection MUST IS Pattern
+pattern:middleware MUST IS Pattern
+pattern:repository MUST IS Pattern
+pattern:factory MUST IS Pattern
+
+recipe/file-summary MUST IS Recipe
+  HAS spec: "Summarize what this module does in one sentence, for an engineer deciding whether to open it. Answer as JSON with a summary and up to five topics."
+  HAS mode: derive
+  HAS signature: `Module -> FileSummary`
+  HAS output: FileSummary
+  HAS reads: `content`
+  HAS input-cap: 4k tokens
+  HAS level: `0 -> 1`
+  HAS verify: `embedding >= 0.5`
+recipe/domain MUST IS Recipe
+  HAS spec: "These are summaries of modules that cluster together, or of groups of them. Say what they do together in two sentences, and name the domain in a few words. Answer as JSON with a summary and a name."
+  HAS mode: integrate
+  HAS signature: `Domain, FileSummary -> Domain`
+  HAS output: Domain
+  HAS branching: 4
+  HAS accumulator-kind: bounded
+  HAS level: `1 + highest member level`
+recipe/file-findings MUST IS Recipe
+  HAS spec: "Report the capabilities this module likely requires or provides that its imports and exports do not already show (runtime lookups, environment variables, network calls, events), and the design patterns it uses. The patterns are pattern:retry, pattern:cache, pattern:event-emitter, pattern:singleton, pattern:dependency-injection, pattern:middleware, pattern:repository and pattern:factory."
+  HAS mode: analyze
+  HAS signature: `Module -> Findings`
+  HAS output: Findings
+  HAS prompt: prompt/taggart-claims
+  HAS reads: `content, claims(PROVIDES, REQUIRES)`
+  HAS input-cap: 4k tokens
+
+rule/file-summaries MUST IS Rule
+  HAS rule: `?m IS Module => Summary[?m] LIKELY IS FileSummary, derive(recipe/file-summary, Summary[?m], ?m)`
+rule/domain-identification MUST IS Rule
+  HAS rule: `?k LIKELY IS Cluster, ?g LIKELY IN ?k, ?k LIKELY HAS cohesion: ?c, ?c > 0.7 => Domain[?k] LIKELY IS Domain, integrate(recipe/domain, Domain[?k], Summary[?g])`
+  HAS pins: inputs
+rule/file-findings MUST IS Rule
+  HAS rule: `?m IS Module => Findings[?m] LIKELY IS Findings, analyze(recipe/file-findings, Findings[?m], ?m)`
+
+; producer:inference refreshes all three through the Inference-Server. It
+; reads $TAGGART_INFERENCE_TOKEN, and $TAGGART_INFERENCE_URL unless a
+; `HAS config:` gives `{"url": ...}`. Its findings are empirical, in the
+; relations granted here.
+producer:inference MUST IS Producer
+  HAS hook: react
+  HAS matches: `became stale: recipe/file-summary, recipe/domain, recipe/file-findings`
+  HAS implementation: `file://target/sources/inference-process@sha256:{{inference-process}}`
+REFRESHES MUST ASSERTED-BY producer:inference @modality:empirical
+REQUIRES MUST ASSERTED-BY producer:inference @modality:empirical
+PROVIDES MUST ASSERTED-BY producer:inference @modality:empirical
+USES MUST ASSERTED-BY producer:inference @modality:empirical

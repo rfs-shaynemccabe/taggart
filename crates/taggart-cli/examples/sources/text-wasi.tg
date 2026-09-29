@@ -1,0 +1,9 @@
+; The same text extractor, pinned to its WASI component build.
+extractor:text MUST IS Extractor
+  HAS implementation: `file://target/sources/claim-text-wasi@sha256:{{claim-text-wasi}}`
+  HAS anchor: artifact
+  EMITS IS, REQUIRES, PROVIDES, IMPLEMENTS
+IS MUST ASSERTED-BY extractor:text @modality:observed
+REQUIRES MUST ASSERTED-BY extractor:text @modality:observed
+PROVIDES MUST ASSERTED-BY extractor:text @modality:observed
+IMPLEMENTS MUST ASSERTED-BY extractor:text @modality:observed

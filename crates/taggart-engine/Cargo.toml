@@ -1,0 +1,23 @@
+[package]
+name = "taggart-engine"
+description = "The Taggart engine core: bootstrap, the hook pipeline, proposals, the rule evaluator, confront, and resolve."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+taggart-model = { workspace = true }
+taggart-syntax = { workspace = true }
+taggart-ports = { workspace = true }
+taggart-host = { workspace = true }
+serde = "1"
+serde_json = "1"
+sha2 = "0.11"
+hex = "0.4"
+semver = "1"
+thiserror = "2"
+
+[dev-dependencies]
+taggart-lawbuild = { workspace = true }
+taggart-kernel = { workspace = true }

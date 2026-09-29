@@ -1,0 +1,15 @@
+; The store store-1.tgr left, reopened: its dialect, its source, cap:x and
+; mod:a are all there, and the rule fires on what arrives now.
+:observe mod:b
+  mod:b IS Module
+  mod:b PROVIDES cap:x
+
+:find mod:a DEPENDS-ON mod:b
+
+; mod:a's next revision is r2, and the extractor's closed world drops
+; what it no longer finds.
+:observe mod:a
+  mod:a IS Module
+
+:find mod:a DEPENDS-ON mod:b
+:about mod:a

@@ -1,0 +1,474 @@
+//! Translate a pest grammar into a tree-sitter `grammar.js`.
+//!
+//! The pest grammars are the single source of Taggart's syntax. This emitter
+//! accepts a subset of pest that has a faithful tree-sitter reading and fails
+//! loudly on anything outside it:
+//!
+//! - normal rules become named rules, silent rules become hidden `_rules`;
+//! - atomic rules become `token(...)`, with the rules they call inlined;
+//! - `WHITESPACE` and `COMMENT` become `extras`;
+//! - inside a token, `!X ~ ANY` over single characters becomes a negated
+//!   character class, and a leading or trailing `!X` is a keyword boundary that
+//!   tree-sitter's longest-match lexing already provides, so it is dropped;
+//! - lookahead outside a token, the stack (PUSH/PEEK/DROP), bounded repetition
+//!   and case-insensitive strings are rejected;
+//! - a `/// prec: N` doc comment on a rule becomes a precedence hint.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+
+use anyhow::{anyhow, bail, Context, Result};
+use pest_meta::ast::{Expr, Rule as AstRule, RuleType};
+use pest_meta::parser::{self, Rule as MetaRule};
+
+pub fn emit(grammar_name: &str, pest_source: &str) -> Result<String> {
+    let pairs = parser::parse(MetaRule::grammar_rules, pest_source)
+        .map_err(|e| anyhow!("pest grammar does not parse: {e}"))?;
+    let rules = parser::consume_rules(pairs).map_err(|errs| {
+        anyhow!("pest grammar is invalid: {}", errs.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))
+    })?;
+    Emitter::new(&rules, pest_source)?.render(grammar_name)
+}
+
+struct Emitter<'a> {
+    rules: HashMap<&'a str, &'a AstRule>,
+    order: Vec<&'a str>,
+    prec: HashMap<String, i32>,
+}
+
+impl<'a> Emitter<'a> {
+    fn new(rules: &'a [AstRule], source: &str) -> Result<Self> {
+        let order = rules.iter().map(|r| r.name.as_str()).collect();
+        let rules = rules.iter().map(|r| (r.name.as_str(), r)).collect();
+        Ok(Emitter { rules, order, prec: precedence_hints(source)? })
+    }
+
+    fn render(&self, grammar_name: &str) -> Result<String> {
+        let start = self
+            .order
+            .iter()
+            .copied()
+            .find(|name| mentions(&self.rules[name].expr, "SOI"))
+            .ok_or_else(|| anyhow!("no rule starts with SOI"))?;
+
+        // Whitespace is a plain separator. A comment must be a rule of its own:
+        // folded into the separator, tree-sitter ends it wherever a valid token
+        // could start.
+        let mut extras = Vec::new();
+        let mut body = Vec::new();
+        if let Some(rule) = self.rules.get("WHITESPACE") {
+            extras.push(format!("token({})", self.token(&rule.expr, 0)?.render()));
+        }
+        if let Some(rule) = self.rules.get("COMMENT") {
+            extras.push("$._comment".to_string());
+            body.push(format!("    _comment: $ => token({}),", self.token(&rule.expr, 0)?.render()));
+        }
+
+        // Emit rules reachable from the start rule, start first (tree-sitter's root).
+        let mut emitted = BTreeMap::new();
+        let start_at = body.len();
+        let mut queue = VecDeque::from([start.to_string()]);
+        let mut newline = false;
+        while let Some(name) = queue.pop_front() {
+            if emitted.contains_key(&name) {
+                continue;
+            }
+            let rule = *self.rules.get(name.as_str()).ok_or_else(|| anyhow!("unknown rule `{name}`"))?;
+            emitted.insert(name.clone(), ());
+            let js = match rule.ty {
+                RuleType::Atomic | RuleType::CompoundAtomic => {
+                    let token = self.token(&rule.expr, 0).with_context(|| format!("in token rule `{name}`"))?;
+                    match self.prec.get(&name) {
+                        Some(p) => format!("token(prec({p}, {}))", token.render()),
+                        None => format!("token({})", token.render()),
+                    }
+                }
+                RuleType::Normal | RuleType::Silent => {
+                    let mut refs = Vec::new();
+                    let expr = self
+                        .syntax(&rule.expr, &mut refs, &mut newline)
+                        .with_context(|| format!("in rule `{name}`"))?
+                        .unwrap_or_else(|| "blank()".into());
+                    queue.extend(refs);
+                    match self.prec.get(&name) {
+                        Some(p) => format!("prec({p}, {expr})"),
+                        None => expr,
+                    }
+                }
+                RuleType::NonAtomic => bail!("rule `{name}`: non-atomic (!) rules are outside the subset"),
+            };
+            body.push(format!("    {}: $ => {js},", self.js_name(rule)));
+        }
+        if newline {
+            body.push("    _newline: $ => token(choice('\\n', '\\r\\n', '\\r')),".into());
+        }
+        // The root rule must come first.
+        body[..].rotate_left(start_at);
+
+        Ok(format!(
+            "// Generated by `cargo xtask gen-tree-sitter` from the pest grammar. Do not edit.\n\
+             module.exports = grammar({{\n  name: '{grammar_name}',\n\n  extras: $ => [{}],\n\n  rules: {{\n{}\n  }},\n}});\n",
+            extras.join(", "),
+            body.join("\n")
+        ))
+    }
+
+    fn js_name(&self, rule: &AstRule) -> String {
+        match rule.ty {
+            RuleType::Silent => format!("_{}", rule.name),
+            _ => rule.name.clone(),
+        }
+    }
+
+    /// A non-atomic expression. `None` means it matches nothing visible (SOI, EOI).
+    fn syntax(&self, expr: &Expr, refs: &mut Vec<String>, newline: &mut bool) -> Result<Option<String>> {
+        Ok(Some(match expr {
+            Expr::Str(s) => js_string(s),
+            Expr::Range(a, b) => format!("/[{}-{}]/", class_char(first(a)?), class_char(first(b)?)),
+            Expr::Ident(name) => match name.as_str() {
+                "SOI" | "EOI" => return Ok(None),
+                "NEWLINE" => {
+                    *newline = true;
+                    "$._newline".into()
+                }
+                _ if builtin_class(name).is_some() => Tok::Class(builtin_class(name).unwrap(), false).render(),
+                _ => {
+                    let rule = self.rules.get(name.as_str()).ok_or_else(|| anyhow!("unknown rule `{name}`"))?;
+                    refs.push(name.clone());
+                    format!("$.{}", self.js_name(rule))
+                }
+            },
+            Expr::Seq(..) => {
+                let mut parts = Vec::new();
+                for e in flatten_seq(expr) {
+                    if let Some(p) = self.syntax(e, refs, newline)? {
+                        parts.push(p);
+                    }
+                }
+                match parts.len() {
+                    0 => return Ok(None),
+                    1 => parts.pop().unwrap(),
+                    _ => format!("seq({})", parts.join(", ")),
+                }
+            }
+            Expr::Choice(..) => {
+                let mut parts = Vec::new();
+                for e in flatten_choice(expr) {
+                    parts.push(self.syntax(e, refs, newline)?.unwrap_or_else(|| "blank()".into()));
+                }
+                format!("choice({})", parts.join(", "))
+            }
+            Expr::Opt(e) => format!("optional({})", self.required(e, refs, newline)?),
+            Expr::Rep(e) => format!("repeat({})", self.required(e, refs, newline)?),
+            Expr::RepOnce(e) => format!("repeat1({})", self.required(e, refs, newline)?),
+            Expr::PosPred(_) | Expr::NegPred(_) => bail!("lookahead is only allowed inside atomic (@) rules"),
+            other => bail!("`{other:?}` is outside the translatable subset"),
+        }))
+    }
+
+    fn required(&self, expr: &Expr, refs: &mut Vec<String>, newline: &mut bool) -> Result<String> {
+        self.syntax(expr, refs, newline)?.ok_or_else(|| anyhow!("SOI/EOI inside a repetition"))
+    }
+
+    /// An expression inside a token rule, with called rules inlined.
+    fn token(&self, expr: &Expr, depth: usize) -> Result<Tok> {
+        if depth > 32 {
+            bail!("token rules recurse");
+        }
+        Ok(match expr {
+            Expr::Str(s) => Tok::Str(s.clone()),
+            Expr::Range(a, b) => Tok::Class(vec![(first(a)?, first(b)?)], false),
+            Expr::Ident(name) => match name.as_str() {
+                "NEWLINE" => Tok::Choice(vec![Tok::Str("\n".into()), Tok::Str("\r\n".into()), Tok::Str("\r".into())]),
+                "ANY" => Tok::Class(Vec::new(), true),
+                _ => match builtin_class(name) {
+                    Some(class) => Tok::Class(class, false),
+                    None => {
+                        let rule = self.rules.get(name.as_str()).ok_or_else(|| anyhow!("unknown rule `{name}`"))?;
+                        self.token(&rule.expr, depth + 1)?
+                    }
+                },
+            },
+            Expr::Seq(..) => {
+                let items = flatten_seq(expr);
+                let mut out: Vec<Tok> = Vec::new();
+                let mut i = 0;
+                while i < items.len() {
+                    match items[i] {
+                        Expr::NegPred(excluded) if matches!(items.get(i + 1), Some(Expr::Ident(n)) if n == "ANY") => {
+                            let chars = self.char_set(excluded)?;
+                            out.push(Tok::Class(chars, true));
+                            i += 2;
+                        }
+                        // A boundary at either end of the token: longest match covers it.
+                        Expr::NegPred(_) if i == 0 || i == items.len() - 1 => i += 1,
+                        Expr::NegPred(_) | Expr::PosPred(_) => {
+                            bail!("lookahead in the middle of a token is outside the subset")
+                        }
+                        e => {
+                            out.push(self.token(e, depth)?);
+                            i += 1;
+                        }
+                    }
+                }
+                if out.len() == 1 {
+                    out.pop().unwrap()
+                } else {
+                    Tok::Seq(out)
+                }
+            }
+            Expr::Choice(..) => {
+                let alts = flatten_choice(expr)
+                    .into_iter()
+                    .map(|e| self.token(e, depth))
+                    .collect::<Result<Vec<_>>>()?;
+                merge_classes(alts)
+            }
+            Expr::Opt(e) => Tok::Opt(Box::new(self.token(e, depth)?)),
+            Expr::Rep(e) => Tok::Rep(Box::new(self.token(e, depth)?)),
+            Expr::RepOnce(e) => Tok::Rep1(Box::new(self.token(e, depth)?)),
+            Expr::NegPred(_) | Expr::PosPred(_) => bail!("a bare lookahead is outside the subset"),
+            other => bail!("`{other:?}` is outside the translatable subset"),
+        })
+    }
+
+    /// The characters excluded by `!X ~ ANY`.
+    fn char_set(&self, expr: &Expr) -> Result<Vec<(char, char)>> {
+        Ok(match expr {
+            Expr::Str(s) => s.chars().map(|c| (c, c)).collect(),
+            Expr::Range(a, b) => vec![(first(a)?, first(b)?)],
+            Expr::Choice(..) => {
+                let mut out = Vec::new();
+                for e in flatten_choice(expr) {
+                    out.extend(self.char_set(e)?);
+                }
+                out
+            }
+            Expr::Ident(n) if n == "NEWLINE" => vec![('\n', '\n'), ('\r', '\r')],
+            Expr::Ident(n) => match builtin_class(n) {
+                Some(class) => class,
+                None => self.char_set(&self.rules.get(n.as_str()).ok_or_else(|| anyhow!("unknown rule `{n}`"))?.expr)?,
+            },
+            other => bail!("`!{other:?} ~ ANY` must exclude single characters"),
+        })
+    }
+}
+
+#[derive(Debug)]
+enum Tok {
+    Str(String),
+    /// Character ranges; `true` means negated.
+    Class(Vec<(char, char)>, bool),
+    Seq(Vec<Tok>),
+    Choice(Vec<Tok>),
+    Opt(Box<Tok>),
+    Rep(Box<Tok>),
+    Rep1(Box<Tok>),
+}
+
+impl Tok {
+    /// A string literal when the token is one, otherwise a single regex.
+    /// tree-sitter lexes `repeat(...)` inside `token(...)` differently from a
+    /// regex repetition when it crosses a separator, so tokens stay regexes.
+    fn render(&self) -> String {
+        match self {
+            Tok::Str(s) => js_string(s),
+            other => format!("/{}/", other.regex()),
+        }
+    }
+
+    fn regex(&self) -> String {
+        match self {
+            Tok::Str(s) => s.chars().map(regex_char).collect(),
+            Tok::Class(ranges, negated) => {
+                if ranges.is_empty() && *negated {
+                    return "[\\s\\S]".into();
+                }
+                let mut s = String::from(if *negated { "[^" } else { "[" });
+                for &(a, b) in ranges {
+                    s.push_str(&class_char(a));
+                    if a != b {
+                        s.push('-');
+                        s.push_str(&class_char(b));
+                    }
+                }
+                s.push(']');
+                s
+            }
+            Tok::Seq(items) => items.iter().map(Tok::atom).collect(),
+            Tok::Choice(items) => items.iter().map(Tok::regex).collect::<Vec<_>>().join("|"),
+            Tok::Opt(t) => format!("{}?", t.atom()),
+            Tok::Rep(t) => format!("{}*", t.atom()),
+            Tok::Rep1(t) => format!("{}+", t.atom()),
+        }
+    }
+
+    /// The regex, grouped when it would not bind as one unit.
+    fn atom(&self) -> String {
+        match self {
+            Tok::Class(..) => self.regex(),
+            Tok::Str(s) if s.chars().count() == 1 => self.regex(),
+            _ => format!("({})", self.regex()),
+        }
+    }
+}
+
+fn regex_char(c: char) -> String {
+    match c {
+        '\n' => "\\n".into(),
+        '\r' => "\\r".into(),
+        '\t' => "\\t".into(),
+        '\\' | '.' | '+' | '*' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '|' | '^' | '$' | '/' | '-' => {
+            format!("\\{c}")
+        }
+        c => c.to_string(),
+    }
+}
+
+/// Fold single characters and positive classes in a choice into one class.
+fn merge_classes(alts: Vec<Tok>) -> Tok {
+    let mut ranges = Vec::new();
+    let mut rest = Vec::new();
+    for alt in alts {
+        match alt {
+            Tok::Class(r, false) => ranges.extend(r),
+            Tok::Str(s) if s.chars().count() == 1 => {
+                let c = s.chars().next().unwrap();
+                ranges.push((c, c));
+            }
+            other => rest.push(other),
+        }
+    }
+    if !ranges.is_empty() {
+        rest.push(Tok::Class(ranges, false));
+    }
+    if rest.len() == 1 {
+        rest.pop().unwrap()
+    } else {
+        Tok::Choice(rest)
+    }
+}
+
+fn builtin_class(name: &str) -> Option<Vec<(char, char)>> {
+    Some(match name {
+        "ASCII_DIGIT" => vec![('0', '9')],
+        "ASCII_ALPHA" => vec![('a', 'z'), ('A', 'Z')],
+        "ASCII_ALPHA_UPPER" => vec![('A', 'Z')],
+        "ASCII_ALPHA_LOWER" => vec![('a', 'z')],
+        "ASCII_ALPHANUMERIC" => vec![('a', 'z'), ('A', 'Z'), ('0', '9')],
+        "ASCII_HEX_DIGIT" => vec![('0', '9'), ('a', 'f'), ('A', 'F')],
+        _ => return None,
+    })
+}
+
+fn flatten_seq(expr: &Expr) -> Vec<&Expr> {
+    match expr {
+        Expr::Seq(a, b) => {
+            let mut v = flatten_seq(a);
+            v.extend(flatten_seq(b));
+            v
+        }
+        e => vec![e],
+    }
+}
+
+fn flatten_choice(expr: &Expr) -> Vec<&Expr> {
+    match expr {
+        Expr::Choice(a, b) => {
+            let mut v = flatten_choice(a);
+            v.extend(flatten_choice(b));
+            v
+        }
+        e => vec![e],
+    }
+}
+
+fn mentions(expr: &Expr, ident: &str) -> bool {
+    expr.iter_top_down().any(|e| matches!(e, Expr::Ident(n) if n == ident))
+}
+
+fn first(s: &str) -> Result<char> {
+    s.chars().next().ok_or_else(|| anyhow!("empty range bound"))
+}
+
+fn class_char(c: char) -> String {
+    match c {
+        '\n' => "\\n".into(),
+        '\r' => "\\r".into(),
+        '\t' => "\\t".into(),
+        '\\' | ']' | '[' | '^' | '-' | '/' => format!("\\{c}"),
+        c => c.to_string(),
+    }
+}
+
+fn js_string(s: &str) -> String {
+    let mut out = String::from("'");
+    for c in s.chars() {
+        match c {
+            '\'' => out.push_str("\\'"),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out.push('\'');
+    out
+}
+
+/// `/// prec: N` doc comments, keyed by the rule they precede.
+fn precedence_hints(source: &str) -> Result<HashMap<String, i32>> {
+    let mut hints = HashMap::new();
+    let mut pending = None;
+    for line in source.lines() {
+        let line = line.trim();
+        if let Some(doc) = line.strip_prefix("///") {
+            if let Some(n) = doc.trim().strip_prefix("prec:") {
+                pending = Some(n.trim().parse::<i32>().with_context(|| format!("bad precedence hint `{line}`"))?);
+            }
+            continue;
+        }
+        if let Some(p) = pending.take() {
+            let name = line.split(|c: char| c.is_whitespace() || c == '=').next().unwrap_or_default();
+            if name.is_empty() {
+                bail!("`/// prec:` must directly precede a rule");
+            }
+            hints.insert(name.to_string(), p);
+        }
+    }
+    Ok(hints)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claim_grammar_translates() {
+        let js = emit("taggart", taggart_syntax::CLAIM_GRAMMAR).unwrap();
+        assert!(js.contains("modality: $ => token(prec(2,"), "{js}");
+        assert!(js.contains("_subject: $ =>"), "{js}");
+        assert!(js.contains("backtick: $ => token(/`([^`]*)`/)"), "{js}");
+        assert!(js.contains("extras: $ => [token(/[ \\t]/), $._comment]"), "{js}");
+        assert!(js.contains("module.exports = grammar({\n  name: 'taggart',\n\n  extras"), "{js}");
+        let rules = js.split("rules: {\n").nth(1).unwrap();
+        assert!(rules.trim_start().starts_with("file:"), "the root rule comes first:\n{js}");
+    }
+
+    #[test]
+    fn rule_grammar_translates() {
+        emit("taggart_rule", taggart_syntax::RULE_GRAMMAR).unwrap();
+    }
+
+    #[test]
+    fn lookahead_outside_tokens_is_rejected() {
+        let err = emit("x", "a = { SOI ~ !\"b\" ~ \"c\" ~ EOI }").unwrap_err();
+        assert!(format!("{err:#}").contains("lookahead"), "{err:#}");
+    }
+
+    #[test]
+    fn the_stack_is_rejected() {
+        let err = emit("x", "a = { SOI ~ PUSH(\"b\") ~ EOI }").unwrap_err();
+        assert!(format!("{err:#}").contains("outside the translatable subset"), "{err:#}");
+    }
+}

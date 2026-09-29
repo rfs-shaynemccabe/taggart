@@ -1,0 +1,34 @@
+; Pattern queries match rule bodies against the store, the way rules do.
+:install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
+:install dialect/text sources/text.tg
+cap:x MUST IS Capability
+cap:y MUST IS Capability
+cap:z MUST IS Capability
+
+:observe mod:a
+  mod:a IS Module
+  mod:a REQUIRES cap:x
+  mod:a REQUIRES cap:y
+
+:observe mod:b
+  mod:b IS Module
+  mod:b PROVIDES cap:x
+
+:observe mod:c
+  mod:c IS Module
+  mod:c PROVIDES cap:x
+  mod:c PROVIDES cap:z
+
+; A join: who can satisfy what each module requires.
+:? ?a REQUIRES ?c, ?b PROVIDES ?c
+
+; UNLESS: requirements nothing provides.
+:? ?a REQUIRES ?c UNLESS ?b PROVIDES ?c
+
+; A comparison, and an alias: NEEDS reads REQUIRES.
+:? ?a PROVIDES ?c, ?b PROVIDES ?c, ?a != ?b
+:? ?a NEEDS cap:y
+
+; Rows name the claims each premise matched.
+:? ?a REQUIRES cap:y
+:why %1

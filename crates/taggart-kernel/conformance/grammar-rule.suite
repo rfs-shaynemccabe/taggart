@@ -1,0 +1,17 @@
+; grammar/rule: the content of a `HAS rule:` literal.
+suite grammar/rule
+
+case a rule has premises and a head
+  parse
+    ?a PROVIDES ?c => ?a DEPENDS-ON ?a
+  expect rule
+
+case UNLESS premises and several heads
+  parse
+    ?a LIKELY REQUIRES ?c UNLESS ?a REQUIRES ?c => Finding(?a, ?c) LIKELY IS HiddenDependency
+  expect rule
+
+case a rule needs a head
+  parse
+    ?a PROVIDES ?c
+  expect error

@@ -1,0 +1,37 @@
+; law/grant-kind: a grant is written by who MUST OWNS store, at a modality
+; the relation admits.
+suite law/grant-kind
+  given
+    user:owner MUST OWNS store
+    PINNED MUST IS Relation
+      ADMITS MUST
+    REQUIRES MUST IS Relation
+    agent:bob MUST IS Agent
+
+case a grant at a modality the relation does not admit is refused
+  write user:owner
+    PINNED MUST ASSERTED-BY agent:bob @modality:observed
+  expect reject `PINNED admits only MUST`
+
+case a grant at an admitted modality passes
+  write user:owner
+    PINNED MUST ASSERTED-BY agent:bob @modality:MUST
+  expect pass
+
+case a relation that admits anything admits every grant
+  write user:owner
+    REQUIRES MUST ASSERTED-BY agent:bob @modality:empirical
+  expect pass
+
+case only who owns the store grants
+  write agent:bob
+    REQUIRES MUST ASSERTED-BY agent:bob @modality:empirical
+  expect reject `only who MUST OWNS store grants`
+
+case owning a smaller scope is not enough to grant
+  given
+    path:web/ MUST IS Scope
+    agent:bob MUST OWNS path:web/
+  write agent:bob
+    REQUIRES MUST ASSERTED-BY agent:bob @modality:empirical
+  expect reject `only who MUST OWNS store grants`

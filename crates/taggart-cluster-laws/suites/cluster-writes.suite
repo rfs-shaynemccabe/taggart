@@ -1,0 +1,103 @@
+; law/cluster-writes: extractor:cluster types nodes only as clusters, a
+; cluster continues only as a cluster, and similarity and membership rest
+; only on content with lineage to genesis.
+suite law/cluster-writes
+
+  given
+    Cluster MUST IS Type
+    Module MUST IS Type
+
+case the extractor types a node as a cluster
+  write extractor:cluster lineage
+    cluster:a LIKELY IS Cluster
+  expect pass
+
+case a type extending Cluster is a cluster type
+  given
+    Community MUST IS Type
+    Community MUST EXTENDS Cluster
+  write extractor:cluster lineage
+    cluster:a LIKELY IS Community
+  expect pass
+
+case the extractor types nothing else
+  write extractor:cluster lineage
+    mod:a LIKELY IS Module
+  expect reject `only as a Cluster`
+
+case other sources type nodes as they are granted
+  write agent:bob lineage
+    mod:a LIKELY IS Module
+  expect pass
+
+case a cluster continues as a cluster
+  given
+    cluster:a MUST IS Cluster
+    cluster:b MUST IS Cluster
+  write engine:continuity lineage
+    cluster:a LIKELY CONTINUES-AS cluster:b
+  expect pass
+
+case a cluster does not continue as a module
+  given
+    cluster:a MUST IS Cluster
+    mod:b MUST IS Module
+  write engine:continuity lineage
+    cluster:a LIKELY CONTINUES-AS mod:b
+  expect reject `continue only as a cluster`
+
+case a module does not continue as a cluster
+  given
+    mod:a MUST IS Module
+    cluster:b MUST IS Cluster
+  write extractor:cluster lineage
+    mod:a LIKELY CONTINUES-AS cluster:b
+  expect reject `only a cluster can continue`
+
+case a rename between modules is not this law's concern
+  given
+    mod:a MUST IS Module
+    mod:b MUST IS Module
+  write extractor:lsp lineage
+    mod:a CONTINUES-AS mod:b
+  expect pass
+
+case similarity with lineage passes
+  write extractor:cluster lineage
+    mod:a LIKELY SIMILAR-TO mod:b @score:0.91
+  expect pass
+
+case similarity without lineage is rejected
+  write extractor:cluster no-lineage
+    mod:a LIKELY SIMILAR-TO mod:b
+  expect reject `lineage`
+
+case membership anchored to a recorded revision passes
+  revision app:shop r1
+  write extractor:cluster anchor:app:shop@r1
+    mod:a LIKELY IN cluster:a
+  expect pass
+
+case membership anchored to an unrecorded revision is rejected
+  write extractor:cluster anchor:app:shop@r9
+    mod:a LIKELY IN cluster:a
+  expect reject `lineage`
+
+case membership from an agent's unaccepted edit is rejected
+  given
+    agent:bob MUST IS Agent
+  revision app:shop r1
+  revision app:shop r2 r1 by:agent:bob
+  write extractor:cluster anchor:app:shop@r2
+    mod:a LIKELY IN cluster:a
+  expect reject `lineage`
+
+case a retraction passes
+  write extractor:cluster no-lineage retract
+    mod:a LIKELY IN cluster:a
+  expect pass
+
+case cohesion is not this law's concern
+  write extractor:cluster no-lineage
+    cluster:a LIKELY HAS cohesion: 0.8
+  expect pass

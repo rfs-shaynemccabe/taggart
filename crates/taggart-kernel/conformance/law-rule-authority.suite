@@ -1,0 +1,27 @@
+; law/rule-authority: only the store owner, or system:principal, registers rules.
+suite law/rule-authority
+  given
+    user:owner MUST OWNS store
+    PROVIDES MUST IS Relation
+    DEPENDS-ON MUST IS Relation
+    agent:eve MUST IS Agent
+
+case the owner registers a rule
+  write user:owner
+    rule/r MUST HAS rule: `?a PROVIDES ?c => ?a DEPENDS-ON ?a`
+  expect pass
+
+case system:principal registers a rule
+  write system:principal
+    rule/r MUST HAS rule: `?a PROVIDES ?c => ?a DEPENDS-ON ?a`
+  expect pass
+
+case anyone else is refused
+  write agent:eve
+    rule/sneaky MUST HAS rule: `?a PROVIDES ?c => ?a DEPENDS-ON ?a`
+  expect reject `only the store owner registers rules`
+
+case grants are not rules
+  write agent:eve
+    PROVIDES MUST ASSERTED-BY agent:eve @modality:observed
+  expect pass

@@ -1,0 +1,90 @@
+; dialect/services: a service topology with a parent/child hierarchy and a
+; hard access boundary. Installed on top of kernel@1.
+;
+; Claims are admitted one at a time, in file order, so every type and
+; relation is declared before anything uses it.
+
+dialect/services MUST IS Dialect
+  HAS version: 1
+  HAS gloss: "Services, their parent/child hierarchy, and who may access whom"
+  EXTENDS kernel@1
+
+; ---------------------------------------------------------------- types
+
+Service MUST IS Type
+  HAS gloss: "A deployable service"
+
+; ---------------------------------------------------------------- relations
+
+; kernel@1 declares PART-OF but does not yet inherit norms down it, and this
+; dialect wants its own rollup rule anyway, so the hierarchy is its own relation.
+CHILD-OF MUST IS Relation
+  HAS gloss: "Service X is a component of parent service Y"
+  DOMAIN Service
+  RANGE Service
+  ADMITS observed, empirical
+
+ACCESSES MUST IS Relation
+  HAS gloss: "Service X reaches service Y (calls it, reads it, or writes to it)"
+  DOMAIN Service
+  RANGE Service
+  ADMITS observed, empirical, MAY, MUST-NOT
+
+CROSSES-BOUNDARY MUST IS Relation
+  HAS gloss: "Child service X reaches Y, which its parent must never access"
+  DOMAIN Service
+  RANGE Service
+  ADMITS observed, empirical
+
+; ---------------------------------------------------------------- services
+
+svc:storefront MUST IS Service
+  HAS gloss: "Customer-facing shop; parent of storefront-web and storefront-api"
+svc:storefront-web MUST IS Service
+  HAS gloss: "Storefront UI server"
+svc:storefront-api MUST IS Service
+  HAS gloss: "Storefront backend-for-frontend"
+svc:catalog MUST IS Service
+  HAS gloss: "Product catalog"
+svc:ledger MUST IS Service
+  HAS gloss: "Financial ledger; off limits to the storefront"
+
+; ---------------------------------------------------------------- sources
+
+; A deterministic, artifact-reading extractor over deployment manifests. Its
+; runs are closed-world, so a manifest that stops listing a child or an access
+; retracts it.
+extractor:manifest MUST IS Extractor
+  HAS gloss: "Reads deployment manifests: hierarchy and declared access"
+  HAS implementation: `file://./extractors/manifest@sha256:0000000000000000000000000000000000000000000000000000000000000000`
+  HAS deterministic: true
+  HAS anchor: artifact
+  EMITS CHILD-OF, ACCESSES
+
+CHILD-OF MUST ASSERTED-BY extractor:manifest @modality:observed
+ACCESSES MUST ASSERTED-BY extractor:manifest @modality:observed
+
+; Agents (for example, reading traces) may report access as empirical only.
+ACCESSES MUST ASSERTED-BY Agent @modality:empirical
+
+; ---------------------------------------------------------------- rules
+
+; Hierarchy consequence 1: a child's access is attributed to its parent. The
+; rule reads its own output, so access rolls up through any depth. The class
+; is the weaker of the two premises: an empirical child or access gives an
+; empirical parent access. A recursive rule needs a store-wide depth limit.
+store MUST HAS rule-depth: 8
+
+rule/rollup-access MUST IS Rule
+  HAS rule: `?c ?m CHILD-OF ?p, ?c ?n ACCESSES ?x => ?p max(?m, ?n) ACCESSES ?x`
+
+; Hierarchy consequence 2: a child that reaches something its parent must
+; never access is flagged at the child, not only at the parent.
+rule/boundary-breach MUST IS Rule
+  HAS rule: `?c ?m CHILD-OF ?p, ?p MUST-NOT ACCESSES ?x, ?c ?n ACCESSES ?x => ?c max(?m, ?n) CROSSES-BOUNDARY ?x`
+
+; ---------------------------------------------------------------- norms
+
+; The hard boundary. law/confront meets it with any observed or empirical
+; `svc:storefront ACCESSES svc:ledger`, including one rolled up from a child.
+$ledger-boundary: svc:storefront MUST-NOT ACCESSES svc:ledger

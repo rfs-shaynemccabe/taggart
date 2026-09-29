@@ -1,0 +1,32 @@
+; A pin keeps a node alive after its inputs dissolve; the node is degraded.
+:install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
+:install dialect/text sources/text.tg
+user:owner MUST IS Human
+cap:x MUST IS Capability
+
+:observe mod:a
+  mod:a IS Module
+  mod:a REQUIRES cap:x
+
+user:owner MUST PINS mod:a
+:degraded
+
+; The extractor stops seeing the module. Belief follows the extractor, so
+; :find no longer shows it, but the pin keeps its existence claim live.
+:observe mod:a
+  mod:b IS Module
+:find mod:a IS Module
+:? mod:a IS ?type
+:why %1
+:degraded
+
+; Retention keeps what live claims rest on and evicts the rest.
+:retain
+
+; Replay rebuilds the store from the log alone and checks it matches.
+:replay
+
+; Unpinned, the node dissolves.
+:retract user:owner MUST PINS mod:a
+:? mod:a IS ?type
+:degraded

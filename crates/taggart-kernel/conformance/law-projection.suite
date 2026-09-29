@@ -1,0 +1,97 @@
+; law/projection: `#contested` where a ranked assertion disputes the top one
+; inside the review band (30%..70%) or above it; `#suggested` claims are
+; hidden unless asked for.
+suite law/projection
+
+case a plain claim is visible
+  claim
+    mod:a LIKELY REQUIRES cap:x
+  assertion agent:bob
+  expect visible
+  expect tags
+
+case a suggested claim is hidden
+  claim
+    mod:a LIKELY REQUIRES cap:x
+  assertion agent:bob tag:suggested
+  expect hidden
+  expect tags suggested
+
+case a suggested claim is shown on request
+  claim
+    mod:a LIKELY REQUIRES cap:x
+  assertion agent:bob tag:suggested
+  show-suggested
+  expect visible
+
+case tags are the union over live sources
+  claim
+    mod:a LIKELY REQUIRES cap:x
+  assertion agent:bob tag:draft
+  assertion agent:eve tag:review tag:draft
+  expect tags draft review
+
+case retracted sources' tags do not count
+  claim
+    mod:a LIKELY REQUIRES cap:x
+  assertion agent:bob tag:suggested confidence:0
+  assertion agent:eve
+  expect visible
+  expect tags
+
+case agreeing sources are uncontested
+  claim
+    mod:a LIKELY REQUIRES cap:x
+  assertion agent:bob
+  assertion agent:eve confidence:60%
+  expect uncontested
+
+case a dispute inside the review band is contested
+  claim
+    mod:a LIKELY REQUIRES cap:x
+  assertion agent:bob confidence:90%
+  assertion agent:eve negated confidence:40%
+  expect contested
+  expect tags contested
+
+case a dispute above the review band is contested
+  claim
+    mod:a LIKELY REQUIRES cap:x
+  assertion agent:bob
+  assertion agent:eve negated
+  expect contested
+
+case a dispute below the review band is not
+  claim
+    mod:a LIKELY REQUIRES cap:x
+  assertion agent:bob confidence:90%
+  assertion agent:eve negated confidence:20%
+  expect uncontested
+
+case a view that sees nothing live hides the claim
+  claim
+    mod:a LIKELY REQUIRES cap:x
+  assertion agent:bob rev:5
+  view as-of:4
+  expect hidden
+
+case a branch view shows what its head descends from
+  revision mod:a r1
+  revision mod:a f1 r1
+  claim
+    mod:a REQUIRES cap:x
+  assertion extractor:lsp at:mod:a@r1 tag:draft
+  assertion extractor:lsp confidence:0 at:mod:a@f1
+  view head:mod:a@r1
+  expect visible
+  expect tags draft
+
+case a branch view hides what was retracted on it
+  revision mod:a r1
+  revision mod:a f1 r1
+  claim
+    mod:a REQUIRES cap:x
+  assertion extractor:lsp at:mod:a@r1
+  assertion extractor:lsp confidence:0 at:mod:a@f1
+  view head:mod:a@f1
+  expect hidden

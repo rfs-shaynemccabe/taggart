@@ -1,0 +1,45 @@
+; law/replay: replay reads recorded revisions and never re-runs a source. A
+; revision a non-deterministic source with a pinned artifact wrote records
+; the artifact it ran, which must be the pinned one, and the revisions it read.
+suite law/replay
+  given
+    Document MUST IS Type
+    doc:a MUST IS Document
+    user:alice MUST IS Human
+    extractor:md MUST IS Extractor
+      HAS deterministic: true
+      HAS implementation: `@acme/md@1.0.0#md@sha256:cd34`
+    producer:summarizer MUST IS Producer
+      HAS implementation: `@acme/summarizer@1.0.0#summarize@sha256:ab12`
+
+case a revision with no known author is its own record
+  produced doc:a r1
+  expect replayable
+
+case a person's revision is its own record
+  produced doc:a r1 by:user:alice
+  expect replayable
+
+case a deterministic source's revision can be reproduced
+  produced doc:a r1 by:extractor:md
+  expect replayable
+
+case a producer's revision records the artifact it ran and what it read
+  produced doc:a r2 by:producer:summarizer fingerprint:AB12 inputs:doc:a@r1
+  expect replayable
+
+case a producer that read nothing records that too
+  produced doc:a r1 by:producer:summarizer fingerprint:ab12 no-inputs
+  expect replayable
+
+case a producer's revision without its fingerprint cannot be replayed
+  produced doc:a r2 by:producer:summarizer inputs:doc:a@r1
+  expect refused record the fingerprint
+
+case a producer's revision from another artifact cannot be replayed
+  produced doc:a r2 by:producer:summarizer fingerprint:ffff inputs:doc:a@r1
+  expect refused not its pinned sha256:ab12
+
+case a producer's revision without its inputs cannot be replayed
+  produced doc:a r2 by:producer:summarizer fingerprint:ab12
+  expect refused record the revisions it read

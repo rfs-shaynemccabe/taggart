@@ -1,0 +1,97 @@
+; law/delegation: a connector that acts for a principal carries its authority
+; acts, from a trusted ref only. It never writes grants, delegation or
+; policy, and hands out ownership only strictly below a scope the principal
+; owns, never on store or a kernel.
+suite law/delegation
+  given
+    user:owner MUST OWNS store
+    store MUST HAS trusted-ref: main
+    Directory MUST IS Type
+    Directory MUST EXTENDS Scope
+    path:web/ MUST IS Directory
+    path:web/checkout/ MUST IS Directory
+    path:web/checkout/ MUST PART-OF path:web/
+    group:architecture MUST IS Principal
+    group:architecture MUST OWNS path:web/
+    connector:review MUST IS Connector
+      HAS acts-for: group:architecture
+    user:alice MUST IS Human
+    agent:bob MUST IS Agent
+    doc:adr MUST IS Thing
+
+case a connector writes its principal's norm from a trusted ref
+  revision doc:adr r1
+  ref main doc:adr@r1
+  write connector:review anchor:doc:adr@r1
+    path:web/ MUST REQUIRES cap:x
+  expect pass
+
+case a revision not merged into a trusted ref carries no authority
+  revision doc:adr r1
+  revision doc:adr r2 r1
+  ref main doc:adr@r1
+  write connector:review anchor:doc:adr@r2
+    path:web/ MUST REQUIRES cap:x
+  expect reject `only from a trusted ref`
+
+case an unanchored write carries no authority
+  write connector:review
+    path:web/ MUST REQUIRES cap:x
+  expect reject `only from a trusted ref`
+
+case a connector never grants
+  revision doc:adr r1
+  ref main doc:adr@r1
+  write connector:review anchor:doc:adr@r1
+    REQUIRES MUST ASSERTED-BY agent:bob @modality:empirical
+  expect reject `may not write ASSERTED-BY`
+
+case a connector never delegates
+  revision doc:adr r1
+  ref main doc:adr@r1
+  write connector:review anchor:doc:adr@r1
+    agent:bob MUST HAS acts-for: group:architecture
+  expect reject `may not write acts-for`
+
+case a connector never writes policy
+  revision doc:adr r1
+  ref main doc:adr@r1
+  write connector:review anchor:doc:adr@r1
+    policy/default-resolution MUST HAS confidence-floor: 10%
+  expect reject `grants, delegation and policy stay with group:architecture`
+
+case a connector assigns ownership strictly below its principal's scope
+  revision doc:adr r1
+  ref main doc:adr@r1
+  write connector:review anchor:doc:adr@r1
+    user:alice MUST OWNS path:web/checkout/
+  expect pass
+
+case a connector cannot hand out its principal's own scope
+  revision doc:adr r1
+  ref main doc:adr@r1
+  write connector:review anchor:doc:adr@r1
+    user:alice MUST OWNS path:web/
+  expect reject `owns no scope strictly above path:web/`
+
+case a connector never assigns the store
+  revision doc:adr r1
+  ref main doc:adr@r1
+  write connector:review anchor:doc:adr@r1
+    user:alice MUST OWNS store
+  expect reject `may not write OWNS on store`
+
+case a source that acts for no one is not delegated
+  write user:alice
+    path:web/ MUST REQUIRES cap:x
+  expect pass
+
+case an epistemic claim is not an authority act
+  write connector:review
+    path:web/ LIKELY REQUIRES cap:x
+  expect pass
+
+case a retraction passes
+  write connector:review retract
+    path:web/ MUST REQUIRES cap:x
+  expect pass

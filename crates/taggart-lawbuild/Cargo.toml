@@ -1,0 +1,17 @@
+[package]
+name = "taggart-lawbuild"
+description = "Builds Taggart law packages into wasm components and digests them, builds the test sources, and publishes both into a file:// registry. Used by xtask and by tests."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow = "1"
+wit-component = "0.259"
+sha2 = "0.11"
+hex = "0.4"
+serde_json = "1"
+taggart-kernel = { workspace = true }
+taggart-runner = { workspace = true }
+taggart-embed = { workspace = true }

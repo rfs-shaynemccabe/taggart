@@ -1,0 +1,60 @@
+; law/freshness: fresh at the latest refresh's basis, stale at another,
+; missing if never refreshed. A contract is offered for a node that is not
+; fresh, is not blocked, and waits on no input. Verification is due on a
+; pinned integrate node with no `reconstructs` claim.
+suite law/freshness
+
+case a node never refreshed is missing and offered
+  derived sum:a recipe:recipe/s mode:derive basis:b1
+  expect state missing
+  expect offered
+
+case a refresh at the current basis is fresh
+  derived sum:a recipe:recipe/s mode:derive basis:b1
+  refreshed agent:x basis:b1 rev:r1 seq:4
+  expect state fresh
+  expect not-offered
+
+case a refresh at another basis is stale
+  derived sum:a recipe:recipe/s mode:derive basis:b2
+  refreshed agent:x basis:b1 rev:r1 seq:4
+  expect state stale
+  expect offered
+  expect why `at another basis`
+
+case the latest refresh decides
+  derived sum:a recipe:recipe/s mode:derive basis:b1
+  refreshed agent:x basis:b1 rev:r1 seq:4
+  refreshed agent:y basis:b0 rev:r2 seq:9
+  expect state stale
+
+case a node waiting on an input is not offered
+  derived dom:a recipe:recipe/d mode:integrate basis:b1 waiting:sum:a,sum:b
+  expect state missing
+  expect not-offered
+  expect why `waiting for sum:a, sum:b`
+
+case a blocked node is not offered
+  derived sum:a recipe:recipe/s mode:derive basis:b1 blocked:the-prompt-did-not-resolve
+  expect not-offered
+  expect why `the prompt did not resolve`
+
+case inputs over the cap are cut
+  derived sum:a recipe:recipe/s mode:derive basis:b1 cap:4000 tokens:9000
+  expect offered
+  expect why `cut to 4000 tokens`
+
+case verification is due on a pinned integrate node
+  derived dom:a recipe:recipe/d mode:integrate basis:b1 pinned
+  refreshed agent:x basis:b1 rev:r1 seq:4
+  expect verification-due
+
+case a reconstruction settles it
+  derived dom:a recipe:recipe/d mode:integrate basis:b1 pinned reconstructed
+  refreshed agent:x basis:b1 rev:r1 seq:4
+  expect no-verification-due
+
+case derive nodes need no reconstruction
+  derived sum:a recipe:recipe/s mode:derive basis:b1 pinned
+  refreshed agent:x basis:b1 rev:r1 seq:4
+  expect no-verification-due

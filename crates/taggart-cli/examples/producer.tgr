@@ -1,0 +1,22 @@
+; A producer runs out of process, as the artifact it pins. This one pins a
+; package no registry has, so the supervisor disables it, and :attach stands
+; in with an in-process echo (sources.tgr runs a real one). It answers each
+; PROVIDES write with a LIKELY REQUIRES claim, proposed under its name.
+:install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
+:install dialect/text sources/text.tg
+cap:x MUST IS Capability
+:install dialect/producer producer.tg
+
+; It must run exactly the artifact it pins.
+:attach producer:echo ffff
+:attach producer:echo ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12 => {subject} LIKELY REQUIRES {object}
+
+:observe mod:a
+  mod:a IS Module
+  mod:a PROVIDES cap:x
+
+; Delivery is asynchronous: it waits in the producer's queue until jobs run.
+:deliveries producer:echo
+:jobs
+:deliveries producer:echo
+:get mod:a LIKELY REQUIRES cap:x

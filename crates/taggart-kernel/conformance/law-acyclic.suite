@@ -1,0 +1,55 @@
+; law/acyclic: a write that would close a cycle on an acyclic relation is
+; rejected from a deterministic source and demoted from anyone else.
+suite law/acyclic
+  given
+    user:owner MUST OWNS store
+    REQUIRES MUST IS Relation
+    path:b/ MUST PART-OF path:a/
+    path:c/ MUST PART-OF path:b/
+    extractor:paths MUST IS Extractor
+    agent:bob MUST IS Agent
+
+case extending the hierarchy passes
+  write extractor:paths
+    path:d/ PART-OF path:c/
+  expect pass
+
+case closing a cycle from a deterministic source is refused
+  write extractor:paths
+    path:a/ PART-OF path:c/
+  expect reject `path:a/ PART-OF path:c/ would close a cycle`
+
+case closing a cycle from anyone else is demoted
+  write agent:bob
+    path:a/ LIKELY PART-OF path:c/
+  expect demote suggested
+
+case a node part of itself is a cycle
+  write extractor:paths
+    path:a/ PART-OF path:a/
+  expect reject `would close a cycle`
+
+case a hypothesis does not move a node in the hierarchy
+  given
+    path:x/ LIKELY PART-OF path:c/
+  write extractor:paths
+    path:a/ PART-OF path:x/
+  expect pass
+
+case a negation closes nothing
+  write extractor:paths
+    path:a/ NOT PART-OF path:c/
+  expect pass
+
+case a relation that is not acyclic may loop
+  write extractor:paths
+    mod:a REQUIRES mod:a
+  expect pass
+
+case a cycle through a relation that is not transitive is still a cycle
+  given
+    name:b MUST ALIAS name:a
+    name:c MUST ALIAS name:b
+  write user:owner
+    name:a MUST ALIAS name:c
+  expect demote suggested

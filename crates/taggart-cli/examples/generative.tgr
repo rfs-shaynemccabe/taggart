@@ -1,0 +1,41 @@
+; kernel/generative is a plug-in kernel. Its recipes say how a node is derived
+; from others; a rule that calls a mode (derive, integrate, analyze) derives
+; one. A derived node is fresh while its latest refresh is at the basis its
+; inputs give it now, and a refresh is a write law/refresh governs.
+:install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
+:install dialect/text sources/text.tg
+:install kernel/cluster ../../taggart-cluster-laws/kernel-cluster.tg
+:install kernel/generative ../../taggart-generative-laws/kernel-generative.tg
+:install dialect/summaries ../../taggart-testkit/fixtures/dialect-summaries.tg
+
+; A module derives its summary and its findings. Neither has been written.
+:observe mod:tax
+  mod:tax IS Module
+  ; computes invoice tax totals from line items and regional rates
+:stale
+:fresh Summary[mod:tax]
+
+; agent:bob refreshes the summary at the basis it advertises. The content must
+; match FileSummary's schema.
+:as agent:bob
+:refresh Summary[mod:tax] -
+  tax totals
+:refresh Summary[mod:tax] -
+  {"summary": "Computes invoice tax totals from line items and regional rates"}
+:fresh Summary[mod:tax]
+:get Summary[mod:tax] LIKELY IS FileSummary
+
+; The same basis once is enough.
+:refresh Summary[mod:tax] -
+  {"summary": "Computes tax"}
+
+; A new revision of the module is a new basis: the summary is stale again.
+:observe mod:tax
+  mod:tax IS Module
+  ; computes invoice tax totals, discounts and refunds
+:stale
+
+; An analyze refresh's contract carries the pinned system prompt and what the
+; source may find.
+:fresh Findings[mod:tax]
+:replay

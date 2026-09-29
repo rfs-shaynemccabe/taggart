@@ -1,0 +1,130 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/taggart-model",
+    "crates/taggart-syntax",
+    "crates/taggart-ports",
+    "crates/taggart-sqlite",
+    "crates/taggart-law-sdk",
+    "crates/taggart-kernel-laws",
+    "crates/taggart-test-laws",
+    "crates/taggart-cluster-laws",
+    "crates/taggart-generative-laws",
+    "crates/taggart-host",
+    "crates/taggart-engine",
+    "crates/taggart-testkit",
+    "crates/taggart-lawbuild",
+    "crates/taggart-kernel",
+    "crates/taggart-wire",
+    "crates/taggart-daemon",
+    "crates/taggart-cli",
+    "crates/taggart-source-sdk",
+    "crates/taggart-runner",
+    "crates/taggart-test-sources",
+    "crates/taggart-lsp-extractor",
+    "crates/taggart-embed",
+    "crates/taggart-cluster-extractor",
+    "crates/taggart-inference-producer",
+    "xtask",
+]
+# Law packages build only for wasm32-unknown-unknown, and the test sources
+# for the host and wasm32-wasip2, through taggart-lawbuild (`cargo xtask
+# build-laws`, or on demand from tests).
+default-members = [
+    "crates/taggart-model",
+    "crates/taggart-syntax",
+    "crates/taggart-ports",
+    "crates/taggart-sqlite",
+    "crates/taggart-host",
+    "crates/taggart-engine",
+    "crates/taggart-testkit",
+    "crates/taggart-lawbuild",
+    "crates/taggart-kernel",
+    "crates/taggart-wire",
+    "crates/taggart-daemon",
+    "crates/taggart-cli",
+    "crates/taggart-source-sdk",
+    "crates/taggart-runner",
+    "crates/taggart-lsp-extractor",
+    "crates/taggart-embed",
+    "crates/taggart-cluster-extractor",
+    "crates/taggart-inference-producer",
+    "xtask",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+taggart-model = { path = "crates/taggart-model" }
+taggart-syntax = { path = "crates/taggart-syntax", default-features = false }
+taggart-ports = { path = "crates/taggart-ports" }
+taggart-sqlite = { path = "crates/taggart-sqlite" }
+taggart-law-sdk = { path = "crates/taggart-law-sdk" }
+taggart-host = { path = "crates/taggart-host" }
+taggart-engine = { path = "crates/taggart-engine" }
+taggart-testkit = { path = "crates/taggart-testkit" }
+taggart-lawbuild = { path = "crates/taggart-lawbuild" }
+taggart-kernel = { path = "crates/taggart-kernel" }
+taggart-source-sdk = { path = "crates/taggart-source-sdk" }
+taggart-runner = { path = "crates/taggart-runner" }
+taggart-wire = { path = "crates/taggart-wire" }
+taggart-daemon = { path = "crates/taggart-daemon" }
+taggart-embed = { path = "crates/taggart-embed", default-features = false }
+
+[profile.release.package.taggart-kernel-laws]
+opt-level = "s"
+
+[profile.release.package.taggart-test-laws]
+opt-level = "s"
+
+[profile.release.package.taggart-cluster-laws]
+opt-level = "s"
+
+[profile.release.package.taggart-generative-laws]
+opt-level = "s"
+
+[profile.release.package.taggart-test-sources]
+opt-level = "s"
+
+# Cranelift compiles law components in tests; unoptimized it is very slow.
+[profile.dev.package.cranelift-codegen]
+opt-level = 2
+
+[profile.dev.package.cranelift-frontend]
+opt-level = 2
+
+[profile.dev.package.regalloc2]
+opt-level = 2
+
+[profile.dev.package.wasmparser]
+opt-level = 2
+
+[profile.dev.package.wasmtime-internal-cranelift]
+opt-level = 2
+
+[profile.dev.package.wasmtime-environ]
+opt-level = 2
+
+# The embedding model runs in tests (the engine's embedder, the cluster
+# extractor's unit tests); unoptimized it is very slow.
+[profile.dev.package.candle-core]
+opt-level = 3
+
+[profile.dev.package.candle-nn]
+opt-level = 3
+
+[profile.dev.package.candle-transformers]
+opt-level = 3
+
+[profile.dev.package.gemm-f32]
+opt-level = 3
+
+[profile.dev.package.gemm-common]
+opt-level = 3
+
+[profile.dev.package.tokenizers]
+opt-level = 3

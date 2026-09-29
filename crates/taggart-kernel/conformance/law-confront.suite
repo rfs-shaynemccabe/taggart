@@ -1,0 +1,127 @@
+; law/confront: what two claims on one triple mean, cell by cell.
+suite law/confront
+
+case an observation satisfies a requirement
+  left
+    mod:a PROVIDES cap:x
+  right
+    mod:a MUST PROVIDES cap:x
+  expect outcome SATISFIES
+  expect outcomes 1
+
+case an observation violates a prohibition
+  left
+    mod:a PROVIDES cap:x
+  right
+    mod:a MUST-NOT PROVIDES cap:x
+  expect outcome VIOLATES
+  expect outcomes 1
+
+case an observed absence violates a requirement
+  left absence
+    mod:a PROVIDES cap:x
+  right
+    mod:a MUST PROVIDES cap:x
+  expect outcome VIOLATES
+
+case an observed absence satisfies a prohibition
+  left absence
+    mod:a PROVIDES cap:x
+  right
+    mod:a MUST-NOT PROVIDES cap:x
+  expect outcome SATISFIES
+
+case a permission is not violated by disuse
+  left absence
+    mod:a PROVIDES cap:x
+  right
+    mod:a MAY PROVIDES cap:x
+  expect outcomes 0
+
+case an empirical claim likely satisfies a norm
+  left
+    mod:a LIKELY PROVIDES cap:x
+  right
+    mod:a SHOULD PROVIDES cap:x
+  expect outcome LIKELY SATISFIES
+  expect outcomes 1
+
+case empirical evidence against a norm likely violates and challenges it
+  left
+    mod:a NOT LIKELY PROVIDES cap:x
+  right
+    mod:a MUST PROVIDES cap:x
+  expect outcome LIKELY VIOLATES
+  expect outcome LIKELY CHALLENGES
+  expect outcomes 2
+
+case the sides may come in either order
+  left
+    mod:a MUST PROVIDES cap:x
+  right
+    mod:a PROVIDES cap:x
+  expect outcome SATISFIES
+
+case an observation confirms an empirical claim
+  left
+    mod:a PROVIDES cap:x
+  right
+    mod:a LIKELY PROVIDES cap:x
+  expect outcome CONFIRMS
+
+case a negated observation refutes an empirical claim
+  left
+    mod:a NOT PROVIDES cap:x
+  right
+    mod:a LIKELY PROVIDES cap:x
+  expect outcome REFUTES
+
+case a closed-world absence refutes a hypothesis
+  left absence
+    mod:a PROVIDES cap:x
+  right
+    mod:a LIKELY PROVIDES cap:x
+  expect outcome REFUTES
+
+case a closed-world absence confirms a negative hypothesis
+  left absence
+    mod:a PROVIDES cap:x
+  right
+    mod:a NOT LIKELY PROVIDES cap:x
+  expect outcome CONFIRMS
+
+case a static absence never refutes a runtime claim
+  left absence
+    mod:a PROVIDES cap:x
+  right anchor:runtime
+    mod:a LIKELY PROVIDES cap:x
+  expect outcomes 0
+
+case a requirement conflicts with a prohibition
+  left
+    mod:a MUST PROVIDES cap:x
+  right
+    mod:a MUST-NOT PROVIDES cap:x
+  expect outcome CONFLICTS-WITH
+
+case weak norms do not conflict
+  left
+    mod:a MUST PROVIDES cap:x
+  right
+    mod:a SHOULD-NOT PROVIDES cap:x
+  expect outcomes 0
+
+case agreeing observations mean nothing new
+  left
+    mod:a PROVIDES cap:x @branch:main
+  right
+    mod:a PROVIDES cap:x @branch:dev
+  expect outcomes 0
+
+case disagreeing observations contradict
+  left
+    mod:a PROVIDES cap:x @branch:main
+  right
+    mod:a NOT PROVIDES cap:x @branch:dev
+  expect outcome CONTRADICTS
+  expect outcomes 1

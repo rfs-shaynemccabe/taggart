@@ -1,0 +1,22 @@
+[package]
+name = "taggart-syntax"
+description = "Taggart claim and rule surfaces: pest grammars, lowering to the model, canonical printing."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["diagnostics"]
+# miette reports for editors and CLIs; law packages build without it.
+diagnostics = ["dep:miette", "dep:thiserror"]
+
+[dependencies]
+taggart-model.workspace = true
+pest = "2.9"
+pest_derive = "2.9"
+miette = { version = "7", optional = true }
+thiserror = { version = "2", optional = true }
+
+[dev-dependencies]
+miette = { version = "7", features = ["fancy-no-backtrace"] }

@@ -1,0 +1,235 @@
+; kernel/generative: derived nodes and their freshness, a plug-in kernel. It
+; is the kernel/generative section of kernel-draft.md, holding what is built.
+;
+; Taggart generates nothing. A rule head that calls a mode, as
+; `derive(recipe/r, Out, In)`, declares that Out derives from In by recipe/r:
+; the engine writes `Out DERIVES-FROM In @recipe:recipe/r` as the rule's
+; conclusion, computes Out's basis from what the recipe reads, and reports it
+; fresh, stale or missing. A consumer or a producer refreshes it by writing a
+; revision of Out and `P LIKELY REFRESHES Out @basis:H @rev:R`, which
+; law/refresh admits only at the advertised basis.
+;
+; Pins name {{generative-laws}}, {{suite:NAME}} and {{prompt:taggart-claims}};
+; `cargo xtask build-laws` writes the stamped kernel to
+; `target/laws/kernel-generative.tg`, and `:install` stamps it too.
+
+kernel/generative MUST IS Kernel
+  HAS version: 1
+  HAS gloss: "Recipes, derived nodes, freshness and governed refresh: grammar/signature, law/recipe-contract, law/freshness and law/refresh"
+
+; ---------------------------------------------------------------- types
+
+Recipe MUST IS Type
+  HAS gloss: "A pinned, content-hashed contract for refreshing derived nodes; it runs nowhere"
+FnMode MUST IS Type
+  HAS gloss: "How a recipe relates its output to its inputs: integrate, derive or analyze"
+integrate MUST IS FnMode
+  HAS gloss: "Combine inputs into a more abstract output; a fold integrates members into an accumulator"
+derive MUST IS FnMode
+  HAS gloss: "Specialize inputs into a more concrete output"
+analyze MUST IS FnMode
+  HAS gloss: "Report what the inputs show as claims, admitted under the producer's grants"
+Freshness MUST IS Type
+  HAS gloss: "A derived node's state at its current basis"
+fresh MUST IS Freshness
+stale MUST IS Freshness
+missing MUST IS Freshness
+Prompt MUST IS Type
+  HAS gloss: "A system prompt a recipe sends with its contract, pinned by content hash"
+Findings MUST IS Type
+  HAS gloss: "The output of an analyze recipe: a revision of claim text, whose claims are admitted as findings"
+
+; ---------------------------------------------------------------- relations and context keys
+
+; The rule that calls a mode writes these; it is their only writer.
+DERIVES-FROM MUST IS Relation
+  HAS gloss: "Derived node X is refreshed from input Y by the recipe in @recipe"
+  DOMAIN Thing
+  RANGE Thing
+  ADMITS observed, empirical
+  HAS scope: commit
+  HAS key-context: recipe
+recipe MUST IS ContextKey
+  HAS role: provenance
+
+; Empirical only: a refresh is generated, so it has no lineage.
+REFRESHES MUST IS Relation
+  HAS gloss: "Source X refreshed derived node Y at the basis in @basis, writing the revision in @rev"
+  DOMAIN Source
+  RANGE Thing
+  ADMITS empirical
+  HAS scope: commit
+  HAS key-context: basis
+basis MUST IS ContextKey
+  HAS role: provenance
+
+; ---------------------------------------------------------------- recipe attributes
+
+spec MUST IS Attribute
+  HAS gloss: "For a recipe: the instructions a producer follows"
+  DOMAIN Recipe
+  RANGE Text
+  HAS property: functional
+mode MUST IS Attribute
+  HAS gloss: "For a recipe: integrate, derive or analyze"
+  DOMAIN Recipe
+  RANGE FnMode
+  HAS property: functional
+signature MUST IS Attribute
+  HAS gloss: "For a recipe: `A -> B` or `A, B -> C`; `Acc, Member -> Acc` is a fold"
+  DOMAIN Recipe
+  RANGE Shape
+  HAS property: functional
+output MUST IS Attribute
+  HAS gloss: "The type a recipe's refreshes, or a rule's derived nodes, are instances of"
+  DOMAIN Recipe, Rule
+  RANGE Type
+  HAS property: functional
+input-cap MUST IS Attribute
+  HAS gloss: "For a recipe: the most tokens of each input a contract carries"
+  DOMAIN Recipe
+  RANGE Quantity
+  HAS property: functional
+level MUST IS Attribute
+  HAS gloss: "For a recipe: the levels it accepts, `0 -> 1` or `1 + highest member level`"
+  DOMAIN Recipe
+  RANGE Shape
+  HAS property: functional
+fanout MUST IS Attribute
+  HAS gloss: "For a recipe: the most outputs one input may feed"
+  DOMAIN Recipe
+  RANGE Number
+  HAS property: functional
+branching MUST IS Attribute
+  HAS gloss: "For a fold: its reduction tree's branching factor"
+  DOMAIN Recipe
+  RANGE Number
+  HAS property: functional
+accumulator-kind MUST IS Attribute
+  HAS gloss: "For a fold: `references` to its members, or a `bounded` aggregate of the previous step"
+  DOMAIN Recipe
+  RANGE Text
+  HAS property: functional
+verify MUST IS Attribute
+  HAS gloss: "For a recipe: how a refresh is verified, `embedding >= 0.5` or `reconstruction-on-pin`"
+  DOMAIN Recipe
+  RANGE Shape
+cutoff MUST IS Attribute
+  HAS gloss: "For a recipe: when staleness stops propagating, `output-hash, embedding-epsilon 0.02`"
+  DOMAIN Recipe
+  RANGE Shape
+prompt MUST IS Attribute
+  HAS gloss: "For a recipe: the system prompt its contract carries"
+  DOMAIN Recipe
+  RANGE Prompt
+  HAS property: functional
+text MUST IS Attribute
+  HAS gloss: "For a prompt: its pinned text, as `file://PATH@sha256:HEX`"
+  DOMAIN Prompt
+  RANGE Specifier
+  HAS property: functional
+pins MUST IS Attribute
+  HAS gloss: "For a rule: `inputs` keeps what it derives from alive, and its derived nodes' history"
+  DOMAIN Rule
+  RANGE Text
+
+; ---------------------------------------------------------------- type and store attributes
+
+fidelity MUST IS Attribute
+  HAS gloss: "For a type: its place in the fidelity order; integrate moves up it, derive down"
+  DOMAIN Type
+  RANGE Number
+  HAS property: functional
+schema MUST IS Attribute
+  HAS gloss: "For an output type: the JSON Schema a refresh's content must match"
+  DOMAIN Type
+  RANGE Shape
+  HAS property: functional
+max-level MUST IS Attribute
+  HAS gloss: "For the store: the highest level a derived node may have"
+  DOMAIN Scope
+  RANGE Number
+  HAS property: functional
+refresh-rate MUST IS Attribute
+  HAS gloss: "For the store: the most refreshes one principal may propose a day"
+  DOMAIN Scope
+  RANGE Number
+  HAS property: functional
+reconstructs MUST IS Attribute
+  HAS gloss: "A consumer rebuilt this revision's inputs from it, with this score"
+  DOMAIN Thing
+  RANGE Number
+  ADMITS empirical
+  HAS scope: commit
+
+; ---------------------------------------------------------------- sources and grants
+
+; A fold of m members is a reduction tree; engine:generative types each
+; interior node `Out/t:<digits>` as the fold's output, so it can be refreshed.
+engine:generative MUST IS Rule
+  HAS gloss: "Declares the interior nodes of folds' reduction trees"
+  HAS deterministic: true
+  HAS anchor: derived
+IS MUST ASSERTED-BY engine:generative @modality:empirical
+
+; Interactive consumers refresh; a store adds grants for its producers.
+REFRESHES MUST ASSERTED-BY Agent, Pair, Human @modality:empirical
+reconstructs MUST ASSERTED-BY Agent, Pair, Human @modality:empirical
+
+; ---------------------------------------------------------------- prompts
+
+; Sent verbatim, first, with every contract of a recipe that names it. Its
+; hash is part of the recipe hash, so editing it stales what it built.
+prompt/taggart-claims MUST IS Prompt
+  HAS gloss: "Teaches Taggart's claim syntax and asks for findings as empirical claims"
+  HAS text: `file://crates/taggart-generative-laws/prompts/taggart-claims.md@sha256:{{prompt:taggart-claims}}`
+
+; ---------------------------------------------------------------- laws
+
+grammar/signature MUST IS Law
+  HAS gloss: "A recipe signature: one or two single inputs and an output; `Acc, Member -> Acc` is a fold"
+  HAS hook: parse
+  HAS part: signature
+  HAS stability: upgradable
+  HAS implementation: `@taggart/generative-laws@1.0.0#grammar/signature@sha256:{{generative-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:signature}}`
+
+law/recipe-contract MUST IS Law
+  HAS gloss: "A recipe bounds its refreshes: a mode, a signature, an output, fold and level limits, and a prompt for analyze; a rule calls only declared recipes"
+  HAS hook: register
+  HAS stratum: 3
+  HAS verdicts: pass, reject
+  HAS stability: upgradable
+  HAS matches: `writes using IS`
+  HAS matches: `writes using rule`
+  HAS reads: types
+  HAS reads: extends
+  HAS reads: attributes
+  HAS implementation: `@taggart/generative-laws@1.0.0#law/recipe-contract@sha256:{{generative-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:recipe-contract}}`
+
+law/freshness MUST IS Law
+  HAS gloss: "Fresh at the latest refresh's basis, stale at another, missing if never refreshed; verification is due on pinned integrate nodes"
+  HAS hook: resolve
+  HAS part: freshness
+  HAS stability: upgradable
+  HAS implementation: `@taggart/generative-laws@1.0.0#law/freshness@sha256:{{generative-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:freshness}}`
+
+law/refresh MUST IS Law
+  HAS gloss: "A refresh is admitted once per basis, at the advertised basis, within the rate cap, with output that fits its type and passes the embedding check"
+  HAS hook: admit
+  HAS stratum: 3
+  HAS verdicts: pass, reject
+  HAS stability: upgradable
+  HAS matches: `writes using REFRESHES`
+  HAS reads: freshness
+  HAS reads: embedding-check
+  HAS reads: refresh-load
+  HAS reads: attributes
+  HAS implementation: `@taggart/generative-laws@1.0.0#law/refresh@sha256:{{generative-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:refresh}}`

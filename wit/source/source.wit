@@ -1,0 +1,130 @@
+/// The source boundary (README D12): extractors and producers, run out of
+/// process by the runner as exactly the artifact their `HAS implementation:`
+/// pins. A source package is one component exporting one of the worlds below.
+/// It may import `wasi:*`; the runner grants no filesystem, network, or
+/// environment.
+///
+/// Claims cross the boundary as claim text in the store's dialect, which the
+/// host parses, so the contract is the same in every language. The same
+/// contract runs over JSON lines for process sources (`taggart-source/1`).
+package taggart:source@1.0.0;
+
+/// Reads one revision of an artifact node and reports what it finds.
+interface extractor {
+    record rev-point {
+        node: string,
+        rev: string,
+    }
+
+    record revision {
+        node: string,
+        rev: string,
+        parents: list<string>,
+        content: list<u8>,
+    }
+
+    /// A revision the source wrote, with the revisions it read (D7).
+    record produced {
+        node: string,
+        rev: string,
+        parents: list<string>,
+        content: list<u8>,
+        inputs: list<rev-point>,
+    }
+
+    record output {
+        /// Claim text, one claim per line or block.
+        claims: string,
+        revisions: list<produced>,
+    }
+
+    /// `config` is the source's `HAS config:`, unread by the store.
+    extract: func(input: revision, config: option<list<u8>>) -> result<output, string>;
+}
+
+/// Receives committed writes on the `react` hook and proposes claims.
+interface producer {
+    record rev-point {
+        node: string,
+        rev: string,
+    }
+
+    /// One committed write. `claim` is its canonical text.
+    record delivery {
+        producer: string,
+        seq: u64,
+        id: string,
+        claim: string,
+        source: string,
+        retract: bool,
+    }
+
+    record produced {
+        node: string,
+        rev: string,
+        parents: list<string>,
+        content: list<u8>,
+        inputs: list<rev-point>,
+    }
+
+    record output {
+        claims: string,
+        revisions: list<produced>,
+    }
+
+    /// One basis input: its revision, with content cut at the recipe's input limit.
+    record refresh-input {
+        node: string,
+        rev: string,
+        content: list<u8>,
+        truncated: bool,
+    }
+
+    /// A relation an `analyze` producer may write, as its grants allow.
+    record vocabulary-entry {
+        relation: string,
+        gloss: option<string>,
+        domain: list<string>,
+        range: list<string>,
+        modalities: list<string>,
+    }
+
+    /// A derived node that became stale or missing, and what refreshing it
+    /// takes (kernel/generative). A refresh is a revision of `node` whose
+    /// inputs are the basis inputs, plus
+    /// `P REFRESHES node @basis:<basis> @rev:<rev>` in the claims.
+    record refresh-contract {
+        producer: string,
+        node: string,
+        /// The node's head revision, the parent of a refresh.
+        head: option<string>,
+        recipe: string,
+        /// `integrate`, `derive` or `analyze`.
+        mode: string,
+        spec: string,
+        /// The output type, and its `HAS schema:` (JSON Schema text).
+        output: option<string>,
+        schema: option<string>,
+        /// The text of the recipe's `HAS prompt:`, verified against its pin.
+        prompt: option<string>,
+        basis: string,
+        inputs: list<refresh-input>,
+        input-cap: option<u32>,
+        /// For `analyze`: the relations the producer may write, and what
+        /// the store already holds about the inputs, as claim text.
+        vocabulary: list<vocabulary-entry>,
+        known: string,
+    }
+
+    deliver: func(d: delivery, config: option<list<u8>>) -> result<output, string>;
+    /// A `became stale` event: refresh the node, or return nothing.
+    stale: func(c: refresh-contract, config: option<list<u8>>) -> result<output, string>;
+}
+
+world extractor-package {
+    export extractor;
+}
+
+world producer-package {
+    export producer;
+}

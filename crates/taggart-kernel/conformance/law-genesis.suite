@@ -1,0 +1,41 @@
+; law/genesis: the store's first write is `owner MUST OWNS store` by
+; system:principal, which writes nothing else.
+suite law/genesis
+
+case the genesis claim opens the store
+  write system:principal
+    user:owner MUST OWNS store
+  expect pass
+
+case nothing but genesis before genesis
+  write user:owner
+    mod:a MUST IS Module
+  expect reject `no genesis claim yet`
+
+case a second genesis is refused
+  given
+    user:owner MUST OWNS store
+  write system:principal
+    user:mallory MUST OWNS store
+  expect reject `already has a genesis: user:owner owns it`
+
+case system:principal writes only the genesis claim
+  given
+    user:owner MUST OWNS store
+  write system:principal
+    mod:a MUST IS Module
+  expect reject `writes only the genesis claim`
+
+case only system:principal writes the genesis claim
+  given
+    user:owner MUST OWNS store
+  write user:mallory
+    user:mallory MUST OWNS store
+  expect reject `only system:principal`
+
+case after genesis anyone may write
+  given
+    user:owner MUST OWNS store
+  write agent:bob
+    mod:a LIKELY REQUIRES cap:x
+  expect pass

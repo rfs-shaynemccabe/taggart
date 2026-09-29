@@ -1,0 +1,20 @@
+; extractor:lsp reads a TypeScript source tree through TypeScript's own
+; language server. dialect/code declares it with a placeholder pin, so it
+; starts disabled; installing a newer pin for it re-pins it to the built
+; artifact.
+:install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
+:install dialect/lsp sources/lsp.tg
+:sources
+
+; :snapshot records a directory as one revision: its canonical pack. The
+; extractor unpacks it outside the workspace, opens each file in the server,
+; and reports modules, classes and interfaces, what each module exports
+; (PROVIDES) and what it uses from other modules (REQUIRES).
+:snapshot app:shop ../../taggart-testkit/fixtures/ts-shop
+:extract extractor:lsp app:shop
+
+; checkout/service imports Ledger through the billing barrel; the server
+; resolves it to the module that declares it, and rule/satisfaction derives
+; the dependency.
+:? ?a DEPENDS-ON ?b
+:why mod:src/checkout/service DEPENDS-ON mod:src/billing/ledger

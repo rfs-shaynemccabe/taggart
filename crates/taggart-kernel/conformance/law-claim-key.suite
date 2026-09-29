@@ -1,0 +1,68 @@
+; law/claim-key: subject, canonical relation (after ALIAS and RENAMED-TO), modality, object (or none, for
+; a functional attribute), and the key-forming contexts.
+suite law/claim-key
+  given
+    REQUIRES MUST IS Relation
+    NEEDS MUST ALIAS REQUIRES
+    DEPENDS MUST IS Relation
+    DEPENDS MUST RENAMED-TO REQUIRES
+    PINNED MUST IS Relation
+      HAS key-context: branch
+
+case an alias keys as its target
+  claim
+    mod:a LIKELY NEEDS cap:x
+  expect relation REQUIRES
+  expect same-key
+    mod:a LIKELY REQUIRES cap:x
+
+case a renamed relation keys as its successor
+  claim
+    mod:a LIKELY DEPENDS cap:x
+  expect relation REQUIRES
+  expect same-key
+    mod:a LIKELY REQUIRES cap:x
+
+case the modality is part of the key
+  claim
+    mod:a LIKELY REQUIRES cap:x
+  expect different-key
+    mod:a MUST REQUIRES cap:x
+
+case a subtree scope keys as its scope node
+  claim
+    path:web/** MUST-NOT REQUIRES path:db/**
+  expect same-key
+    path:web/ MUST-NOT REQUIRES path:db/
+
+case a relation keys with its object
+  claim
+    mod:a REQUIRES cap:x
+  expect object node cap:x
+  expect different-key
+    mod:a REQUIRES cap:y
+
+case a functional attribute keys without its value
+  claim
+    law/x MUST HAS version: 1
+  expect object attr
+  expect same-key
+    law/x MUST HAS version: 2
+
+case a non-functional attribute keys with its value
+  claim
+    law/x MUST HAS reads: owner
+  expect object value owner
+  expect different-key
+    law/x MUST HAS reads: rules
+
+case confidence and tags are not part of the key
+  claim
+    mod:a LIKELY REQUIRES cap:x @ 40% #draft
+  expect same-key
+    mod:a LIKELY REQUIRES cap:x
+
+case only key-forming contexts key, and kernel always does
+  claim
+    mod:a MUST PINNED cap:x @branch:main @kernel:dialect/a @note:x
+  expect contexts branch:main kernel:dialect/a

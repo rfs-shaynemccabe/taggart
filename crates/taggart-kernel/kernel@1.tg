@@ -1,0 +1,1080 @@
+; kernel@1: the root kernel, as shipped. It is the kernel@1 section of
+; kernel-draft.md, holding only the laws the engine implements. A law joins
+; this bundle once it is implemented and passes its conformance suite.
+;
+; The core parses this text natively at bootstrap; every later write goes
+; through grammar/claim. Law pins name {{kernel-laws}}; `stamped()` and
+; `cargo xtask build-laws` replace it with the built component's sha256.
+
+kernel@1 MUST IS RootKernel
+  HAS version: 1
+  HAS principal: system:principal
+  HAS gloss: "The root kernel: types, relations, hooks, and root laws"
+
+system:principal MUST IS SystemPrincipal
+store MUST IS Scope
+  HAS gloss: "The store itself: `X MUST OWNS store` is meta-authority, and store-wide settings hang off it"
+
+; ---------------------------------------------------------------- 1. types
+
+Thing MUST IS Type
+  HAS gloss: "The top type: every node is a Thing"
+Type MUST IS Type
+Type MUST EXTENDS Thing
+Relation MUST IS Type
+Relation MUST EXTENDS Thing
+Attribute MUST IS Type
+Attribute MUST EXTENDS Relation
+Modality MUST IS Type
+ClaimClass MUST IS Type
+Property MUST IS Type
+AnchorKind MUST IS Type
+ContextKey MUST IS Type
+ValidTimeAxis MUST IS Type
+Law MUST IS Type
+  HAS gloss: "A pinned artifact bound to a hook"
+Law MUST EXTENDS Source
+  HAS deterministic: true
+Hook MUST IS Type
+  HAS gloss: "A point in the write pipeline; declared only in kernel@1"
+HookKind MUST IS Type
+Stability MUST IS Type
+Kernel MUST IS Type
+  HAS gloss: "Any compiled unit of claims"
+Kernel MUST EXTENDS Scope
+Dialect MUST IS Type
+Dialect MUST EXTENDS Kernel
+RootKernel MUST IS Type
+RootKernel MUST EXTENDS Kernel
+Scope MUST IS Type
+Principal MUST IS Type
+  HAS gloss: "Who can hold OWNS"
+Claim MUST IS Type
+  HAS gloss: "A claim key is a node, addressed by $sha256:<digest of the normalized key>"
+Finding MUST IS Type
+  HAS gloss: "A node a rule creates to report something"
+Tag MUST IS Type
+Literal MUST IS Type
+Text MUST IS Type
+Text MUST EXTENDS Literal
+Bool MUST IS Type
+Bool MUST EXTENDS Literal
+Number MUST IS Type
+Number MUST EXTENDS Literal
+Quantity MUST IS Type
+Quantity MUST EXTENDS Literal
+Specifier MUST IS Type
+Specifier MUST EXTENDS Literal
+RuleText MUST IS Type
+RuleText MUST EXTENDS Literal
+Shape MUST IS Type
+Shape MUST EXTENDS Literal
+
+; ---------------------------------------------------------------- 2. meta-relations
+
+IS MUST IS Relation
+  HAS gloss: "S is an instance of type O. For artifact nodes this claim is existence"
+  DOMAIN Thing
+  RANGE Type
+  INVERSE HAS-INSTANCE
+  ADMITS observed, empirical, MUST, MAY, MUST-NOT
+  HAS scope: timeless
+HAS-INSTANCE MUST IS Relation
+  INVERSE IS
+  DOMAIN Type
+  RANGE Thing
+EXTENDS MUST IS Relation
+  HAS gloss: "Type S is a subtype of type O, or kernel S builds on kernel O"
+  DOMAIN Type, Kernel
+  RANGE Type, Kernel
+  INVERSE EXTENDED-BY
+  ADMITS MUST
+  HAS property: transitive, acyclic
+EXTENDED-BY MUST IS Relation
+  INVERSE EXTENDS
+  DOMAIN Type, Kernel
+  RANGE Type, Kernel
+DOMAIN MUST IS Relation
+  HAS gloss: "Subjects of R must extend at least one type T (union over claims)"
+  DOMAIN Relation
+  RANGE Type
+  ADMITS MUST
+RANGE MUST IS Relation
+  HAS gloss: "Objects of R must extend at least one type T (union over claims)"
+  DOMAIN Relation
+  RANGE Type
+  ADMITS MUST
+INVERSE MUST IS Relation
+  HAS gloss: "R' is the read-only view of R with subject and object swapped"
+  DOMAIN Relation
+  RANGE Relation
+  ADMITS MUST
+  HAS property: symmetric, functional
+ADMITS MUST IS Relation
+  HAS gloss: "Relation R may be composed with modality M"
+  DOMAIN Relation
+  RANGE Modality
+  ADMITS MUST
+ASSERTED-BY MUST IS Relation
+  HAS gloss: "Source S may write relation R in the modality given by @modality"
+  DOMAIN Relation
+  INVERSE MAY-ASSERT
+  ADMITS MUST
+  HAS key-context: modality
+MAY-ASSERT MUST IS Relation
+  INVERSE ASSERTED-BY
+  RANGE Relation
+EMITS MUST IS Relation
+  HAS gloss: "Extractor S reports every O claim it finds, so a missing one is an observed absence"
+  DOMAIN Source
+  RANGE Relation
+  INVERSE EMITTED-BY
+  ADMITS MUST
+EMITTED-BY MUST IS Relation
+  INVERSE EMITS
+  DOMAIN Relation
+  RANGE Source
+ALIAS MUST IS Relation
+  HAS gloss: "Name A is read and written as B; one belief series, two names"
+  ADMITS MUST
+  HAS property: functional, acyclic
+RENAMED-TO MUST IS Relation
+  HAS gloss: "Old verb or type A continues as B; old claims keep A; both read one series"
+  DOMAIN Relation, Type, Attribute
+  RANGE Relation, Type, Attribute
+  ADMITS MUST
+  HAS property: functional, acyclic
+DEPRECATES MUST IS Relation
+  HAS gloss: "Kernel K refuses new writes of name N; existing claims stay readable"
+  DOMAIN Kernel
+  RANGE Relation, Type, Attribute
+  ADMITS MUST
+EXPECTS MUST IS Relation
+  HAS gloss: "Instances of T or uses of R must satisfy shape S"
+  DOMAIN Type, Relation, Kernel
+  ADMITS MUST, SHOULD
+IMPLIES MUST IS Relation
+  HAS gloss: "A claim in modality M1 entails the same claim in modality M2"
+  DOMAIN Modality
+  RANGE Modality
+  ADMITS MUST
+  HAS property: transitive, acyclic
+EQUIVALENT-TO MUST IS Relation
+  HAS gloss: "Read as the same at query time; the two forms keep distinct keys"
+  DOMAIN Modality
+  ADMITS MUST
+CONFLICTS-WITH MUST IS Relation
+  HAS gloss: "Two norms, or two modalities, that cannot both hold"
+  DOMAIN Modality, Claim
+  RANGE Modality, Claim
+  ADMITS observed, MUST
+  HAS property: symmetric
+OWNS MUST IS Relation
+  HAS gloss: "Principal X is accountable for scope Y, and for every part of it"
+  DOMAIN Principal
+  RANGE Scope
+  INVERSE OWNED-BY
+  ADMITS MUST, MAY
+  HAS scope: timeless
+  HAS property: inherits_down
+  HAS along: PART-OF
+OWNED-BY MUST IS Relation
+  INVERSE OWNS
+  DOMAIN Scope
+  RANGE Principal
+PART-OF MUST IS Relation
+  HAS gloss: "X is a component or sub-scope of Y; a member of group Y acts for it"
+  INVERSE HAS-PART
+  ADMITS observed, empirical, MUST, MAY
+  HAS scope: commit
+  HAS property: transitive, acyclic
+HAS-PART MUST IS Relation
+  INVERSE PART-OF
+ACCEPTS MUST IS Relation
+  HAS gloss: "Principal X, accountable for node Y, approved revision @rev of it; restores the lineage an agent's or pair's edit broke"
+  DOMAIN Principal
+  ADMITS MUST
+  HAS key-context: rev
+  HAS scope: timeless
+ABOUT MUST IS Relation
+  HAS gloss: "S concerns O, usually a claim reference"
+SATISFIES MUST IS Relation
+  HAS gloss: "X complies with norm N, checked at a scope"
+  DOMAIN Thing
+  RANGE Claim
+  ADMITS observed, empirical
+  HAS verdict: true
+VIOLATES MUST IS Relation
+  HAS gloss: "X breaches norm N, checked at a scope"
+  DOMAIN Thing
+  RANGE Claim
+  ADMITS observed, empirical
+  HAS verdict: true
+CONFIRMS MUST IS Relation
+  ADMITS observed
+REFUTES MUST IS Relation
+  ADMITS observed
+CONTRADICTS MUST IS Relation
+  HAS gloss: "Two observations of one triple disagree (re-verify them: usually a scope or SHA mismatch), or an independent partition disputes an empirical claim"
+  DOMAIN Claim, Source, Principal
+  RANGE Claim
+  ADMITS observed, empirical
+CORROBORATES MUST IS Relation
+  HAS gloss: "An independent partition of sources, or another empirical claim on the triple, agrees with an empirical claim"
+  DOMAIN Claim, Source, Principal
+  RANGE Claim
+  ADMITS empirical
+CHALLENGES MUST IS Relation
+  HAS gloss: "Empirical evidence E bears against norm or decision $N"
+  DOMAIN Thing, Claim
+  RANGE Claim
+  ADMITS empirical
+CONTINUES-AS MUST IS Relation
+  HAS gloss: "B is A under a new identity; engine:continuity carries A's open-world claims over to B"
+  DOMAIN Thing
+  RANGE Thing
+  ADMITS observed, empirical
+  HAS scope: commit
+  HAS property: acyclic
+CONTINUES-AS MUST ASSERTED-BY Extractor
+SETTLED MUST IS Relation
+  HAS gloss: "A session settled a scope as of its head revision"
+  DOMAIN Session
+  RANGE Thing
+  ADMITS observed
+  HAS scope: commit
+  HAS key-context: rev
+SETTLED MUST ASSERTED-BY engine:settlement
+PINS MUST IS Relation
+  HAS gloss: "Source X keeps node Y alive: a human pin is MUST, an agent pin is a LIKELY lease, a rule pin is derived"
+  DOMAIN Source
+  RANGE Thing
+  ADMITS observed, empirical, MUST
+  HAS scope: commit
+
+; ---------------------------------------------------------------- 3. kernel attributes
+
+gloss MUST IS Attribute
+  RANGE Text
+  HAS property: functional
+version MUST IS Attribute
+  HAS property: functional
+principal MUST IS Attribute
+  HAS gloss: "Who answers for a kernel, or for an agent's or pair's claims"
+  DOMAIN Kernel, Source
+  RANGE Principal
+  HAS property: functional
+scope MUST IS Attribute
+  HAS gloss: "The valid-time axis of a relation's claims"
+  DOMAIN Relation
+  RANGE ValidTimeAxis
+  HAS property: functional
+property MUST IS Attribute
+  DOMAIN Relation
+  RANGE Property
+key-context MUST IS Attribute
+  DOMAIN Relation
+  RANGE ContextKey
+along MUST IS Attribute
+  HAS gloss: "The hierarchy an inherits_down relation follows"
+  DOMAIN Relation
+  RANGE Relation
+  HAS property: functional
+deterministic MUST IS Attribute
+  RANGE Bool
+  HAS property: functional
+anchor MUST IS Attribute
+  HAS gloss: "The kind of evidence a source's claims rest on"
+  RANGE AnchorKind
+  HAS property: functional
+implementation MUST IS Attribute
+  RANGE Specifier
+  HAS property: functional
+trusted-ref MUST IS Attribute
+  HAS gloss: "A branch ref whose merges carry lineage for the scope and its parts"
+  DOMAIN Scope
+  RANGE Text
+acts-for MUST IS Attribute
+  HAS gloss: "The principal a connector carries authority acts for"
+  DOMAIN Source
+  RANGE Principal
+  HAS property: functional
+overrides MUST IS Attribute
+  HAS gloss: "For a law: it replaces law X for writes inside @scope; never a frozen or core law"
+  DOMAIN Law
+  RANGE Law
+  HAS key-context: scope
+conformance MUST IS Attribute
+  HAS gloss: "For a law: the sha256 of the golden-case suite it must pass before it is used"
+  DOMAIN Law
+  RANGE Specifier
+  HAS property: functional
+requires MUST IS Attribute
+  HAS gloss: "For a law: what it needs of another law: `law/X passes sha256:SUITE`, `law/X since sha256:FP`, or `law/X version RANGE`"
+  DOMAIN Law
+  RANGE Text
+supersedes MUST IS Attribute
+  HAS gloss: "For a law: the sha256 of an implementation it replaces, so what was required of that one is met by this one"
+  DOMAIN Law
+  RANGE Text
+abi MUST IS Attribute
+  HAS gloss: "For a law: the taggart:law WIT version its package was built against"
+  DOMAIN Law
+  RANGE Specifier
+  HAS property: functional
+reads MUST IS Attribute
+  HAS gloss: "For a law: the query shapes it uses"
+  RANGE Shape
+rule MUST IS Attribute
+  DOMAIN Rule
+  RANGE RuleText
+  HAS property: functional
+confidence MUST IS Attribute
+  HAS gloss: "A rule's confidence in the noisy-AND formula; defaults to 100%"
+  DOMAIN Rule
+  RANGE Number
+  HAS property: functional
+hook MUST IS Attribute
+  HAS gloss: "The hook a law or producer is bound to"
+  DOMAIN Law, Producer
+  RANGE Hook
+  HAS property: functional
+part MUST IS Attribute
+  HAS gloss: "The named part of a computing hook's value this law computes"
+  DOMAIN Law
+  RANGE Text
+  HAS property: functional
+stratum MUST IS Attribute
+  DOMAIN Law
+  RANGE Number
+  HAS property: functional
+matches MUST IS Attribute
+  HAS gloss: "The inputs a law applies to, a missing law blocking only these; for a producer, the committed writes delivered to it"
+  DOMAIN Law, Producer
+  RANGE Shape
+config MUST IS Attribute
+  HAS gloss: "For an extractor or producer: an opaque blob handed to its process unread"
+  DOMAIN Extractor, Producer
+  RANGE Specifier
+  HAS property: functional
+registry MUST IS Attribute
+  HAS gloss: "For the store: the package registry the runner resolves package specifiers from, an https:// or file:// URL"
+  DOMAIN Scope
+  RANGE Text
+  HAS property: functional
+cell MUST IS Attribute
+  HAS gloss: "A confront-table cell"
+  DOMAIN Law
+  RANGE Shape
+verdicts MUST IS Attribute
+  HAS gloss: "The verdict forms a law may return"
+  DOMAIN Law
+  RANGE Text
+stability MUST IS Attribute
+  DOMAIN Law, Hook
+  RANGE Stability
+  HAS property: functional
+fuel MUST IS Attribute
+  HAS gloss: "The fuel budget of one evaluation of a law"
+  DOMAIN Law
+  RANGE Number
+  HAS property: functional
+kind MUST IS Attribute
+  DOMAIN Hook
+  RANGE HookKind
+  HAS property: functional
+input MUST IS Attribute
+  DOMAIN Hook
+  RANGE Shape
+delivery MUST IS Attribute
+  HAS gloss: "How an effect hook reaches what is bound to it"
+  DOMAIN Hook
+  RANGE Shape
+before MUST IS Attribute
+  HAS gloss: "Pipeline order"
+  DOMAIN Hook
+  RANGE Hook
+rule-depth MUST IS Attribute
+  HAS gloss: "On store: the deepest derivation chain a recursive rule may build"
+  DOMAIN Scope
+  RANGE Number
+  HAS property: functional
+class MUST IS Attribute
+  DOMAIN Modality
+  RANGE ClaimClass
+  HAS property: functional
+spelling MUST IS Attribute
+  DOMAIN Modality
+  RANGE Text
+  HAS property: functional
+polarity MUST IS Attribute
+  DOMAIN Modality
+  RANGE Text
+  HAS property: functional
+strength MUST IS Attribute
+  HAS gloss: "A normative modality's strength: MUST and MUST-NOT 3, SHOULD and SHOULD-NOT 2, MAY 1"
+  DOMAIN Modality
+  RANGE Number
+  HAS property: functional
+epistemic MUST IS Attribute
+  DOMAIN ClaimClass
+  RANGE Number
+  HAS property: functional
+deontic MUST IS Attribute
+  DOMAIN ClaimClass
+  RANGE Bool
+  HAS property: functional
+verdict MUST IS Attribute
+  HAS gloss: "A compliance verdict: its object is a norm, and a rule concluding it consumes exactly one normative premise"
+  DOMAIN Relation
+  RANGE Bool
+  HAS property: functional
+rank MUST IS Attribute
+  HAS gloss: "The order in which law/belief ranks a series' live claims"
+  DOMAIN Policy
+  RANGE Text
+  HAS property: functional
+confidence-floor MUST IS Attribute
+  HAS gloss: "Below this confidence a claim is not a belief"
+  DOMAIN Policy
+  RANGE Quantity
+  HAS property: functional
+review-band MUST IS Attribute
+  HAS gloss: "The confidence range that needs review; a dispute inside it or above is #contested, and a challenge must be above it"
+  DOMAIN Policy
+  RANGE Text
+  HAS property: functional
+review-budget MUST IS Attribute
+  HAS gloss: "Review items a principal may raise per scope per day; beyond it they are held and ranked, never dropped"
+  DOMAIN Policy
+  RANGE Number
+  HAS property: functional
+evidence-partitions MUST IS Attribute
+  HAS gloss: "Independent partitions a challenge needs behind it to reach the norm's authority"
+  DOMAIN Policy
+  RANGE Number
+  HAS property: functional
+partition-merge-similarity MUST IS Attribute
+  HAS gloss: "Write contexts at least this similar are one partition of evidence"
+  DOMAIN Policy
+  RANGE Quantity
+  HAS property: functional
+applies-to MUST IS Attribute
+  DOMAIN Property
+  RANGE ClaimClass
+requires MUST IS Attribute
+  DOMAIN Property
+  RANGE Attribute
+key-forming MUST IS Attribute
+  DOMAIN ContextKey
+  RANGE Bool
+  HAS property: functional
+role MUST IS Attribute
+  HAS gloss: "What a context key or tag does"
+  RANGE Text
+  HAS property: functional
+
+; ---------------------------------------------------------------- 4. modalities (closed)
+
+observed MUST IS Modality
+  HAS class: class/observed
+  HAS spelling: ""
+empirical MUST IS Modality
+  HAS class: class/empirical
+  HAS spelling: "LIKELY"
+MUST MUST IS Modality
+  HAS class: class/normative
+  HAS polarity: positive
+  HAS strength: 3
+SHOULD MUST IS Modality
+  HAS class: class/normative
+  HAS polarity: positive
+  HAS strength: 2
+MAY MUST IS Modality
+  HAS class: class/normative
+  HAS polarity: positive
+  HAS strength: 1
+SHOULD-NOT MUST IS Modality
+  HAS class: class/normative
+  HAS polarity: negative
+  HAS strength: 2
+MUST-NOT MUST IS Modality
+  HAS class: class/normative
+  HAS polarity: negative
+  HAS strength: 3
+
+MUST MUST IMPLIES MAY
+SHOULD MUST IMPLIES MAY
+MUST MUST IMPLIES SHOULD
+MUST-NOT MUST EQUIVALENT-TO `NOT MAY`
+SHOULD-NOT MUST EQUIVALENT-TO `NOT SHOULD`
+MUST MUST CONFLICTS-WITH MUST-NOT
+SHOULD MUST CONFLICTS-WITH SHOULD-NOT
+MUST MUST CONFLICTS-WITH SHOULD-NOT
+
+; ---------------------------------------------------------------- 5. classes
+
+class/observed MUST IS ClaimClass
+  HAS epistemic: 0
+  HAS deontic: false
+class/empirical MUST IS ClaimClass
+  HAS epistemic: 1
+  HAS deontic: false
+class/normative MUST IS ClaimClass
+  HAS epistemic: 0
+  HAS deontic: true
+
+; ---------------------------------------------------------------- 6. relation properties
+
+transitive MUST IS Property
+  HAS gloss: "S R O and O R P give S R P; the ancestors query walks the whole chain"
+  HAS applies-to: class/observed, class/empirical
+inherits_down MUST IS Property
+  HAS gloss: "S R O holds of every part of O, along the relation named by HAS along"
+  HAS requires: along
+symmetric MUST IS Property
+  HAS applies-to: class/observed, class/empirical, class/normative
+functional MUST IS Property
+  HAS gloss: "At most one object per subject per key-context; a new value supersedes"
+acyclic MUST IS Property
+  HAS gloss: "Writes that would close a cycle are rejected (deterministic) or demoted"
+closed-world MUST IS Property
+  HAS gloss: "Every source that writes the relation reports it in full, so UNLESS over it can support an observation"
+
+; ---------------------------------------------------------------- 7. context keys and tags
+
+modality MUST IS ContextKey
+  HAS key-forming: true
+sha MUST IS ContextKey
+  HAS role: valid-time
+branch MUST IS ContextKey
+  HAS role: view-filter
+rev MUST IS ContextKey
+  HAS role: provenance
+src MUST IS ContextKey
+  HAS role: provenance
+as_of MUST IS ContextKey
+  HAS role: query-only
+kernel MUST IS ContextKey
+  HAS role: key-forming
+  HAS key-forming: true
+scope MUST IS ContextKey
+  HAS role: override-scope
+kernel-root MUST IS ContextKey
+  HAS role: provenance
+#suggested MUST IS Tag
+  HAS gloss: "Demoted, or held below the evidence bar; not a belief until promoted"
+#contested MUST IS Tag
+  HAS role: projection-only
+
+commit MUST IS ValidTimeAxis
+timeless MUST IS ValidTimeAxis
+
+; ---------------------------------------------------------------- 8. sources
+
+Source MUST IS Type
+Agent MUST IS Type
+Agent MUST EXTENDS Source
+Extractor MUST IS Type
+Extractor MUST EXTENDS Source
+  HAS deterministic: true
+Rule MUST IS Type
+Rule MUST EXTENDS Source
+  HAS deterministic: true
+  HAS anchor: derived
+SystemPrincipal MUST IS Type
+SystemPrincipal MUST EXTENDS Source, Principal
+Human MUST IS Type
+Human MUST EXTENDS Source, Principal
+  HAS anchor: none
+Pair MUST IS Type
+Pair MUST EXTENDS Source
+  HAS gloss: "A human and an agent writing together; the agent's hand breaks lineage until an owner accepts"
+Connector MUST IS Type
+Connector MUST EXTENDS Source
+  HAS gloss: "Carries an authority act from an external system for the principal it acts for"
+Producer MUST IS Type
+Producer MUST EXTENDS Source
+  HAS gloss: "Plug-in code on the react hook, run out of process; its only output is proposals under its grants"
+Session MUST IS Type
+  HAS gloss: "A span of work whose settled scopes engine:settlement records"
+
+artifact MUST IS AnchorKind
+runtime MUST IS AnchorKind
+none MUST IS AnchorKind
+derived MUST IS AnchorKind
+
+; Shapes law/expects checks each installed source against. [N12]
+Human MUST EXPECTS `deterministic = false; anchor = none`
+Agent MUST EXPECTS `deterministic = false; anchor = none`
+Pair MUST EXPECTS `deterministic = false; anchor = none`
+Extractor MUST EXPECTS `implementation required; deterministic = true; anchor in {artifact, runtime}; EMITS required`
+Connector MUST EXPECTS `implementation required; deterministic required; anchor required`
+Producer MUST EXPECTS `implementation required; deterministic = false; anchor = none; hook = react; matches declared`
+Rule MUST EXPECTS `deterministic = true; anchor = derived`
+Law MUST EXPECTS `hook required; implementation required`
+
+; ---------------------------------------------------------------- 9. hooks
+
+core MUST IS Stability
+frozen MUST IS Stability
+upgradable MUST IS Stability
+
+computing MUST IS HookKind
+  HAS gloss: "Returns a value made of named parts; exactly one law is bound per part"
+verdict MUST IS HookKind
+  HAS gloss: "Returns a verdict; many laws attach, run in stratum order, and the most severe wins"
+table MUST IS HookKind
+  HAS gloss: "Laws contribute cells keyed by (relation, class x class); the most specific cell wins"
+effect MUST IS HookKind
+  HAS gloss: "Fires after commit, asynchronously and at least once; producers bind to it, never laws; its only output is new proposals, and it blocks nothing"
+
+parse MUST IS Hook
+  HAS kind: computing
+  HAS input: `source text`
+  HAS before: key
+key MUST IS Hook
+  HAS kind: computing
+  HAS stability: frozen
+  HAS input: `one claim`
+  HAS before: register, fire, confront
+register MUST IS Hook
+  HAS kind: verdict
+  HAS input: `a declaration (rule or grant)`
+  HAS before: admit
+fire MUST IS Hook
+  HAS kind: computing
+  HAS input: `a rule firing: premises with class and confidence`
+  HAS before: admit
+confront MUST IS Hook
+  HAS kind: table
+  HAS input: `two claims that overlap`
+  HAS before: admit
+admit MUST IS Hook
+  HAS kind: verdict
+  HAS input: `pending write`
+  HAS before: commit
+commit MUST IS Hook
+  HAS kind: computing
+  HAS stability: frozen
+  HAS input: `admitted write`
+  HAS before: react
+react MUST IS Hook
+  HAS kind: effect
+  HAS input: `a committed write, selected by the producer's matches`
+  HAS delivery: `QueuePort; at least once; in commit order per producer; a producer that is down delays delivery and blocks nothing. Its process is launched with its config, unread`
+replay MUST IS Hook
+  HAS kind: computing
+  HAS stability: frozen
+  HAS input: `a recorded revision, before it is recorded and when the log is replayed`
+resolve MUST IS Hook
+  HAS kind: computing
+  HAS input: `a read: one claim's belief series`
+
+; ---------------------------------------------------------------- 10. laws
+
+; ---- parse
+grammar/claim MUST IS Law
+  HAS hook: parse
+  HAS part: claim
+  HAS stability: upgradable
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#grammar/claim@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:grammar-claim}}`
+grammar/rule MUST IS Law
+  HAS reads: `terms: Finding, ABOUT`
+  HAS hook: parse
+  HAS part: rule-text
+  HAS stability: upgradable
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#grammar/rule@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:grammar-rule}}`
+
+; ---- key (frozen)
+law/claim-key MUST IS Law
+  HAS reads: `terms: instances(ContextKey), key-forming, key-context, ALIAS, RENAMED-TO`
+  HAS hook: key
+  HAS part: key
+  HAS stability: frozen
+  HAS reads: relation
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/claim-key@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:law-claim-key}}`
+
+; ---- core: unpinned, implemented by the engine binary
+law/fingerprint MUST IS Law
+  HAS stability: core
+  HAS reads: `terms: Extractor, EMITS, implementation`
+  HAS hook: register
+  HAS gloss: "A source that EMITS runs only as the artifact its HAS implementation pins; on a mismatch the core disables it, raises a health warning, and writes nothing"
+law/root MUST IS Law
+  HAS stability: core
+  HAS reads: `terms: kernel-root, OWNS, store`
+  HAS hook: admit
+  HAS gloss: "The law root is the RFC 6962 merkle root over one leaf per active law (label, fingerprint, conformance, abi, supersedes, requires), recorded in the log at bootstrap and whenever the law set changes, each record linked to the one before. The genesis claim cites it as @kernel-root:<hash>; a genesis whose root is missing or differs is rejected with the leaves that differ"
+law/requires MUST IS Law
+  HAS stability: core
+  HAS reads: `terms: requires, supersedes`
+  HAS hook: register
+  HAS gloss: "A law's requirements hold before it is used: at bootstrap, when it is installed, and when a law it depends on is upgraded. `passes` runs the named suite against the target; `since` accepts the fingerprint or any that supersedes it; `version` is a semver range over the target's pin. An unmet requirement refuses the change and names the dependent; the old pin stays"
+grammar/specifier MUST IS Law
+  HAS stability: core
+  HAS reads: `terms: implementation, conformance, registry`
+  HAS hook: register
+  HAS gloss: "A specifier names a package (exact version), a git commit, or a file under the store root, with an optional #export, then @alg:digest. The fingerprint is split at the last @alg: and covers the whole package; version ranges are rejected"
+grammar/verdict MUST IS Law
+  HAS stability: core
+  HAS reads: `terms: stratum, verdicts`
+  HAS hook: admit
+  HAS gloss: "One evaluation returns one verdict: pass, cap, demote, hold, reject, or split. Laws on a hook run in stratum order and the most severe verdict wins (reject > hold > demote > cap > pass); each is recorded in the claim's why. A capped write re-enters admit; each split part is judged again by the same law"
+grammar/host MUST IS Law
+  HAS stability: core
+  HAS reads: `terms: reads, fuel, abi`
+  HAS gloss: "Laws run as WebAssembly components on wasmtime, on every hook. A law sees its hook's input and the queries its HAS reads allow, with no clock, network, filesystem, or randomness, under a fuel limit. A trap, fuel exhaustion, or an undeclared query rejects that write only"
+grammar/proposal MUST IS Law
+  HAS stability: core
+  HAS reads: `terms: implementation, conformance, matches`
+  HAS hook: admit
+  HAS gloss: "A write is durable at intake, before any law runs. A proposal matched by a law that cannot be loaded is blocked, and admitted again in intake order against the head once the law is available; a later write on its key waits behind it. A missing key, commit, or replay law makes the store read-only"
+
+; ---- register
+law/install MUST IS Law
+  HAS gloss: "Only who MUST OWNS store installs a law, onto a root hook, with its artifact vendored and its suite passed; overrides name a scope and never a frozen or core law"
+  HAS hook: register
+  HAS stratum: 1
+  HAS verdicts: pass, reject
+  HAS stability: upgradable
+  HAS reads: owners
+  HAS reads: `terms: Dialect, store, OWNS, overrides, scope, fuel, instances(Stability), instances(HookKind)`
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/install@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:law-install}}`
+law/expects MUST IS Law
+  HAS reads: `terms: EXPECTS, Human, Agent, Pair, Extractor, Connector, Producer, Rule, Law`
+  HAS gloss: "An installed node fits the EXPECTS shapes of its types: a MUST shape rejects, a SHOULD shape demotes"
+  HAS hook: register
+  HAS stratum: 4
+  HAS verdicts: pass, demote, reject
+  HAS stability: upgradable
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/expects@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:law-expects}}`
+law/closure MUST IS Law
+  HAS gloss: "A term is in the bundle if and only if the core or a root law reads it"
+  HAS hook: register
+  HAS stratum: 5
+  HAS verdicts: pass, reject
+  HAS stability: upgradable
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/closure@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:law-closure}}`
+law/grant-kind MUST IS Law
+  HAS reads: `terms: ASSERTED-BY, ADMITS`
+  HAS hook: register
+  HAS stratum: 1
+  HAS verdicts: pass, reject
+  HAS stability: upgradable
+  HAS reads: relation, owners
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/grant-kind@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:law-grant-kind}}`
+law/grant-admissibility MUST IS Law
+  HAS reads: `terms: ASSERTED-BY, deterministic, anchor, instances(AnchorKind)`
+  HAS hook: register
+  HAS stratum: 2
+  HAS verdicts: pass, reject
+  HAS stability: upgradable
+  HAS reads: source
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/grant-admissibility@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:law-grant-admissibility}}`
+law/rule-authority MUST IS Law
+  HAS hook: register
+  HAS stratum: 2
+  HAS verdicts: pass, reject
+  HAS stability: upgradable
+  HAS reads: owner
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/rule-authority@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:law-rule-authority}}`
+law/type-check-declare MUST IS Law
+  HAS hook: register
+  HAS stratum: 3
+  HAS verdicts: pass, reject
+  HAS stability: upgradable
+  HAS reads: relation
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/type-check-declare@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:law-type-check-declare}}`
+law/chain MUST IS Law
+  HAS reads: `terms: rule-depth, store`
+  HAS hook: register
+  HAS stratum: 3
+  HAS verdicts: pass, reject
+  HAS stability: upgradable
+  HAS reads: rules, relation, depth-limit
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/chain@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:law-chain}}`
+
+; ---- fire
+law/rank MUST IS Law
+  HAS reads: `terms: closed-world`
+  HAS hook: fire
+  HAS part: rank
+  HAS stability: upgradable
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/rank@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:law-rank}}`
+law/confidence MUST IS Law
+  HAS hook: fire
+  HAS part: confidence
+  HAS stability: upgradable
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/confidence@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:law-confidence}}`
+
+; ---- confront
+law/confront MUST IS Law
+  HAS reads: `terms: EMITS, engine:confront`
+  HAS hook: confront
+  HAS stability: upgradable
+  HAS reads: owners, ancestors
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/confront@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:law-confront}}`
+  HAS cell: `* observed x normative -> SATISFIES, VIOLATES as observed`
+  HAS cell: `* empirical x normative -> SATISFIES, VIOLATES, CHALLENGES as empirical`
+  HAS cell: `* observed x empirical -> CONFIRMS, REFUTES as observed`
+  HAS cell: `* normative x normative -> CONFLICTS-WITH as observed`
+  HAS cell: `* observed x observed -> CONTRADICTS as observed`
+law/independence MUST IS Law
+  HAS gloss: "Sources that answer to one principal, or wrote under near-identical contexts, are one partition; each independent partition corroborates or contradicts an empirical claim, and agreement inside a partition counts once"
+  HAS reads: `terms: principal`
+  HAS hook: confront
+  HAS stability: upgradable
+  HAS reads: assertions
+  HAS reads: `policy: partition-merge-similarity`
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/independence@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:law-independence}}`
+  HAS cell: `* empirical x empirical -> CORROBORATES, CONTRADICTS as empirical`
+
+; ---- admit
+law/genesis MUST IS Law
+  HAS reads: `terms: OWNS, store`
+  HAS hook: admit
+  HAS stratum: 1
+  HAS verdicts: pass, reject
+  HAS stability: upgradable
+  HAS reads: owner
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/genesis@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:law-genesis}}`
+law/admits MUST IS Law
+  HAS reads: `terms: ASSERTED-BY, #suggested`
+  HAS hook: admit
+  HAS stratum: 2
+  HAS verdicts: pass, demote, reject
+  HAS stability: upgradable
+  HAS reads: grants
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/admits@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:law-admits}}`
+law/type-check MUST IS Law
+  HAS reads: `terms: DEPRECATES, engine:typecheck`
+  HAS hook: admit
+  HAS stratum: 2
+  HAS verdicts: pass, demote, reject
+  HAS stability: upgradable
+  HAS reads: relation, types, extends
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/type-check@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:law-type-check}}`
+law/exists MUST IS Law
+  HAS hook: admit
+  HAS stratum: 2
+  HAS verdicts: pass, reject
+  HAS stability: upgradable
+  HAS reads: existence
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/exists@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:law-exists}}`
+law/acyclic MUST IS Law
+  HAS hook: admit
+  HAS stratum: 2
+  HAS verdicts: pass, demote, reject
+  HAS stability: upgradable
+  HAS reads: relation, ancestors
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/acyclic@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:law-acyclic}}`
+law/normative-write MUST IS Law
+  HAS reads: `terms: OWNS, PART-OF, inherits_down, along`
+  HAS hook: admit
+  HAS stratum: 3
+  HAS verdicts: pass, demote, reject, split
+  HAS stability: upgradable
+  HAS reads: owners, ancestors, source
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/normative-write@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:law-normative-write}}`
+law/delegation MUST IS Law
+  HAS reads: `terms: Connector, acts-for, trusted-ref, OWNS`
+  HAS hook: admit
+  HAS stratum: 3
+  HAS verdicts: pass, reject
+  HAS stability: upgradable
+  HAS reads: source, lineage, owners, ancestors, types
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/delegation@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:law-delegation}}`
+law/lineage MUST IS Law
+  HAS reads: `terms: ACCEPTS, trusted-ref, Agent, Pair, Human`
+  HAS hook: admit
+  HAS stratum: 4
+  HAS verdicts: pass, cap
+  HAS stability: upgradable
+  HAS reads: lineage
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/lineage@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:law-lineage}}`
+law/continuity-norms MUST IS Law
+  HAS gloss: "A norm engine:continuity carries onto a continuation holds there only if its author owns the continuation; otherwise it is #suggested. A carried pin is not a norm over the continuation, and passes"
+  HAS reads: `terms: CONTINUES-AS, engine:continuity, PINS`
+  HAS hook: admit
+  HAS stratum: 3
+  HAS verdicts: pass, demote, reject
+  HAS stability: upgradable
+  HAS reads: owners, assertions, ancestors, source
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/continuity-norms@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:law-continuity-norms}}`
+law/review MUST IS Law
+  HAS gloss: "A review item beyond its principal's daily budget for the scope is held and ranked, never dropped; a challenge reaches an authority only above the review band with enough independent partitions"
+  HAS reads: `terms: CHALLENGES, #suggested`
+  HAS hook: admit
+  HAS stratum: 5
+  HAS verdicts: pass, hold
+  HAS stability: upgradable
+  HAS reads: source, assertions, review-load
+  HAS reads: `policy: review-budget, review-band, evidence-partitions, partition-merge-similarity`
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/review@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:law-review}}`
+
+; ---- commit (frozen)
+law/valid-time MUST IS Law
+  HAS reads: `terms: sha`
+  HAS hook: commit
+  HAS part: visibility
+  HAS stability: frozen
+  HAS reads: relation
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/valid-time@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:law-valid-time}}`
+law/existence MUST IS Law
+  HAS reads: `terms: PINS, #suggested`
+  HAS gloss: "A claim is supported by the existence of what it names; a live X PINS Y supports Y's existence on its own"
+  HAS hook: commit
+  HAS part: support
+  HAS stability: frozen
+  HAS reads: existence, source, owners, ancestors, pinned
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/existence@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:law-existence}}`
+
+; ---- replay (frozen)
+law/replay MUST IS Law
+  HAS reads: `terms: implementation, deterministic`
+  HAS gloss: "Replay reads recorded revisions and never re-runs a source or a law; a revision a non-deterministic pinned source wrote records the artifact it ran and the revisions it read"
+  HAS hook: replay
+  HAS part: replay
+  HAS stability: frozen
+  HAS reads: source
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/replay@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:law-replay}}`
+
+; ---- resolve (the read path)
+law/belief MUST IS Law
+  HAS reads: `terms: policy/default-resolution, branch, as_of`
+  HAS hook: resolve
+  HAS part: rank
+  HAS stability: upgradable
+  HAS reads: `policy: rank, confidence-floor`
+  HAS reads: descends
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/belief@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:law-belief}}`
+law/projection MUST IS Law
+  HAS reads: `terms: #suggested, #contested`
+  HAS hook: resolve
+  HAS part: projection
+  HAS stability: upgradable
+  HAS reads: `policy: rank, confidence-floor, review-band`
+  HAS reads: descends
+  HAS matches: all
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/projection@sha256:{{kernel-laws}}`
+  HAS abi: `taggart:law@1.0.0`
+  HAS conformance: `sha256:{{suite:law-projection}}`
+
+; ---- policy
+; Parameters the root laws read, tunable here without a new kernel. [N10]
+
+Policy MUST IS Type
+policy/default-resolution MUST IS Policy
+  HAS rank: `explicit-precedence, calibration(source, class, domain), confidence, recency`
+  HAS confidence-floor: 30%
+  HAS review-band: `30%..70%`
+  HAS review-budget: 20
+  HAS evidence-partitions: 2
+  HAS partition-merge-similarity: 95%
+
+; ---------------------------------------------------------------- 12. engine sources
+; The sources under which the core writes what laws produce.
+
+engine:confront MUST IS Rule
+  HAS deterministic: true
+  HAS anchor: derived
+engine:typecheck MUST IS Rule
+  HAS deterministic: true
+  HAS anchor: derived
+engine:continuity MUST IS Rule
+  HAS gloss: "Carries a node's open-world claims over to what it CONTINUES-AS"
+  HAS deterministic: true
+  HAS anchor: derived
+engine:settlement MUST IS Rule
+  HAS gloss: "Writes SETTLED when a session settles a scope"
+  HAS reads: `terms: SETTLED, Session`
+  HAS deterministic: true
+  HAS anchor: derived

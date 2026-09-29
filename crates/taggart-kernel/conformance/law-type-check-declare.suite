@@ -1,0 +1,28 @@
+; law/type-check-declare: declarations name declared relations only.
+suite law/type-check-declare
+  given
+    user:owner MUST OWNS store
+    PROVIDES MUST IS Relation
+    DEPENDS-ON MUST IS Relation
+    NEEDS MUST ALIAS PROVIDES
+    agent:bob MUST IS Agent
+
+case a rule over declared relations passes
+  write user:owner
+    rule/r MUST HAS rule: `?a NEEDS ?c => ?a DEPENDS-ON ?a`
+  expect pass
+
+case a rule naming an undeclared relation is refused
+  write user:owner
+    rule/r MUST HAS rule: `?a FROBS ?c => ?a DEPENDS-ON ?a`
+  expect reject `undeclared relations: FROBS`
+
+case an undeclared UNLESS premise is refused
+  write user:owner
+    rule/r MUST HAS rule: `?a PROVIDES ?c UNLESS ?a FROBS ?c => ?a DEPENDS-ON ?a`
+  expect reject `FROBS`
+
+case a grant of an undeclared relation is refused
+  write user:owner
+    FROBS MUST ASSERTED-BY agent:bob @modality:observed
+  expect reject `undeclared relations: FROBS`

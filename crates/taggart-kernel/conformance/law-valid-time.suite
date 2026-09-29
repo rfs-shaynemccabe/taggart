@@ -1,0 +1,45 @@
+; law/valid-time: an assertion holds from its commit and, when it is about a
+; revision, from that point on the DAG; a new value on a functional relation
+; supersedes the source's old one.
+suite law/valid-time
+  given
+    LEADS MUST IS Relation
+      HAS property: functional
+
+case a claim about no revision holds from its commit, on every branch
+  write agent:bob
+    mod:a LIKELY REQUIRES cap:x
+  expect from commit
+  expect at none
+  expect no-supersede
+
+case an anchored write holds from its anchor
+  write extractor:lsp anchor:mod:a@r2
+    mod:a REQUIRES cap:x
+  expect from commit
+  expect at mod:a@r2
+
+case a sha context places the claim on its subject's DAG
+  write agent:bob
+    mod:a LIKELY REQUIRES cap:x @sha:r3
+  expect at mod:a@r3
+
+case the anchor wins over a sha context
+  write extractor:lsp anchor:mod:a@r2
+    mod:a REQUIRES cap:x @sha:r3
+  expect at mod:a@r2
+
+case a new value on a functional relation supersedes
+  write user:owner
+    team:a MUST LEADS mod:a
+  expect supersede
+
+case a functional attribute shares one key, so nothing is superseded
+  write user:owner
+    law/x MUST HAS version: 2
+  expect no-supersede
+
+case a retraction supersedes nothing
+  write user:owner retract
+    team:a MUST LEADS mod:a
+  expect no-supersede

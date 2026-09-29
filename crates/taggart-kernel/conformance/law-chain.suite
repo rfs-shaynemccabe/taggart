@@ -1,0 +1,105 @@
+; law/chain: a rule's conclusions stay in their class; rules stay stratified,
+; and recursive rules need a depth limit.
+suite law/chain
+  given
+    user:owner MUST OWNS store
+    PROVIDES MUST IS Relation
+    REQUIRES MUST IS Relation
+    DEPENDS-ON MUST IS Relation
+
+case a rule that does not feed itself passes
+  write user:owner
+    rule/a MUST HAS rule: `?a PROVIDES ?c => ?a DEPENDS-ON ?a`
+  expect pass
+
+case an UNLESS over the rule's own conclusion is not stratified
+  given
+    store MUST HAS rule-depth: 4
+  write user:owner
+    rule/loop MUST HAS rule: `?a PROVIDES ?c UNLESS ?a DEPENDS-ON ?b => ?a DEPENDS-ON ?a`
+  expect reject `not stratified`
+
+case an UNLESS on a cycle through another rule is not stratified
+  given
+    store MUST HAS rule-depth: 4
+  install user:owner
+    rule/one MUST IS Rule
+      HAS rule: `?a PROVIDES ?c UNLESS ?a REQUIRES ?c => ?a DEPENDS-ON ?a`
+  write user:owner
+    rule/two MUST HAS rule: `?a DEPENDS-ON ?b => ?a REQUIRES ?b`
+  expect reject `not stratified`
+
+case a recursive rule needs a depth limit
+  write user:owner
+    rule/back MUST HAS rule: `?a DEPENDS-ON ?b => ?a DEPENDS-ON ?b`
+  expect reject `rule-depth`
+
+case recursion through another rule needs a depth limit
+  install user:owner
+    rule/one MUST IS Rule
+      HAS rule: `?a PROVIDES ?c => ?a DEPENDS-ON ?c`
+  write user:owner
+    rule/two MUST HAS rule: `?a DEPENDS-ON ?b => ?a PROVIDES ?b`
+  expect reject `rule-depth`
+
+case with a depth limit a recursive rule passes
+  given
+    store MUST HAS rule-depth: 4
+  write user:owner
+    rule/back MUST HAS rule: `?a DEPENDS-ON ?b => ?a DEPENDS-ON ?b`
+  expect pass
+
+case a rule may not conclude a norm
+  write user:owner
+    rule/norm MUST HAS rule: `?a PROVIDES ?c => ?a MUST DEPENDS-ON ?a`
+  expect reject `never conclude norms`
+
+case a bare head over an empirical premise is too certain
+  write user:owner
+    rule/sure MUST HAS rule: `?a LIKELY PROVIDES ?c => ?a DEPENDS-ON ?a`
+  expect reject `more certainly than its premise LIKELY PROVIDES`
+
+case a bare head over a modality variable is too certain
+  write user:owner
+    rule/sure MUST HAS rule: `?a ?m PROVIDES ?c => ?a DEPENDS-ON ?a`
+  expect reject `more certainly than its premise ?m PROVIDES`
+
+case a head that carries its premise's modality passes
+  write user:owner
+    rule/carry MUST HAS rule: `?a ?m PROVIDES ?c => ?a ?m DEPENDS-ON ?a`
+  expect pass
+
+case max carries every premise variable
+  write user:owner
+    rule/max MUST HAS rule: `?a ?m REQUIRES ?c, ?b ?n PROVIDES ?c => ?a max(?m, ?n) DEPENDS-ON ?b`
+  expect pass
+
+case a variable head does not carry an empirical premise
+  write user:owner
+    rule/mixed MUST HAS rule: `?a ?m PROVIDES ?c, ?a LIKELY REQUIRES ?c => ?a ?m DEPENDS-ON ?a`
+  expect reject `more certainly than its premise LIKELY REQUIRES`
+
+case an empirical head carries anything
+  write user:owner
+    rule/likely MUST HAS rule: `?a ?m PROVIDES ?c, ?a LIKELY REQUIRES ?c => ?a LIKELY DEPENDS-ON ?a`
+  expect pass
+
+case a normative premise selects without ranking
+  write user:owner
+    rule/select MUST HAS rule: `?a MUST PROVIDES ?c, ?a PROVIDES ?c => ?a DEPENDS-ON ?a`
+  expect pass
+
+case a verdict consumes exactly one norm
+  write user:owner
+    rule/verdict MUST HAS rule: `?a MUST PROVIDES ?c, ?a PROVIDES ?c => ?a SATISFIES $(?a MUST PROVIDES ?c)`
+  expect pass
+
+case a verdict without a norm is refused
+  write user:owner
+    rule/verdict MUST HAS rule: `?a PROVIDES ?c => ?a SATISFIES $(?a MUST PROVIDES ?c)`
+  expect reject `from 0 normative premises`
+
+case a verdict over two norms is refused
+  write user:owner
+    rule/verdict MUST HAS rule: `?a MUST PROVIDES ?c, ?a MUST REQUIRES ?c, ?a PROVIDES ?c => ?a SATISFIES $(?a MUST PROVIDES ?c)`
+  expect reject `from 2 normative premises`

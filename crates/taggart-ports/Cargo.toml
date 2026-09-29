@@ -1,0 +1,12 @@
+[package]
+name = "taggart-ports"
+description = "The seven engine ports (D10), an in-memory backend, and the conformance suite every backend must pass."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+taggart-model = { workspace = true }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"

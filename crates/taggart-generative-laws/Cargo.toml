@@ -1,0 +1,16 @@
+[package]
+name = "taggart-generative-laws"
+description = "@taggart/generative-laws: the laws of the kernel/generative plug-in kernel, as one wasm component."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+taggart-law-sdk = { workspace = true }
+taggart-model = { workspace = true }
+taggart-syntax = { workspace = true, default-features = false }
+serde_json = "1"

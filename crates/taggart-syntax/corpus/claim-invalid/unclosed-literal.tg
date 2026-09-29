@@ -1,0 +1,2 @@
+rule/x MUST IS Rule
+  HAS rule: `?a REQUIRES ?c

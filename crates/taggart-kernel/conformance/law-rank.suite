@@ -1,0 +1,77 @@
+; law/rank: a conclusion is no more certain than its least certain premise;
+; an observed conclusion needs observed premises with lineage, a deterministic
+; rule, and no UNLESS over an open-world relation. A normative head is no
+; stronger than its weakest normative premise, and without one it is LIKELY.
+suite law/rank
+
+case a deterministic rule over observations concludes an observation
+  rule deterministic
+  stated observed
+  premise observed
+  premise observed
+  expect modality observed
+
+case one empirical premise makes the conclusion empirical
+  rule deterministic
+  stated observed
+  premise observed
+  premise LIKELY
+  expect modality LIKELY
+
+case a rule that is not deterministic is at best empirical
+  rule
+  stated observed
+  premise observed
+  expect modality LIKELY
+
+case an UNLESS over an open-world relation is at best empirical
+  rule deterministic open-world
+  stated observed
+  premise observed
+  expect modality LIKELY
+
+case a stated empirical head stays empirical
+  rule deterministic
+  stated LIKELY
+  premise observed
+  expect modality LIKELY
+
+case a premise without lineage makes the conclusion empirical
+  rule deterministic
+  stated observed
+  premise observed
+  premise observed no-lineage
+  expect modality LIKELY
+
+case a normative premise does not rank an epistemic head
+  rule deterministic
+  stated observed
+  premise observed
+  premise MUST no-lineage
+  expect modality observed
+
+case a normative head without a normative premise is only empirical
+  rule deterministic
+  stated MUST
+  premise LIKELY
+  expect modality LIKELY
+
+case a normative head is no stronger than its weakest normative premise
+  rule deterministic
+  stated MUST
+  premise MUST
+  premise SHOULD
+  premise observed
+  expect modality SHOULD
+
+case a weakened prohibition keeps its polarity
+  rule deterministic
+  stated MUST-NOT
+  premise SHOULD
+  expect modality SHOULD-NOT
+
+case a weak head stays weak
+  rule deterministic
+  stated MAY
+  premise MUST
+  expect modality MAY

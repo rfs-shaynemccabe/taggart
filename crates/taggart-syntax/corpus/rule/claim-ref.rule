@@ -1,0 +1,1 @@
+?a LIKELY REQUIRES ?b UNLESS ?a REQUIRES ?b => Finding(?a, ?b) LIKELY IS Finding, Finding(?a, ?b) LIKELY ABOUT $(?a LIKELY REQUIRES ?b)

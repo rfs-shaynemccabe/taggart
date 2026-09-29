@@ -1,0 +1,23 @@
+(rule_text
+  (body
+    (premise
+      (var)
+      (var)
+      (verb_form
+        (verb)
+        (var)))
+    (premise
+      (var)
+      (var)
+      (verb_form
+        (verb)
+        (var))))
+  (heads
+    (head
+      (var)
+      (max_mod
+        (var)
+        (var))
+      (verb_form
+        (verb)
+        (var)))))

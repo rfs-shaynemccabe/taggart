@@ -1,0 +1,765 @@
+/// The law boundary (README D12, D14). A law package is one component that
+/// exports one interface per hook, each taking the hook's typed input and the
+/// law's `#export` name. The only import is `query`, one function per shape:
+/// a law has no clock, network, filesystem, or randomness.
+///
+/// The package version is the ABI. A host loads only components built against
+/// the version it implements, and a law's `HAS abi:` names it.
+package taggart:law@1.0.0;
+
+interface types {
+    enum modality { observed, empirical, must, should, may, should-not, must-not }
+
+    enum claim-class { observed, empirical, normative }
+
+    /// A claim reference inside a term: its parts index the enclosing term's nodes.
+    record pattern {
+        subject: u32,
+        negated: bool,
+        modality: modality,
+        relation: string,
+        object: u32,
+    }
+
+    variant term-node {
+        node(string),
+        text(string),
+        number(string),
+        var(string),
+        label(string),
+        tag(string),
+        words(list<u32>),
+        claim-ref(pattern),
+    }
+
+    /// A term, flattened: children come before their parents, and the root is last.
+    record term {
+        nodes: list<term-node>,
+    }
+
+    record context {
+        key: string,
+        value: string,
+    }
+
+    record claim {
+        label: option<string>,
+        subject: term,
+        negated: bool,
+        modality: modality,
+        relation: string,
+        object: term,
+        via-has: bool,
+        contexts: list<context>,
+        /// Permille.
+        confidence: option<u16>,
+        tags: list<string>,
+    }
+
+    record span {
+        start: u32,
+        end: u32,
+        line: u32,
+        col: u32,
+    }
+
+    variant key-object {
+        node(string),
+        attr,
+        value(string),
+    }
+
+    record claim-key {
+        subject: string,
+        relation: string,
+        modality: modality,
+        object: key-object,
+        contexts: list<context>,
+    }
+
+    // ------------------------------------------------------------ rules
+
+    enum cmp-op { gt, ge, lt, le, eq, ne }
+
+    variant premise-mod {
+        bare,
+        fixed(modality),
+        var(string),
+    }
+
+    variant head-mod {
+        bare,
+        fixed(modality),
+        var(string),
+        max(list<string>),
+    }
+
+    /// A rule's claim pattern: its terms index the rule's `terms`.
+    record rule-pattern {
+        subject: u32,
+        relation: string,
+        object: u32,
+        via-has: bool,
+    }
+
+    record applied {
+        name: string,
+        args: list<u32>,
+    }
+
+    record term-ref {
+        pattern: rule-pattern,
+        modality: head-mod,
+    }
+
+    variant rule-term {
+        var(string),
+        node(string),
+        text(string),
+        number(string),
+        apply(applied),
+        shared(applied),
+        claim-ref(term-ref),
+    }
+
+    record premise {
+        pattern: rule-pattern,
+        modality: premise-mod,
+    }
+
+    record comparison {
+        left: u32,
+        op: cmp-op,
+        right: u32,
+    }
+
+    variant condition {
+        premise(premise),
+        compare(comparison),
+    }
+
+    variant head {
+        claim(term-ref),
+        call(applied),
+    }
+
+    /// A rule, flattened: every term lives in `terms`, children before parents.
+    record rule {
+        terms: list<rule-term>,
+        body: list<condition>,
+        unless: list<condition>,
+        heads: list<head>,
+    }
+
+    // ------------------------------------------------------------ verdicts
+
+    variant failure {
+        invalid-input(string),
+        unknown-law(string),
+        law-error(string),
+    }
+
+    record cap-args {
+        modality: modality,
+        why: list<string>,
+    }
+
+    record demote-args {
+        tag: string,
+        why: list<string>,
+    }
+
+    record hold-args {
+        queue: string,
+        why: list<string>,
+    }
+
+    // ------------------------------------------------------------ parse
+
+    record parse-input {
+        /// `claim` or `rule-text`.
+        part: string,
+        text: string,
+    }
+
+    record parsed-claim {
+        claim: claim,
+        block: u32,
+        span: span,
+    }
+
+    record parse-failure {
+        message: string,
+        span: span,
+    }
+
+    variant parse-output {
+        claims(list<parsed-claim>),
+        rule(rule),
+        error(parse-failure),
+    }
+
+    // ------------------------------------------------------------ key
+
+    record key-input {
+        claim: claim,
+    }
+
+    record key-output {
+        key: claim-key,
+        id: string,
+    }
+
+    // ------------------------------------------------------------ register
+
+    record rule-decl {
+        label: string,
+        text: string,
+        rule: rule,
+    }
+
+    record grant-decl {
+        relation: string,
+        grantee: string,
+        modality: modality,
+    }
+
+    /// `L HAS overrides: X @scope:S`.
+    record override-decl {
+        target: string,
+        scope: option<string>,
+        /// The target's stability; none if no such law is declared.
+        target-stability: option<string>,
+    }
+
+    /// A confront cell's relation, and the kernel that declared it.
+    record cell-decl {
+        relation: string,
+        declared-by: option<string>,
+    }
+
+    /// A law an install declares, as the core found it after vendoring.
+    record law-decl {
+        label: string,
+        hook: string,
+        /// The root kernel declares the hook.
+        hook-in-root: bool,
+        /// The hook's kind, when it is declared.
+        hook-kind: option<string>,
+        stability: option<string>,
+        /// Why vendoring failed: the artifact, its fingerprint, or its suite.
+        vendor-error: option<string>,
+        overrides: list<override-decl>,
+        cells: list<cell-decl>,
+    }
+
+    /// `T MUST EXPECTS shape`.
+    record shape {
+        on: string,
+        text: string,
+        modality: modality,
+        claim: string,
+    }
+
+    /// A node an install declares, with the `EXPECTS` shapes of its types.
+    record node-decl {
+        node: string,
+        /// Claims about it: live ones and those in the install.
+        claims: list<claim>,
+        /// Attribute declarations it inherits from its types.
+        inherited: list<claim>,
+        shapes: list<shape>,
+    }
+
+    /// A kernel bundle, checked for closure.
+    record bundle-decl {
+        claims: list<claim>,
+    }
+
+    variant decl-kind {
+        rule(rule-decl),
+        grant(grant-decl),
+        law(law-decl),
+        node(node-decl),
+        bundle(bundle-decl),
+    }
+
+    record declaration {
+        writer: string,
+        kernel: string,
+        kind: decl-kind,
+    }
+
+    record register-split {
+        /// Strictly smaller declarations, each judged again by the same law.
+        parts: list<declaration>,
+        why: list<string>,
+    }
+
+    variant register-verdict {
+        pass,
+        cap(cap-args),
+        demote(demote-args),
+        hold(hold-args),
+        reject(list<string>),
+        split(register-split),
+    }
+
+    // ------------------------------------------------------------ admit and commit
+
+    /// A point on a node's revision DAG, `node@rev`.
+    record rev-point {
+        node: string,
+        rev: string,
+    }
+
+    record write-view {
+        claim: claim,
+        key: claim-key,
+        id: string,
+        source: string,
+        source-types: list<string>,
+        deterministic: bool,
+        lineage: bool,
+        anchor: option<rev-point>,
+        derived: bool,
+        /// A derived write's premises.
+        because: list<string>,
+        capped: bool,
+        retract: bool,
+    }
+
+    record admit-input {
+        write: write-view,
+    }
+
+    record admit-split {
+        /// Strictly smaller inputs, each judged again by the same law.
+        parts: list<admit-input>,
+        why: list<string>,
+    }
+
+    variant admit-verdict {
+        pass,
+        cap(cap-args),
+        demote(demote-args),
+        hold(hold-args),
+        reject(list<string>),
+        split(admit-split),
+    }
+
+    record commit-input {
+        write: write-view,
+        rev: u64,
+    }
+
+    record existence {
+        supports: list<string>,
+        /// Live pin claims that keep this existence claim alive on their own.
+        pinned-by: list<string>,
+        /// For a `PINS` write: the existence claims it keeps alive.
+        pins: list<string>,
+    }
+
+    record valid-time {
+        %from: u64,
+        at: option<rev-point>,
+        supersede: bool,
+    }
+
+    // ------------------------------------------------------------ replay
+
+    /// A recorded revision: before it is recorded, and when the log is replayed.
+    record replay-input {
+        node: string,
+        rev: string,
+        author: option<string>,
+        /// The artifact the author ran, by hex sha256.
+        fingerprint: option<string>,
+        /// The revisions the author read; none if not recorded.
+        inputs: option<list<rev-point>>,
+    }
+
+    /// Why the revision cannot be replayed from the record alone; empty if it can.
+    record replay-check {
+        refused: list<string>,
+    }
+
+    // ------------------------------------------------------------ fire
+
+    record premise-fact {
+        id: string,
+        modality: modality,
+        confidence: u16,
+        lineage: bool,
+    }
+
+    record fire-input {
+        rule: string,
+        stated: modality,
+        premises: list<premise-fact>,
+        rule-confidence: u16,
+        rule-deterministic: bool,
+        unless-open-world: bool,
+    }
+
+    // ------------------------------------------------------------ confront
+
+    record cell {
+        law: string,
+        relation: string,
+        left: claim-class,
+        right: claim-class,
+        outcomes: list<string>,
+        class: claim-class,
+    }
+
+    record side {
+        id: string,
+        claim: claim,
+        absence: bool,
+        lineage: bool,
+        /// `runtime` if any of the claim's sources reads runtime evidence.
+        anchor: option<string>,
+    }
+
+    record confront-input {
+        cell: cell,
+        left: side,
+        right: side,
+    }
+
+    record outcome {
+        subject: term,
+        modality: modality,
+        relation: string,
+        object: term,
+        why: list<string>,
+    }
+
+    record confront-output {
+        outcomes: list<outcome>,
+    }
+
+    // ------------------------------------------------------------ resolve
+
+    record assertion-view {
+        source: string,
+        confidence: u16,
+        negated: bool,
+        tags: list<string>,
+        rev: u64,
+        lineage: bool,
+        at: option<rev-point>,
+    }
+
+    record view-filter {
+        as-of: option<u64>,
+        heads: option<list<rev-point>>,
+    }
+
+    record resolve-input {
+        id: string,
+        key: claim-key,
+        series: list<assertion-view>,
+        show-suggested: bool,
+        view: view-filter,
+    }
+
+    record belief {
+        live: bool,
+        confidence: u16,
+        negated: bool,
+        sources: list<string>,
+    }
+
+    record projection {
+        visible: bool,
+        tags: list<string>,
+    }
+
+    // ------------------------------------------------------------ freshness (kernel/generative)
+
+    /// `S REFRESHES node @basis:B @rev:R`: one refresh of a derived node.
+    record refresh-view {
+        source: string,
+        basis: string,
+        rev: option<string>,
+        /// The commit that asserted it.
+        seq: u64,
+    }
+
+    /// A derived node, as the resolve hook's `freshness` part reads it.
+    record freshness-input {
+        node: string,
+        recipe: string,
+        /// `integrate`, `derive` or `analyze`.
+        mode: string,
+        /// hash(recipe hash, the read projection of each input at its settled head).
+        basis: string,
+        /// The basis inputs: at most `branching` children for a fold node.
+        inputs: list<rev-point>,
+        /// Inputs that are derived nodes with no revision yet: a contract waits for them.
+        waiting: list<string>,
+        /// Live refreshes of the node, oldest first.
+        refreshes: list<refresh-view>,
+        /// The recipe's input limit in tokens, and the inputs' estimated size.
+        input-cap: option<u32>,
+        input-tokens: u32,
+        /// The rule deriving it declares `HAS pins: inputs`.
+        pinned: bool,
+        /// The latest revision has a live `reconstructs` claim.
+        reconstructed: bool,
+        /// Why no contract can be offered at all (an unresolved prompt, a
+        /// level above `max-level`); empty if one can.
+        blocked: list<string>,
+    }
+
+    record freshness-output {
+        /// `fresh`, `stale` or `missing`.
+        state: string,
+        /// A refresh contract is offered at this basis.
+        offered: bool,
+        verification-due: bool,
+        why: list<string>,
+    }
+
+    /// A derived node's freshness, as a law or a read sees it.
+    record freshness-info {
+        node: string,
+        recipe: string,
+        mode: string,
+        /// The output type, whose `HAS schema:` a refresh must match.
+        output: option<string>,
+        state: string,
+        basis: string,
+        inputs: list<rev-point>,
+        offered: bool,
+        verification-due: bool,
+        /// The latest refresh.
+        refreshed: option<refresh-view>,
+        why: list<string>,
+    }
+
+    /// A recorded revision of a derived node, measured against its basis.
+    /// Cosines are in permille.
+    record revision-check {
+        /// The revision's content, if it is UTF-8 (at most 64 KiB).
+        content: option<string>,
+        /// Against each basis input's effective revision.
+        to-inputs: list<s32>,
+        /// Between the two inputs of a pairwise recipe.
+        between-inputs: option<s32>,
+        /// Against the node's previous effective revision.
+        to-previous: option<s32>,
+    }
+
+    // ------------------------------------------------------------ query results
+
+    record relation-info {
+        name: string,
+        canonical: string,
+        declared: bool,
+        attribute: bool,
+        functional: bool,
+        domain: list<string>,
+        range: list<string>,
+        admits: list<modality>,
+        key-contexts: list<string>,
+        closed-world: bool,
+        /// A compliance verdict (`HAS verdict: true`): its object is a norm.
+        verdict: bool,
+        /// The name is `DEPRECATES`d or `RENAMED-TO` another.
+        deprecated: bool,
+        transitive: bool,
+        acyclic: bool,
+        /// Holds of every part of its object, along the `HAS along:` relation.
+        inherits-down: bool,
+        along: option<string>,
+        /// On a read-only `INVERSE` view: the relation it reads, with subject
+        /// and object swapped.
+        inverse: option<string>,
+    }
+
+    /// A principal that `MUST OWNS` a scope, the scope it owns, and the
+    /// `OWNS` claim (none during bootstrap).
+    record owner-info {
+        principal: string,
+        scope: string,
+        claim: option<string>,
+    }
+
+    /// A revision's lineage to genesis (D5).
+    record lineage-info {
+        /// The trusted ref whose head for the node descends from the revision.
+        merged-into: option<string>,
+        /// Why the revision has no lineage; none when it has.
+        broken: option<string>,
+    }
+
+    /// What a source declares, directly or through its types.
+    record source-info {
+        deterministic: bool,
+        /// `artifact`, `runtime`, `derived`, or `none`.
+        anchor: option<string>,
+        acts-for: option<string>,
+        implementation: option<string>,
+        /// Who answers for it: itself for a principal, else its `HAS principal:`,
+        /// else the principal it acts for.
+        principal: option<string>,
+    }
+
+    /// What a write was produced under (README 8.4).
+    record write-context {
+        rules: list<string>,
+        instructions: list<string>,
+        model: option<string>,
+        tool: option<string>,
+        as-of: option<u64>,
+    }
+
+    /// One source's live assertion of a claim.
+    record source-assertion {
+        source: string,
+        /// Who answers for the source: a human source itself, or its `HAS principal:`.
+        principal: option<string>,
+        negated: bool,
+        confidence: u16,
+        context: option<write-context>,
+    }
+
+    record grant-info {
+        grantee: string,
+        modality: modality,
+        implicit: bool,
+    }
+
+    record rule-graph {
+        label: string,
+        reads: list<string>,
+        negated: list<string>,
+        writes: list<string>,
+    }
+}
+
+/// Store state, one function per shape. A law may call only the shapes it
+/// declares in `HAS reads`; any other call traps the evaluation.
+interface query {
+    use types.{relation-info, grant-info, owner-info, lineage-info, source-info, source-assertion, rule-graph, freshness-info, revision-check};
+
+    /// The relation's declaration, after `ALIAS` and `RENAMED-TO`; none if it is undeclared.
+    relation: func(name: string) -> option<relation-info>;
+    /// Every type the node is an instance of, with supertypes.
+    types: func(node: string) -> list<string>;
+    /// Type `a` extends type `b` (reflexive, transitive).
+    extends: func(a: string, b: string) -> bool;
+    grants: func(relation: string) -> list<grant-info>;
+    /// The principal that `MUST OWNS store`.
+    owner: func() -> option<string>;
+    /// The node's existence claim id.
+    existence: func(node: string) -> option<string>;
+    rules: func() -> list<rule-graph>;
+    /// `store HAS rule-depth: N`.
+    depth-limit: func() -> option<u32>;
+    /// `policy/default-resolution HAS attribute: v`, as text.
+    policy: func(attribute: string) -> option<string>;
+    /// Revision `descendant` of `node` is `ancestor` or descends from it.
+    descends: func(node: string, ancestor: string, descendant: string) -> bool;
+    /// What `node` reaches along `along`, nearest first: the whole chain when
+    /// the relation is transitive, one step otherwise. Only observed and `MUST`
+    /// claims count.
+    ancestors: func(node: string, along: string) -> list<string>;
+    /// Who `MUST OWNS` the scope, nearest first: the scope, what it inherits
+    /// from along `OWNS`'s `HAS along:`, then `store`.
+    owners: func(scope: string) -> list<owner-info>;
+    /// Whether revision `rev` of `node` has lineage: recorded, merged into a
+    /// trusted ref when the node's scopes declare any, and every agent- or
+    /// pair-authored revision in its history accepted by an owner.
+    lineage: func(node: string, rev: string) -> lineage-info;
+    source: func(node: string) -> source-info;
+    /// Each source's live assertion of the claim `$sha256:<id>` or `<id>`.
+    assertions: func(claim: string) -> list<source-assertion>;
+    /// Review items the principal's sources raised in the scope today.
+    review-load: func(principal: string, scope: string) -> u32;
+    /// The live, unnegated, unsuggested `PINS` claims on a node.
+    pinned: func(node: string) -> list<string>;
+    /// Each live `node HAS name: v`, as text. Declared as `attributes`.
+    attr: func(node: string, name: string) -> list<string>;
+    /// A derived node's freshness; none if no recipe derives it.
+    freshness: func(node: string) -> option<freshness-info>;
+    /// A recorded revision of a derived node, measured against its basis;
+    /// none if either is unknown.
+    embedding-check: func(node: string, rev: string) -> option<revision-check>;
+    /// Refreshes the principal's sources proposed today, admitted or not.
+    refresh-load: func(principal: string) -> u32;
+}
+
+interface parse {
+    use types.{failure, parse-input, parse-output};
+    evaluate: func(law: string, input: parse-input) -> result<parse-output, failure>;
+}
+
+interface key {
+    use types.{failure, key-input, key-output};
+    evaluate: func(law: string, input: key-input) -> result<key-output, failure>;
+}
+
+interface register {
+    use types.{failure, declaration, register-verdict};
+    evaluate: func(law: string, input: declaration) -> result<register-verdict, failure>;
+}
+
+interface fire {
+    use types.{failure, fire-input, modality};
+    /// Part `rank`: the conclusion's modality.
+    rank: func(law: string, input: fire-input) -> result<modality, failure>;
+    /// Part `confidence`: the conclusion's confidence, in permille.
+    confidence: func(law: string, input: fire-input) -> result<u16, failure>;
+}
+
+interface confront {
+    use types.{failure, confront-input, confront-output};
+    evaluate: func(law: string, input: confront-input) -> result<confront-output, failure>;
+}
+
+interface admit {
+    use types.{failure, admit-input, admit-verdict};
+    evaluate: func(law: string, input: admit-input) -> result<admit-verdict, failure>;
+}
+
+interface commit {
+    use types.{failure, commit-input, existence, valid-time};
+    /// Part `support`: the claims this one is supported by.
+    support: func(law: string, input: commit-input) -> result<existence, failure>;
+    /// Part `visibility`: where the claim's valid time starts.
+    visibility: func(law: string, input: commit-input) -> result<valid-time, failure>;
+}
+
+interface replay {
+    use types.{failure, replay-input, replay-check};
+    /// Part `replay`: whether the record alone reproduces the revision.
+    evaluate: func(law: string, input: replay-input) -> result<replay-check, failure>;
+}
+
+interface resolve {
+    use types.{failure, resolve-input, belief, projection, freshness-input, freshness-output};
+    /// Part `rank`: the belief a series amounts to.
+    rank: func(law: string, input: resolve-input) -> result<belief, failure>;
+    /// Part `projection`: whether and how the belief shows in a view.
+    project: func(law: string, input: resolve-input) -> result<projection, failure>;
+    /// Part `freshness`: whether a derived node is fresh at its current basis.
+    freshness: func(law: string, input: freshness-input) -> result<freshness-output, failure>;
+}
+
+world law-package {
+    import query;
+    export parse;
+    export key;
+    export register;
+    export fire;
+    export confront;
+    export admit;
+    export commit;
+    export replay;
+    export resolve;
+}

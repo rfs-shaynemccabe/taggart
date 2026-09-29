@@ -1,0 +1,66 @@
+> :install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
+installed dialect/code: 46 of 46 claims committed
+warning: health: extractor:lsp is disabled: fetching failed: <root>/./extractors/lsp is not a directory
+warning: health: extractor:other is disabled: fetching failed: <root>/./extractors/other is not a directory
+> :install dialect/text sources/text.tg
+installed dialect/text: 11 of 11 claims committed
+> :install kernel/cluster ../../taggart-cluster-laws/kernel-cluster.tg
+installed kernel/cluster: 73 of 73 claims committed
+> :install kernel/generative ../../taggart-generative-laws/kernel-generative.tg
+installed kernel/generative: 195 of 195 claims committed
+> :install dialect/summaries ../../taggart-testkit/fixtures/dialect-summaries.tg
+installed dialect/summaries: 69 of 69 claims committed
+> :observe mod:tax
+>   mod:tax IS Module
+>   ; computes invoice tax totals from line items and regional rates
+recorded mod:tax@r1
+extractor:text on mod:tax@r1:
+%1 committed mod:tax IS Module [95222d30]
+> :stale
+%1 Findings[mod:tax] missing (recipe/file-findings), offered
+%2 Summary[mod:tax] missing (recipe/file-summary), offered
+> :fresh Summary[mod:tax]
+Summary[mod:tax] is missing (derive by recipe/file-summary) at basis {{hash}}
+   inputs: mod:tax@r1
+   a refresh is offered
+contract for user:owner: Summarize what this module does in one sentence, for an engineer deciding whether to open it. Answer as JSON with a summary and up to five topics.
+   output FileSummary, with a schema
+   reads mod:tax@r1: 83 bytes
+> :as agent:bob
+writing as agent:bob
+> :refresh Summary[mod:tax] -
+>   tax totals
+%1 rejected by law/refresh: Summary[mod:tax]@g{{hash}} is not JSON: expected ident at line 1 column 2
+> :refresh Summary[mod:tax] -
+>   {"summary": "Computes invoice tax totals from line items and regional rates"}
+%1 committed agent:bob LIKELY REFRESHES Summary[mod:tax] @basis:{{hash}} @rev:g{{hash}} [b4f2cbd7]
+> :fresh Summary[mod:tax]
+Summary[mod:tax] is fresh (derive by recipe/file-summary) at basis {{hash}}
+   inputs: mod:tax@r1
+   refreshed@g{{hash}} by agent:bob at basis {{hash}} (seq 8043)
+   no refresh is offered
+> :get Summary[mod:tax] LIKELY IS FileSummary
+%1 Summary[mod:tax] LIKELY IS FileSummary [513fbb9a] 100% from rule/file-summaries
+> :refresh Summary[mod:tax] -
+>   {"summary": "Computes tax"}
+%1 rejected by law/refresh: Summary[mod:tax] is already fresh at basis {{hash}}
+> :observe mod:tax
+>   mod:tax IS Module
+>   ; computes invoice tax totals, discounts and refunds
+recorded mod:tax@r2
+extractor:text on mod:tax@r2:
+%1 committed mod:tax IS Module [95222d30]
+> :stale
+%1 Findings[mod:tax] missing (recipe/file-findings), offered
+%2 Summary[mod:tax] stale (recipe/file-summary), offered
+> :fresh Findings[mod:tax]
+Findings[mod:tax] is missing (analyze by recipe/file-findings) at basis {{hash}}
+   inputs: mod:tax@r2
+   a refresh is offered
+contract for agent:bob: Report the capabilities this module likely requires or provides that its imports and exports do not already show (runtime lookups, environment variables, network calls, events), and the design patterns it uses. The patterns are pattern:retry, pattern:cache, pattern:event-emitter, pattern:singleton, pattern:dependency-injection, pattern:middleware, pattern:repository and pattern:factory.
+   output Findings
+   reads mod:tax@r2: 99 bytes
+   system prompt: 3511 bytes
+   may find: REQUIRES
+> :replay
+replay reproduces the store: every claim's series, supports and intervals match

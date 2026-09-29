@@ -1,0 +1,58 @@
+> :install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
+installed dialect/code: 46 of 46 claims committed
+warning: health: extractor:lsp is disabled: fetching failed: <root>/./extractors/lsp is not a directory
+warning: health: extractor:other is disabled: fetching failed: <root>/./extractors/other is not a directory
+> :install dialect/lsp sources/lsp.tg
+installed dialect/lsp: 1 of 1 claims committed
+> :sources
+%1 extractor:lsp (extractor) file://target/sources/lsp-process@sha256:{{lsp-process}}
+   verified {{lsp-process}} as process, idle
+%2 extractor:other (extractor) file://./extractors/other@sha256:{{hash}}
+   disabled: fetching failed: <root>/./extractors/other is not a directory
+> :snapshot app:shop ../../taggart-testkit/fixtures/ts-shop
+recorded app:shop@r1: a tree of 5 files
+> :extract extractor:lsp app:shop
+extractor:lsp on app:shop@r1:
+%1 committed mod:src/billing/index IS Module [14d92d3a]
+%2 committed mod:src/billing/ledger IS Module [eeb389b5]
+%3 committed mod:src/checkout/cart IS Module [9bafffd1]
+%4 committed mod:src/checkout/service IS Module [0b90f3b3]
+%5 committed interface:src/billing/ledger#Ledger IS Interface [19e9a372]
+%6 committed class:src/billing/ledger#MemoryLedger IS Class [bf149573]
+%7 committed class:src/checkout/cart#Cart IS Class [dcf7a92d]
+%8 committed class:src/checkout/service#Checkout IS Class [b77a7bed]
+%9 committed interface:src/checkout/service#PaymentService IS Interface [6dd7cbea]
+%10 committed cap:src/billing/ledger#Ledger IS Capability [b9dabc61]
+%11 committed mod:src/billing/ledger PROVIDES cap:src/billing/ledger#Ledger [1dcfd7a5]
+%12 committed cap:src/billing/ledger#MemoryLedger IS Capability [3e8b9e8f]
+%13 committed mod:src/billing/ledger PROVIDES cap:src/billing/ledger#MemoryLedger [95f02f03]
+%14 committed cap:src/billing/ledger#auditCount IS Capability [42d7316f]
+%15 committed mod:src/billing/ledger PROVIDES cap:src/billing/ledger#auditCount [048330de]
+%16 committed cap:src/checkout/cart#Cart IS Capability [7c29da73]
+%17 committed mod:src/checkout/cart PROVIDES cap:src/checkout/cart#Cart [c72c659d]
+%18 committed cap:src/checkout/service#Checkout IS Capability [62f9fb9e]
+%19 committed mod:src/checkout/service PROVIDES cap:src/checkout/service#Checkout [408aff3f]
+%20 committed cap:src/checkout/service#PaymentService IS Capability [f4222f07]
+%21 committed mod:src/checkout/service PROVIDES cap:src/checkout/service#PaymentService [7a8b22ab]
+%22 committed mod:src/checkout/service REQUIRES cap:src/billing/ledger#Ledger [3cc9daad]
+%23 committed mod:src/checkout/service REQUIRES cap:src/checkout/cart#Cart [2aacc60c]
+%24 committed class:src/billing/ledger#MemoryLedger IMPLEMENTS interface:src/billing/ledger#Ledger [f0c39d7b]
+%25 committed class:src/checkout/service#Checkout IMPLEMENTS interface:src/checkout/service#PaymentService [7585429b]
+> :? ?a DEPENDS-ON ?b
+2 matches
+%1 ?a = mod:src/checkout/service, ?b = mod:src/billing/ledger  [e7a701e5]
+%2 ?a = mod:src/checkout/service, ?b = mod:src/checkout/cart  [9b073400]
+> :why mod:src/checkout/service DEPENDS-ON mod:src/billing/ledger
+mod:src/checkout/service DEPENDS-ON mod:src/billing/ledger [e7a701e5]
+supports:
+  derived via rule/satisfaction
+    because mod:src/checkout/service REQUIRES cap:src/billing/ledger#Ledger
+    because mod:src/billing/ledger PROVIDES cap:src/billing/ledger#Ledger
+  exists via law/existence
+    because mod:src/checkout/service IS Module
+  exists via law/existence
+    because mod:src/billing/ledger IS Module
+verdicts:
+  passed: law/genesis, law/acyclic, law/admits, law/exists, law/type-check, law/continuity-norms, law/delegation, law/normative-write, law/lineage, law/review
+admitted by:
+  @ {{kernel-laws}}: law/acyclic, law/admits, law/claim-key, law/continuity-norms, law/delegation, law/existence, law/exists, law/genesis, law/lineage, law/normative-write, law/review, law/type-check, law/valid-time

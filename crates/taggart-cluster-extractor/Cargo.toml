@@ -1,0 +1,20 @@
+[package]
+name = "taggart-cluster-extractor"
+description = "extractor:cluster: a process source that embeds each source file of a tree with bge-small-en-v1.5 and reports similar files and the clusters they form."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "taggart-cluster"
+path = "src/main.rs"
+
+[dependencies]
+taggart-source-sdk = { workspace = true }
+taggart-ports = { workspace = true }
+taggart-embed = { workspace = true, features = ["model"] }
+taggart-lsp-extractor = { path = "../taggart-lsp-extractor" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tar = "0.4"

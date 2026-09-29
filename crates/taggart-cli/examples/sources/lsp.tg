@@ -1,0 +1,6 @@
+; extractor:lsp, pinned to the built artifact: the taggart-lsp process and
+; the language server it runs, TypeScript's native tsc (tsc --lsp --stdio),
+; which the pack covers too. dialect/code declares the extractor, its
+; emitted relations and its grants, with a placeholder pin; this newer pin
+; is the one that runs.
+extractor:lsp MUST HAS implementation: `file://target/sources/lsp-process@sha256:{{lsp-process}}`

@@ -1,0 +1,94 @@
+; law/expects: a node an install declares fits the EXPECTS shapes of its
+; types. A MUST shape rejects it; a SHOULD shape demotes it to #suggested.
+; A value is the node's own, else a type's; an undeclared one is false or
+; none. Clauses the grammar does not know are prose.
+suite law/expects
+  given
+    user:owner MUST OWNS store
+    colour MUST IS Attribute
+    Widget MUST IS Type
+    Widget SHOULD EXPECTS `colour required`
+    Gadget MUST IS Type
+    Gadget MUST EXPECTS `modality in {MUST}; colour in {red, blue}`
+    Note MUST IS Type
+    Note MUST EXPECTS `says what it is for`
+
+case an extractor with its implementation, anchor and emissions fits
+  node extractor:lsp
+    extractor:lsp MUST IS Extractor
+      HAS implementation: `file://./lsp@sha256:2222`
+      HAS anchor: artifact
+      EMITS REQUIRES
+  expect pass
+
+case an extractor that emits nothing is refused
+  node extractor:lsp
+    extractor:lsp MUST IS Extractor
+      HAS implementation: `file://./lsp@sha256:2222`
+      HAS anchor: artifact
+  expect reject `EMITS is not declared`
+
+case an extractor anchored on nothing is refused
+  node extractor:lsp
+    extractor:lsp MUST IS Extractor
+      HAS implementation: `file://./lsp@sha256:2222`
+      EMITS REQUIRES
+  expect reject `anchor is undeclared, not one of {artifact, runtime}`
+
+case an agent that declares itself deterministic is refused
+  node agent:x
+    agent:x MUST IS Agent
+      HAS deterministic: true
+  expect reject `deterministic is true, not false`
+
+case the verdict names the shape
+  node agent:x
+    agent:x MUST IS Agent
+      HAS anchor: artifact
+  expect reject `(Agent MUST EXPECTS, $sha256:`
+
+case a human needs nothing its type does not declare
+  node user:alice
+    user:alice MUST IS Human
+  expect pass
+
+case a rule inherits its type's declarations
+  node rule/r
+    rule/r MUST IS Rule
+      HAS rule: `?a PROVIDES ?c => ?a DEPENDS-ON ?c`
+  expect pass
+
+case a SHOULD shape demotes
+  node widget:a
+    widget:a MUST IS Widget
+  expect demote suggested
+
+case a SHOULD shape that fits
+  node widget:a
+    widget:a MUST IS Widget
+      HAS colour: red
+  expect pass
+
+case allowed modalities
+  node gadget:a
+    gadget:a MUST IS Gadget
+      HAS colour: red
+      SHOULD HAS colour: blue
+  expect reject `claims at SHOULD are not allowed`
+
+case allowed values
+  node gadget:a
+    gadget:a MUST IS Gadget
+      HAS colour: green
+  expect reject `colour is green, not one of {red, blue}`
+
+case a value that fits
+  node gadget:a
+    gadget:a MUST IS Gadget
+      HAS colour: blue
+  expect pass
+
+case prose is left to the laws it names
+  node note:a
+    note:a MUST IS Note
+  expect pass

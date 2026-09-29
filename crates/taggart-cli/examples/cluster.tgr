@@ -1,0 +1,21 @@
+; kernel/cluster is a plug-in kernel. Installing it adds the similarity
+; vocabulary, extractor:cluster (pinned to its built artifact, which bundles
+; the bge-small embedding model), its empirical-only grants, and
+; law/cluster-writes, which passes its conformance suite before it judges.
+:install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
+:install dialect/lsp sources/lsp.tg
+:install kernel/cluster ../../taggart-cluster-laws/kernel-cluster.tg
+:sources
+
+; Both extractors read the same snapshot: two folders, billing and auth.
+; extractor:cluster embeds each file, links files that are each among the
+; other's nearest, and names each cluster by its medoid.
+:snapshot app:shop ../../taggart-testkit/fixtures/ts-domains
+:extract extractor:lsp app:shop
+:extract extractor:cluster app:shop
+:? ?m LIKELY IN ?k
+:? ?k LIKELY HAS cohesion: ?c
+:? ?a LIKELY SIMILAR-TO ?b
+
+; Cluster claims are never observed.
+:get mod:src/billing/tax observed IN cluster:src/billing/invoice

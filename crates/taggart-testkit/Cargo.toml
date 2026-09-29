@@ -1,0 +1,23 @@
+[package]
+name = "taggart-testkit"
+description = "Fixtures, mock artifacts and extractors, and end-to-end scenarios for the Taggart engine."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+taggart-model = { workspace = true }
+taggart-syntax = { workspace = true }
+taggart-ports = { workspace = true }
+taggart-host = { workspace = true }
+taggart-engine = { workspace = true }
+taggart-lawbuild = { workspace = true }
+taggart-kernel = { workspace = true }
+taggart-runner = { workspace = true }
+taggart-sqlite = { workspace = true }
+serde_json = "1"
+
+[features]
+# Runs every harness on the SQLite backend (in memory) instead of Memory.
+sqlite = []

@@ -1,0 +1,38 @@
+// grammar/suite: law conformance suites (golden cases).
+//
+//   suite law/admits
+//
+//   case a bare claim without a grant is rejected
+//     given
+//       mod:a MUST IS Module
+//     write agent:eve
+//       mod:a PROVIDES cap:x
+//     expect reject `bare verb means observed`
+//
+// Steps before the first case apply to every case. A case is a title and
+// its steps, indented two spaces. A step is a keyword
+// with arguments, and may carry a body indented four spaces: claim text,
+// kept verbatim. Lines starting with `;` are comments.
+
+WHITESPACE = _{ " " }
+
+suite  = { SOI ~ skip* ~ header ~ (case | skip)* ~ EOI }
+header = ${ "suite" ~ " "+ ~ word ~ " "* ~ eol ~ (skip | step)* }
+case   = ${ "case" ~ " "+ ~ title ~ eol ~ (skip | step)+ }
+title  = @{ (!NEWLINE ~ ANY)+ }
+
+step    = ${ "  " ~ keyword ~ (" "+ ~ arg)* ~ " "* ~ eol ~ body? }
+keyword = @{ ASCII_ALPHA ~ (ASCII_ALPHANUMERIC | "-")* }
+arg     = @{ quoted | bare }
+quoted  = @{ "`" ~ (!("`" | NEWLINE) ~ ANY)* ~ "`" }
+bare    = @{ (!(" " | "`" | NEWLINE) ~ ANY)+ }
+
+body      = ${ (body_line | blank)+ }
+body_line = ${ "    " ~ text ~ eol }
+text      = @{ (!NEWLINE ~ ANY)* }
+
+word    = @{ (!(" " | NEWLINE) ~ ANY)+ }
+comment = _{ " "* ~ ";" ~ (!NEWLINE ~ ANY)* }
+blank   = _{ " "* ~ NEWLINE }
+skip    = _{ comment ~ eol | blank }
+eol     = _{ NEWLINE | EOI }

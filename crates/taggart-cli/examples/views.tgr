@@ -1,0 +1,28 @@
+; Reads can be made on a branch ref, or as of a point in the log.
+:install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
+:install dialect/text sources/text.tg
+cap:x MUST IS Capability
+cap:y MUST IS Capability
+
+:observe mod:a
+  mod:a IS Module
+  mod:a REQUIRES cap:x
+:ref release mod:a@r1
+:mark first
+
+:observe mod:a
+  mod:a IS Module
+  mod:a REQUIRES cap:y
+
+:find mod:a REQUIRES cap:x
+:find mod:a REQUIRES cap:y
+
+:view branch release
+:find mod:a REQUIRES cap:x
+:find mod:a REQUIRES cap:y
+
+:view head
+:view as-of first
+:find mod:a REQUIRES cap:x
+:find mod:a REQUIRES cap:y
+:view head

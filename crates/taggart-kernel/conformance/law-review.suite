@@ -1,0 +1,93 @@
+; law/review: a review item (a source's #suggested write, or a challenge)
+; beyond its principal's daily budget for the scope is held, never dropped.
+; A challenge reaches the norm's authority only when its fact is believed
+; above the review band by enough independent partitions.
+suite law/review
+  given
+    user:owner MUST OWNS store
+    user:alice MUST IS Human
+    user:carol MUST IS Human
+    agent:bob MUST IS Agent
+      HAS principal: user:alice
+    agent:dan MUST IS Agent
+    mod:a MUST IS Thing
+    mod:b MUST IS Thing
+    mod:c MUST IS Thing
+    user:carol MUST OWNS mod:c
+
+case a write that is no review item passes
+  reviewed user:alice store 20
+  write agent:bob
+    mod:a LIKELY USES mod:b
+  expect pass
+
+case a suggestion within the budget passes
+  reviewed user:alice store 19
+  write agent:bob tag:suggested
+    mod:a LIKELY USES mod:b
+  expect pass
+
+case a suggestion beyond the budget is held for its principal
+  reviewed user:alice store 20
+  write agent:bob tag:suggested
+    mod:a LIKELY USES mod:b
+  expect hold review:user:alice
+
+case a source with no principal answers for itself
+  reviewed agent:dan store 20
+  write agent:dan tag:suggested
+    mod:a LIKELY USES mod:b
+  expect hold review:agent:dan
+
+case each scope has its own budget
+  reviewed user:alice store 20
+  write agent:bob tag:suggested
+    mod:c LIKELY USES mod:b
+  expect pass
+
+case a rule's conclusion is no review item
+  reviewed user:alice store 20
+  write agent:bob derived tag:suggested
+    mod:a LIKELY USES mod:b
+  expect pass
+
+case a challenge without independent evidence is held for its challenger
+  said agent:bob
+    $fact: mod:a NOT LIKELY USES mod:b
+  write law/confront derived
+    $fact LIKELY CHALLENGES $norm
+  expect hold review:user:alice
+
+case a challenge below the review band is held
+  said agent:bob confidence:60%
+    $fact: mod:a NOT LIKELY USES mod:b
+  said agent:dan confidence:60%
+    $fact: mod:a NOT LIKELY USES mod:b
+  write law/confront derived
+    $fact LIKELY CHALLENGES $norm
+  expect hold review:user:alice
+
+case a challenge with independent evidence above the band passes
+  said agent:bob
+    $fact: mod:a NOT LIKELY USES mod:b
+  said agent:dan
+    $fact: mod:a NOT LIKELY USES mod:b
+  write law/confront derived
+    $fact LIKELY CHALLENGES $norm
+  expect pass
+
+case a warranted challenge beyond its challenger's budget is held
+  said agent:bob
+    $fact: mod:a NOT LIKELY USES mod:b
+  said agent:dan
+    $fact: mod:a NOT LIKELY USES mod:b
+  reviewed user:alice store 20
+  write law/confront derived
+    $fact LIKELY CHALLENGES $norm
+  expect hold review:user:alice
+
+case a retraction passes
+  reviewed user:alice store 20
+  write agent:bob retract tag:suggested
+    mod:a LIKELY USES mod:b
+  expect pass

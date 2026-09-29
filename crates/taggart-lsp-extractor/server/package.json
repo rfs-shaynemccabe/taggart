@@ -1,0 +1,8 @@
+{
+  "name": "taggart-lsp-server",
+  "private": true,
+  "description": "The language server extractor:lsp bundles: TypeScript's native tsc, run as tsc --lsp --stdio.",
+  "dependencies": {
+    "typescript": "7.0.2"
+  }
+}

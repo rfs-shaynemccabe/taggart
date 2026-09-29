@@ -1,0 +1,35 @@
+; Extractors and producers run as the artifacts they pin: a `file://`
+; specifier resolves against --root, and the directory's canonical pack
+; must hash to the pinned sha256. dialect/code's own extractors pin
+; directories that do not exist, so they are disabled.
+:install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
+cap:x MUST IS Capability
+:install dialect/text sources/text.tg
+:sources
+
+; :observe records a revision, then runs the extractor's process over it.
+:observe mod:a
+  mod:a IS Module
+  mod:a PROVIDES cap:x
+
+; The same extractor built as a WASI component: re-pinning to it finds the
+; same claims, and their belief series goes on.
+:install dialect/text sources/text-wasi.tg
+:sources
+:extract extractor:text mod:a
+:why mod:a PROVIDES cap:x
+
+; A pin its artifact does not hash to is refused with a health warning, and
+; the source is disabled: nothing runs.
+:install dialect/text sources/text-tampered.tg
+:extract extractor:text mod:a
+:install dialect/text sources/text.tg
+
+; A real producer: echo proposes a LIKELY REQUIRES for each PROVIDES write.
+:install dialect/echo sources/echo.tg
+:sources
+:observe mod:b
+  mod:b IS Module
+  mod:b PROVIDES cap:x
+:jobs
+:get mod:b LIKELY REQUIRES cap:x

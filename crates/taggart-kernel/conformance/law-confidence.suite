@@ -1,0 +1,20 @@
+; law/confidence: the product of the rule's and its premises' confidences.
+suite law/confidence
+
+case full confidence throughout is full confidence
+  stated observed
+  premise observed
+  premise observed
+  expect confidence 100%
+
+case confidences multiply
+  rule confidence:0.9
+  stated observed
+  premise observed confidence:80%
+  expect confidence 0.72
+
+case every premise counts
+  stated LIKELY
+  premise LIKELY confidence:50%
+  premise LIKELY confidence:50%
+  expect confidence 25%

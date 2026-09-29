@@ -1,0 +1,67 @@
+; law/continuity-norms: engine:continuity lists the continuity claim, then
+; the claim it copies. A copied norm holds on the continuation only if an
+; author of the original owns a scope containing it; otherwise it is a
+; suggestion for the continuation's owner.
+suite law/continuity-norms
+  given
+    user:owner MUST OWNS store
+    user:alice MUST IS Human
+    user:carol MUST IS Human
+    group:web MUST IS Principal
+    user:dave MUST IS Human
+    user:dave MUST PART-OF group:web
+    mod:old MUST IS Thing
+    mod:new MUST IS Thing
+    mod:lib MUST IS Thing
+    user:alice MUST OWNS mod:new
+    group:web MUST OWNS mod:new
+
+case a norm whose author owns the continuation holds there
+  said user:alice
+    $orig: mod:old MUST USES mod:lib
+  write engine:continuity derived because:link,$orig
+    mod:new MUST USES mod:lib
+  expect pass
+
+case a norm whose author owns the store holds there
+  said user:owner
+    $orig: mod:old MUST USES mod:lib
+  write engine:continuity derived because:link,$orig
+    mod:new MUST USES mod:lib
+  expect pass
+
+case a norm whose author acts for an owning group holds there
+  said user:dave
+    $orig: mod:old MUST USES mod:lib
+  write engine:continuity derived because:link,$orig
+    mod:new MUST USES mod:lib
+  expect pass
+
+case a norm whose author does not own the continuation is a suggestion
+  said user:carol
+    $orig: mod:old MUST USES mod:lib
+  write engine:continuity derived because:link,$orig
+    mod:new MUST USES mod:lib
+  expect demote suggested
+
+case a copied pin is not a norm over the continuation
+  said user:carol
+    $orig: user:carol MUST PINS mod:old
+  write engine:continuity derived because:link,$orig
+    user:carol MUST PINS mod:new
+  expect pass
+
+case a copied fact is not judged here
+  write engine:continuity derived because:link,orig
+    mod:new LIKELY USES mod:lib
+  expect pass
+
+case a norm from any other source is not judged here
+  write user:carol
+    mod:new MUST USES mod:lib
+  expect pass
+
+case a copy must name what it copies
+  write engine:continuity derived
+    mod:new MUST USES mod:lib
+  expect reject `name the continuity claim and the claim they copy`

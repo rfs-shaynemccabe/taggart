@@ -1,0 +1,8 @@
+; The echo producer's WASI build on the react hook: for each PROVIDES write
+; it proposes the claims its config templates, under its own name.
+producer:echo MUST IS Producer
+  HAS hook: react
+  HAS matches: `writes using PROVIDES`
+  HAS implementation: `file://target/sources/echo-wasi@sha256:{{echo-wasi}}`
+  HAS config: `{subject} LIKELY REQUIRES {object}`
+REQUIRES MUST ASSERTED-BY producer:echo @modality:empirical

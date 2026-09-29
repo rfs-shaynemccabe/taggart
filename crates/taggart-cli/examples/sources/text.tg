@@ -1,0 +1,11 @@
+; The text extractor: the claim-text artifact reads a revision's content as
+; the claims it finds. Its `file://` specifier resolves against --root, and
+; it runs only as the artifact whose pack hashes to the pinned sha256.
+extractor:text MUST IS Extractor
+  HAS implementation: `file://target/sources/claim-text-process@sha256:{{claim-text-process}}`
+  HAS anchor: artifact
+  EMITS IS, REQUIRES, PROVIDES, IMPLEMENTS
+IS MUST ASSERTED-BY extractor:text @modality:observed
+REQUIRES MUST ASSERTED-BY extractor:text @modality:observed
+PROVIDES MUST ASSERTED-BY extractor:text @modality:observed
+IMPLEMENTS MUST ASSERTED-BY extractor:text @modality:observed

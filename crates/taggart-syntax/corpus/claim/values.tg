@@ -1,0 +1,14 @@
+law/claim-key MUST IS law
+  HAS hook: key
+  HAS stratum: 2
+  HAS verdicts: pass, demote, reject
+  HAS implementation: `@taggart/kernel-laws@1.0.0#law/claim-key@sha256:abc123`
+  HAS input-cap: 2k tokens
+  HAS level: 1 -> 2
+  HAS partition-merge-similarity: 0.95
+  HAS rule: `?a ?m REQUIRES ?c,
+             ?b ?n PROVIDES ?c => ?a max(?m, ?n) DEPENDS-ON ?b`
+kernel@1 MUST IS root-kernel
+  HAS version: 1
+dialect/code MUST IS dialect
+  EXTENDS kernel@1, kernel/cluster

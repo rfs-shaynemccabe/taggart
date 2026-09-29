@@ -1,0 +1,64 @@
+; law/admits: the source needs a grant for the relation at the modality.
+suite law/admits
+  given
+    user:owner MUST OWNS store
+    Module MUST IS Type
+    Capability MUST IS Type
+    PROVIDES MUST IS Relation
+    REQUIRES MUST IS Relation
+    extractor:lsp MUST IS Extractor
+    extractor:other MUST IS Extractor
+    agent:bob MUST IS Agent
+    agent:eve MUST IS Agent
+    PROVIDES MUST ASSERTED-BY extractor:lsp @modality:observed
+    REQUIRES MUST ASSERTED-BY Agent @modality:empirical
+
+case a granted source passes
+  write extractor:lsp
+    mod:a PROVIDES cap:x
+  expect pass
+
+case an observed grant covers empirical claims
+  write extractor:lsp
+    mod:a LIKELY PROVIDES cap:x
+  expect pass
+
+case a grant to a type covers its instances
+  write agent:bob
+    mod:a LIKELY REQUIRES cap:x
+  expect pass
+
+case an empirical grant does not cover observations
+  write agent:bob
+    mod:a REQUIRES cap:x
+  expect reject `a bare verb means observed`
+
+case a bare claim without a grant is refused
+  write agent:eve
+    mod:a PROVIDES cap:x
+  expect reject `agent:eve has no grant to write PROVIDES at observed`
+
+case a hedged claim without a grant is demoted to suggested
+  write agent:eve
+    mod:a LIKELY PROVIDES cap:x
+  expect demote suggested
+
+case a deterministic source without a grant is refused
+  write extractor:other
+    mod:a LIKELY PROVIDES cap:x
+  expect reject `extractor:other has no grant`
+
+case a norm needs no grant: its authority is OWNS
+  write agent:eve
+    mod:a MUST PROVIDES cap:x
+  expect pass
+
+case the owner does not observe without a grant
+  write user:owner
+    mod:a PROVIDES cap:x
+  expect reject `user:owner has no grant`
+
+case a retraction passes
+  write agent:eve retract
+    mod:a PROVIDES cap:x
+  expect pass

@@ -1,0 +1,198 @@
+================================================================================
+claim-ref
+================================================================================
+
+?a LIKELY REQUIRES ?b UNLESS ?a REQUIRES ?b => Finding(?a, ?b) LIKELY IS Finding, Finding(?a, ?b) LIKELY ABOUT $(?a LIKELY REQUIRES ?b)
+
+--------------------------------------------------------------------------------
+
+(rule_text
+  (body
+    (premise
+      (var)
+      (modality)
+      (verb_form
+        (verb)
+        (var))))
+  (unless
+    (unless_kw)
+    (premise
+      (var)
+      (verb_form
+        (verb)
+        (var))))
+  (heads
+    (head
+      (applied
+        (name)
+        (args
+          (var)
+          (var)))
+      (modality)
+      (verb_form
+        (verb)
+        (name)))
+    (head
+      (applied
+        (name)
+        (args
+          (var)
+          (var)))
+      (modality)
+      (verb_form
+        (verb)
+        (claim_ref
+          (var)
+          (modality)
+          (verb_form
+            (verb)
+            (var)))))))
+
+================================================================================
+compare-call
+================================================================================
+
+?k LIKELY IS Cluster, ?g LIKELY IN ?k, ?k LIKELY HAS cohesion: ?c, ?c > 0.7
+  => integrate(recipe/domain, Domain[?k], ?g)
+
+--------------------------------------------------------------------------------
+
+(rule_text
+  (body
+    (premise
+      (var)
+      (modality)
+      (verb_form
+        (verb)
+        (name)))
+    (premise
+      (var)
+      (modality)
+      (verb_form
+        (verb)
+        (var)))
+    (premise
+      (var)
+      (modality)
+      (has_form
+        (has_kw)
+        (name)
+        (var)))
+    (comparison
+      (var)
+      (cmp)
+      (number)))
+  (heads
+    (head
+      (applied
+        (name)
+        (args
+          (name)
+          (shared
+            (name)
+            (args
+              (var)))
+          (var))))))
+
+================================================================================
+norm-selects
+================================================================================
+
+?t LIKELY HAS flake-rate: ?r, ?r >= 0.1, ?p MUST OWNS ?t => ?p LIKELY INVESTIGATES ?t
+
+--------------------------------------------------------------------------------
+
+(rule_text
+  (body
+    (premise
+      (var)
+      (modality)
+      (has_form
+        (has_kw)
+        (name)
+        (var)))
+    (comparison
+      (var)
+      (cmp)
+      (number))
+    (premise
+      (var)
+      (modality)
+      (verb_form
+        (verb)
+        (var))))
+  (heads
+    (head
+      (var)
+      (modality)
+      (verb_form
+        (verb)
+        (var)))))
+
+================================================================================
+satisfaction
+================================================================================
+
+?a ?m REQUIRES ?c, ?b ?n PROVIDES ?c => ?a max(?m, ?n) DEPENDS-ON ?b
+
+--------------------------------------------------------------------------------
+
+(rule_text
+  (body
+    (premise
+      (var)
+      (var)
+      (verb_form
+        (verb)
+        (var)))
+    (premise
+      (var)
+      (var)
+      (verb_form
+        (verb)
+        (var))))
+  (heads
+    (head
+      (var)
+      (max_mod
+        (var)
+        (var))
+      (verb_form
+        (verb)
+        (var)))))
+
+================================================================================
+unless-finding
+================================================================================
+
+?a LIKELY REQUIRES ?c UNLESS ?a REQUIRES ?c => Finding(?a, ?c) LIKELY IS HiddenDependency
+
+--------------------------------------------------------------------------------
+
+(rule_text
+  (body
+    (premise
+      (var)
+      (modality)
+      (verb_form
+        (verb)
+        (var))))
+  (unless
+    (unless_kw)
+    (premise
+      (var)
+      (verb_form
+        (verb)
+        (var))))
+  (heads
+    (head
+      (applied
+        (name)
+        (args
+          (var)
+          (var)))
+      (modality)
+      (verb_form
+        (verb)
+        (name)))))
+

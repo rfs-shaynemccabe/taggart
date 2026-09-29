@@ -1,0 +1,10 @@
+[package]
+name = "taggart-kernel"
+description = "The shipped root kernel bundle, kernel@1.tg, with its law pins."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+taggart-model = { workspace = true }

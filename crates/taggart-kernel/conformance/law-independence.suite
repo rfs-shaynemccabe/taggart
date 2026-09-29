@@ -1,0 +1,105 @@
+; law/independence: sources that answer to one principal, or that wrote
+; under near-identical contexts, are one partition. Each partition
+; independent of the leading one corroborates the claim or contradicts it;
+; agreement inside a partition counts once.
+suite law/independence
+  given
+    user:alice MUST IS Human
+    user:carol MUST IS Human
+    agent:bob MUST IS Agent
+      HAS principal: user:alice
+    agent:eve MUST IS Agent
+      HAS principal: user:alice
+    agent:dan MUST IS Agent
+      HAS principal: user:carol
+    agent:x MUST IS Agent
+    agent:y MUST IS Agent
+
+case an independent source corroborates
+  said agent:bob
+    mod:a LIKELY PROVIDES cap:x
+  said agent:dan
+    mod:a LIKELY PROVIDES cap:x
+  left
+    mod:a LIKELY PROVIDES cap:x
+  right
+    mod:a LIKELY PROVIDES cap:x
+  expect outcome LIKELY CORROBORATES
+  expect outcomes 1
+
+case an independent source that disagrees contradicts
+  said agent:bob confidence:90%
+    mod:a LIKELY PROVIDES cap:x
+  said agent:dan confidence:60%
+    mod:a NOT LIKELY PROVIDES cap:x
+  left
+    mod:a LIKELY PROVIDES cap:x
+  right
+    mod:a LIKELY PROVIDES cap:x
+  expect outcome LIKELY CONTRADICTS
+  expect outcomes 1
+
+case sources that answer to one principal are one partition
+  said agent:bob
+    mod:a LIKELY PROVIDES cap:x
+  said agent:eve
+    mod:a LIKELY PROVIDES cap:x
+  left
+    mod:a LIKELY PROVIDES cap:x
+  right
+    mod:a LIKELY PROVIDES cap:x
+  expect outcomes 0
+
+case sources under near-identical contexts are one partition
+  said agent:x rules:review-every-change-to-the-billing-module model:m1
+    mod:a LIKELY PROVIDES cap:x
+  said agent:y rules:review-every-change-to-the-billing-module model:m1
+    mod:a LIKELY PROVIDES cap:x
+  left
+    mod:a LIKELY PROVIDES cap:x
+  right
+    mod:a LIKELY PROVIDES cap:x
+  expect outcomes 0
+
+case sources under different contexts are independent
+  said agent:x rules:review-every-change-to-the-billing-module model:m1
+    mod:a LIKELY PROVIDES cap:x
+  said agent:y rules:summarise-the-release-notes-for-customers model:m2
+    mod:a LIKELY PROVIDES cap:x
+  left
+    mod:a LIKELY PROVIDES cap:x
+  right
+    mod:a LIKELY PROVIDES cap:x
+  expect outcome LIKELY CORROBORATES
+  expect outcomes 1
+
+case three partitions give two outcomes
+  said agent:bob
+    mod:a LIKELY PROVIDES cap:x
+  said agent:dan
+    mod:a LIKELY PROVIDES cap:x
+  said agent:x confidence:80%
+    mod:a NOT LIKELY PROVIDES cap:x
+  left
+    mod:a LIKELY PROVIDES cap:x
+  right
+    mod:a LIKELY PROVIDES cap:x
+  expect outcome LIKELY CORROBORATES
+  expect outcome LIKELY CONTRADICTS
+  expect outcomes 2
+
+case two empirical claims on one triple that agree corroborate
+  left
+    mod:a LIKELY PROVIDES cap:x
+  right
+    mod:a LIKELY PROVIDES cap:x @kernel:other
+  expect outcome LIKELY CORROBORATES
+  expect outcomes 1
+
+case two empirical claims on one triple that disagree contradict
+  left
+    mod:a LIKELY PROVIDES cap:x
+  right
+    mod:a NOT LIKELY PROVIDES cap:x @kernel:other
+  expect outcome LIKELY CONTRADICTS
+  expect outcomes 1

@@ -1,0 +1,186 @@
+; law/belief: rank a series' live assertions by policy/default-resolution
+; (confidence, then recency); below the confidence floor (30%) is not a belief.
+suite law/belief
+
+case one source is a live belief at its confidence
+  claim
+    mod:a LIKELY REQUIRES cap:x
+  assertion agent:bob confidence:80%
+  expect live
+  expect confidence 80%
+  expect sources agent:bob
+  expect not-negated
+
+case the strongest live source sets the confidence
+  claim
+    mod:a LIKELY REQUIRES cap:x
+  assertion agent:bob confidence:40%
+  assertion agent:eve confidence:90%
+  expect confidence 90%
+  expect sources agent:bob agent:eve
+
+case a zero-confidence assertion is a retraction
+  claim
+    mod:a LIKELY REQUIRES cap:x
+  assertion agent:bob confidence:0
+  expect not-live
+  expect sources
+
+case retracted sources do not count
+  claim
+    mod:a LIKELY REQUIRES cap:x
+  assertion agent:bob confidence:0
+  assertion agent:eve confidence:60%
+  expect confidence 60%
+  expect sources agent:eve
+
+case below the confidence floor is not a belief
+  claim
+    mod:a LIKELY REQUIRES cap:x
+  assertion agent:bob confidence:20%
+  expect not-live
+  expect confidence 0
+  expect sources
+
+case the floor is inclusive
+  claim
+    mod:a LIKELY REQUIRES cap:x
+  assertion agent:bob confidence:30%
+  expect live
+  expect confidence 30%
+
+case sources below the floor do not count
+  claim
+    mod:a LIKELY REQUIRES cap:x
+  assertion agent:bob confidence:20%
+  assertion agent:eve confidence:60%
+  expect sources agent:eve
+
+case the top-ranked assertion sets the polarity
+  claim
+    mod:a LIKELY REQUIRES cap:x
+  assertion agent:bob confidence:90%
+  assertion agent:eve negated confidence:60%
+  expect not-negated
+  expect confidence 90%
+  expect sources agent:bob agent:eve
+
+case a stronger negation wins
+  claim
+    mod:a LIKELY REQUIRES cap:x
+  assertion agent:bob confidence:60%
+  assertion agent:eve negated confidence:90%
+  expect negated
+  expect confidence 90%
+
+case equal confidence falls to recency
+  claim
+    mod:a LIKELY REQUIRES cap:x
+  assertion agent:bob confidence:80%
+  assertion agent:eve negated confidence:80%
+  expect negated
+
+case agreeing negations are a negated belief
+  claim
+    mod:a LIKELY REQUIRES cap:x
+  assertion agent:bob negated
+  assertion agent:eve negated
+  expect negated
+
+case a source's latest assertion counts
+  claim
+    mod:a LIKELY REQUIRES cap:x
+  assertion agent:bob confidence:80%
+  assertion agent:bob confidence:0
+  expect not-live
+
+case as of an earlier commit, later assertions do not count
+  claim
+    mod:a LIKELY REQUIRES cap:x
+  assertion agent:bob confidence:80%
+  assertion agent:bob confidence:0
+  view as-of:1
+  expect live
+  expect confidence 80%
+
+case a retraction on a branch does not reach main
+  revision mod:a r1
+  revision mod:a r2 r1
+  revision mod:a f1 r1
+  claim
+    mod:a REQUIRES cap:x
+  assertion extractor:lsp at:mod:a@r1
+  assertion extractor:lsp confidence:0 at:mod:a@f1
+  view head:mod:a@r2
+  expect live
+
+case a retraction holds on its own branch
+  revision mod:a r1
+  revision mod:a f1 r1
+  claim
+    mod:a REQUIRES cap:x
+  assertion extractor:lsp at:mod:a@r1
+  assertion extractor:lsp confidence:0 at:mod:a@f1
+  view head:mod:a@f1
+  expect not-live
+
+case a merge carries the retraction
+  revision mod:a r1
+  revision mod:a r2 r1
+  revision mod:a f1 r1
+  revision mod:a m1 r2 f1
+  claim
+    mod:a REQUIRES cap:x
+  assertion extractor:lsp at:mod:a@r1
+  assertion extractor:lsp confidence:0 at:mod:a@f1
+  view head:mod:a@m1
+  expect not-live
+
+case an assertion after a retraction revives the claim
+  revision mod:a r1
+  revision mod:a r2 r1
+  revision mod:a r3 r2
+  claim
+    mod:a REQUIRES cap:x
+  assertion extractor:lsp at:mod:a@r1
+  assertion extractor:lsp confidence:0 at:mod:a@r2
+  assertion extractor:lsp at:mod:a@r3
+  view head:mod:a@r3
+  expect live
+
+case between the retraction and the revival the claim is gone
+  revision mod:a r1
+  revision mod:a r2 r1
+  revision mod:a r3 r2
+  claim
+    mod:a REQUIRES cap:x
+  assertion extractor:lsp at:mod:a@r1
+  assertion extractor:lsp confidence:0 at:mod:a@r2
+  assertion extractor:lsp at:mod:a@r3
+  view head:mod:a@r2
+  expect not-live
+
+case an assertion the head does not descend from does not count
+  revision mod:a r1
+  revision mod:a f1 r1
+  claim
+    mod:a REQUIRES cap:x
+  assertion extractor:lsp at:mod:a@f1
+  view head:mod:a@r1
+  expect not-live
+
+case a branch without the node sees none of its revisions
+  revision mod:a r1
+  claim
+    mod:a REQUIRES cap:x
+  assertion extractor:lsp at:mod:a@r1
+  view branch
+  expect not-live
+
+case a claim about no revision holds on every branch
+  revision mod:a r1
+  claim
+    mod:a LIKELY REQUIRES cap:x
+  assertion agent:bob
+  view head:mod:a@r1
+  expect live

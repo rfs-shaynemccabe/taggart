@@ -1,0 +1,298 @@
+//! `extractor:cluster`: embeds each source file of a tree and reports which
+//! files are similar and the clusters they form.
+//!
+//! A revision's content is the tree as a ustar archive, as `extractor:lsp`
+//! reads it. Each source file (a module, named as `extractor:lsp` names it)
+//! is embedded from its path and text, cut at the model's token limit. Then:
+//!
+//! - each file's `top_k` nearest files by cosine similarity, which keeps
+//!   the graph at n times k edges;
+//! - the mutual-kNN graph: an edge where each file is among the other's
+//!   nearest, kept when its similarity is at least the mean of all mutual
+//!   edges, so a small tree does not collapse into one cluster;
+//! - label propagation over that graph, visiting files by path, each taking
+//!   the label with the heaviest edges, ties to the earliest path;
+//! - each label with two or more members is a cluster, named
+//!   `cluster:<medoid path>`: the member most similar to the others.
+//!
+//! It reports, in kernel/cluster, all empirical:
+//!
+//! - `mod:A LIKELY SIMILAR-TO mod:B @score:0.83` for each kept edge;
+//! - `cluster:M LIKELY IS Cluster`, `cluster:M LIKELY HAS cohesion: 0.81`
+//!   (the members' mean similarity to the medoid);
+//! - `mod:A LIKELY IN cluster:M` for each member.
+//!
+//! The same tree and the same model give the same claims, in the same order.
+
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use serde::Deserialize;
+use taggart_lsp_extractor::{id_part, module_of};
+use taggart_ports::{cosine, EmbedPort};
+use taggart_source_sdk::Revision;
+
+/// What `HAS config:` may set.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Params {
+    pub top_k: usize,
+}
+
+impl Default for Params {
+    fn default() -> Self {
+        Params { top_k: 10 }
+    }
+}
+
+impl Params {
+    pub fn parse(config: Option<&[u8]>) -> Result<Params, String> {
+        match config {
+            None => Ok(Params::default()),
+            Some(bytes) => serde_json::from_slice(bytes).map_err(|e| format!("extractor:cluster's config: {e}")),
+        }
+    }
+}
+
+/// A source file: its module, and the text that is embedded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct File {
+    pub module: String,
+    pub text: String,
+}
+
+/// The source files in a ustar archive, sorted by module.
+pub fn files(archive: &[u8]) -> Result<Vec<File>, String> {
+    let mut out = BTreeMap::new();
+    let mut a = tar::Archive::new(archive);
+    for entry in a.entries().map_err(|e| format!("reading the archive: {e}"))? {
+        let mut entry = entry.map_err(|e| format!("reading the archive: {e}"))?;
+        if !entry.header().entry_type().is_file() {
+            continue;
+        }
+        let path = entry.path().map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/");
+        let Some(module) = module_of(&path).map(str::to_string) else { continue };
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).map_err(|e| format!("{path}: {e}"))?;
+        let text = format!("{path}\n{}", String::from_utf8_lossy(&bytes));
+        out.insert(module.clone(), File { module, text });
+    }
+    Ok(out.into_values().collect())
+}
+
+/// A cluster: indexes into the files, the medoid first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cluster {
+    pub medoid: usize,
+    pub members: Vec<usize>,
+    pub cohesion: f32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Clustering {
+    /// Kept mutual-kNN edges, `i < j`, with their similarity.
+    pub edges: Vec<(usize, usize, f32)>,
+    pub clusters: Vec<Cluster>,
+}
+
+/// Clusters unit vectors, given in path order.
+pub fn cluster(vectors: &[Vec<f32>], top_k: usize) -> Clustering {
+    let n = vectors.len();
+    let k = top_k.min(n.saturating_sub(1));
+    let sim = |i: usize, j: usize| cosine(&vectors[i], &vectors[j]);
+    let nearest: Vec<Vec<usize>> = (0..n)
+        .map(|i| {
+            let mut others: Vec<(usize, f32)> = (0..n).filter(|&j| j != i).map(|j| (j, sim(i, j))).collect();
+            others.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+            others.into_iter().take(k).map(|(j, _)| j).collect()
+        })
+        .collect();
+    let mutual: Vec<(usize, usize, f32)> = (0..n)
+        .flat_map(|i| nearest[i].iter().filter(move |&&j| i < j).map(move |&j| (i, j)))
+        .filter(|&(i, j)| nearest[j].contains(&i))
+        .map(|(i, j)| (i, j, sim(i, j)))
+        .collect();
+    if mutual.is_empty() {
+        return Clustering::default();
+    }
+    let mean = mutual.iter().map(|e| e.2).sum::<f32>() / mutual.len() as f32;
+    let mut edges: Vec<(usize, usize, f32)> = mutual.into_iter().filter(|e| e.2 >= mean).collect();
+    edges.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+
+    let mut adjacent: Vec<Vec<(usize, f32)>> = vec![Vec::new(); n];
+    for &(i, j, w) in &edges {
+        adjacent[i].push((j, w));
+        adjacent[j].push((i, w));
+    }
+    let mut label: Vec<usize> = (0..n).collect();
+    for _ in 0..100 {
+        let mut changed = false;
+        for i in 0..n {
+            let mut weight: BTreeMap<usize, f32> = BTreeMap::new();
+            for &(j, w) in &adjacent[i] {
+                *weight.entry(label[j]).or_default() += w;
+            }
+            let best = weight.iter().fold(None, |best: Option<(usize, f32)>, (&l, &w)| match best {
+                Some((_, bw)) if bw >= w => best,
+                _ => Some((l, w)),
+            });
+            if let Some((l, _)) = best {
+                if l != label[i] {
+                    label[i] = l;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (i, l) in label.iter().enumerate() {
+        groups.entry(*l).or_default().push(i);
+    }
+    let mut clusters: Vec<Cluster> = groups
+        .into_values()
+        .filter(|m| m.len() >= 2)
+        .map(|members| {
+            let total = |i: usize| members.iter().filter(|&&j| j != i).map(|&j| sim(i, j)).sum::<f32>();
+            let medoid = members.iter().copied().fold(members[0], |best, i| if total(i) > total(best) { i } else { best });
+            let cohesion = total(medoid) / (members.len() - 1) as f32;
+            let mut ordered = vec![medoid];
+            ordered.extend(members.iter().copied().filter(|&i| i != medoid));
+            Cluster { medoid, members: ordered, cohesion }
+        })
+        .collect();
+    clusters.sort_by_key(|c| c.medoid);
+    Clustering { edges, clusters }
+}
+
+/// A similarity as two decimals.
+fn score(x: f32) -> String {
+    format!("{:.2}", x.clamp(-1.0, 1.0))
+}
+
+/// The clustering as claim text, one claim per line.
+pub fn claims(files: &[File], c: &Clustering) -> String {
+    let node = |i: usize| format!("mod:{}", id_part(&files[i].module));
+    let mut lines = Vec::new();
+    for k in &c.clusters {
+        let id = format!("cluster:{}", id_part(&files[k.medoid].module));
+        lines.push(format!("{id} LIKELY IS Cluster"));
+        lines.push(format!("{id} LIKELY HAS cohesion: {}", score(k.cohesion)));
+        for &m in &k.members {
+            lines.push(format!("{} LIKELY IN {id}", node(m)));
+        }
+    }
+    for &(i, j, w) in &c.edges {
+        lines.push(format!("{} LIKELY SIMILAR-TO {} @score:{}", node(i), node(j), score(w)));
+    }
+    lines.join("\n")
+}
+
+/// Runs over one revision: its content must be a ustar archive of the tree.
+pub fn extract(input: &Revision, embedder: &(dyn EmbedPort + Sync), params: &Params) -> Result<String, String> {
+    if input.content.get(257..262) != Some(b"ustar".as_slice()) {
+        return Err(format!(
+            "{}@{} is not a source tree: extractor:cluster reads a ustar archive (record one with :snapshot)",
+            input.node, input.rev
+        ));
+    }
+    let files = files(&input.content)?;
+    let vectors = embed_all(embedder, &files)?;
+    Ok(claims(&files, &cluster(&vectors, params.top_k)))
+}
+
+/// Embeds the files across the machine's cores, each file on one thread,
+/// so every vector is the one a lone call would give.
+fn embed_all(embedder: &(dyn EmbedPort + Sync), files: &[File]) -> Result<Vec<Vec<f32>>, String> {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(files.len().max(1));
+    let next = AtomicUsize::new(0);
+    let done = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut out = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(f) = files.get(i) else { return Ok(out) };
+                        out.push((i, embedder.embed(&f.text)?));
+                    }
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .map(|w| w.join().map_err(|_| "an embedding thread panicked".to_string())?)
+            .collect::<Result<Vec<Vec<(usize, Vec<f32>)>>, String>>()
+    })?;
+    let mut vectors: Vec<(usize, Vec<f32>)> = done.into_iter().flatten().collect();
+    vectors.sort_by_key(|(i, _)| *i);
+    Ok(vectors.into_iter().map(|(_, v)| v).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unit(v: &[f32]) -> Vec<f32> {
+        let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        v.iter().map(|x| x / n).collect()
+    }
+
+    #[test]
+    fn two_groups_make_two_clusters_named_by_medoid() {
+        let vectors = vec![
+            unit(&[1.0, 0.1, 0.0]),
+            unit(&[1.0, 0.0, 0.1]),
+            unit(&[1.0, 0.05, 0.05]),
+            unit(&[0.0, 1.0, 0.1]),
+            unit(&[0.1, 1.0, 0.0]),
+        ];
+        let c = cluster(&vectors, 10);
+        let members: Vec<Vec<usize>> = c.clusters.iter().map(|k| k.members.clone()).collect();
+        assert_eq!(members, vec![vec![2, 0, 1], vec![3, 4]]);
+        assert!(c.clusters.iter().all(|k| k.cohesion > 0.9));
+        assert!(c.edges.iter().all(|&(i, j, _)| (i < 3) == (j < 3)), "{:?}", c.edges);
+    }
+
+    #[test]
+    fn it_is_deterministic_and_skips_singletons() {
+        let vectors = vec![unit(&[1.0, 0.0]), unit(&[0.99, 0.1]), unit(&[0.0, 1.0])];
+        let a = cluster(&vectors, 1);
+        assert_eq!(a, cluster(&vectors, 1));
+        assert_eq!(a.clusters.len(), 1);
+        assert_eq!(a.clusters[0].members.len(), 2);
+        assert!(cluster(&[unit(&[1.0, 0.0])], 10).clusters.is_empty());
+        assert_eq!(cluster(&[], 10), Clustering::default());
+    }
+
+    #[test]
+    fn claims_use_extractor_lsp_module_ids() {
+        let files = vec![
+            File { module: "src/a b".into(), text: String::new() },
+            File { module: "src/c".into(), text: String::new() },
+        ];
+        let c = Clustering {
+            edges: vec![(0, 1, 0.876)],
+            clusters: vec![Cluster { medoid: 1, members: vec![1, 0], cohesion: 0.876 }],
+        };
+        assert_eq!(
+            claims(&files, &c),
+            "cluster:src/c LIKELY IS Cluster\n\
+             cluster:src/c LIKELY HAS cohesion: 0.88\n\
+             mod:src/c LIKELY IN cluster:src/c\n\
+             mod:src/a_b LIKELY IN cluster:src/c\n\
+             mod:src/a_b LIKELY SIMILAR-TO mod:src/c @score:0.88"
+        );
+    }
+
+    #[test]
+    fn config_sets_top_k() {
+        assert_eq!(Params::parse(None).unwrap().top_k, 10);
+        assert_eq!(Params::parse(Some(br#"{"top_k": 3}"#)).unwrap().top_k, 3);
+        assert!(Params::parse(Some(br#"{"k": 3}"#)).is_err());
+    }
+}

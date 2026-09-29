@@ -1,0 +1,145 @@
+; law/refresh: a refresh is admitted once per basis, only at the basis the
+; contract advertises, within the store's refresh rate, with content that
+; matches its type's schema (or parses as claims, for analyze), and that
+; passes the engine's embedding check.
+suite law/refresh
+
+  given
+    Summary MUST IS Type
+    Summary MUST HAS schema: `{"type": "object", "required": ["summary"], "properties": {"summary": {"type": "string"}, "topics": {"type": "array", "items": {"type": "string"}}}}`
+    recipe/s MUST HAS verify: `embedding >= 0.5`
+    recipe/b MUST HAS verify: `embedding`
+
+case a refresh at the advertised basis is admitted
+  fresh sum:a state:missing recipe:recipe/s mode:derive basis:b1 output:Summary offered
+  checked sum:a r1 to-inputs:800
+    {"summary": "Computes tax for an invoice", "topics": ["tax"]}
+  write producer:p
+    producer:p LIKELY REFRESHES sum:a @basis:b1 @rev:r1
+  expect pass
+
+case a node no recipe derives has nothing to refresh
+  write producer:p
+    producer:p LIKELY REFRESHES sum:a @basis:b1 @rev:r1
+  expect reject `not derived by any recipe`
+
+case a refresh names its basis
+  fresh sum:a state:missing recipe:recipe/s mode:derive basis:b1 offered
+  write producer:p
+    producer:p LIKELY REFRESHES sum:a @rev:r1
+  expect reject `names the basis`
+
+case a second refresh at a fresh basis is refused
+  fresh sum:a state:fresh recipe:recipe/s mode:derive basis:b1
+  write producer:p
+    producer:p LIKELY REFRESHES sum:a @basis:b1 @rev:r2
+  expect reject `already fresh at basis b1`
+
+case a refresh at another basis is refused
+  fresh sum:a state:stale recipe:recipe/s mode:derive basis:b2 offered
+  write producer:p
+    producer:p LIKELY REFRESHES sum:a @basis:b1 @rev:r1
+  expect reject `advertised at basis b2`
+
+case no contract, no refresh
+  fresh sum:a state:missing recipe:recipe/s mode:derive basis:b1 why:waiting-for-sum:b
+  write producer:p
+    producer:p LIKELY REFRESHES sum:a @basis:b1 @rev:r1
+  expect reject `waiting for sum:b`
+
+case the revision must be recorded
+  fresh sum:a state:missing recipe:recipe/s mode:derive basis:b1 offered
+  write producer:p
+    producer:p LIKELY REFRESHES sum:a @basis:b1 @rev:r9
+  expect reject `not a recorded revision`
+
+case content that is not JSON is refused
+  fresh sum:a state:missing recipe:recipe/s mode:derive basis:b1 output:Summary offered
+  checked sum:a r1 to-inputs:800
+    Computes tax.
+  write producer:p
+    producer:p LIKELY REFRESHES sum:a @basis:b1 @rev:r1
+  expect reject `is not JSON`
+
+case content missing a required key is refused
+  fresh sum:a state:missing recipe:recipe/s mode:derive basis:b1 output:Summary offered
+  checked sum:a r1 to-inputs:800
+    {"topics": ["tax"]}
+  write producer:p
+    producer:p LIKELY REFRESHES sum:a @basis:b1 @rev:r1
+  expect reject `lacks required`
+
+case content of the wrong type is refused
+  fresh sum:a state:missing recipe:recipe/s mode:derive basis:b1 output:Summary offered
+  checked sum:a r1 to-inputs:800
+    {"summary": "x", "topics": [3]}
+  write producer:p
+    producer:p LIKELY REFRESHES sum:a @basis:b1 @rev:r1
+  expect reject `the output.topics[0] is integer, not string`
+
+case an output too far from its input fails the embedding check
+  fresh sum:a state:missing recipe:recipe/s mode:derive basis:b1 output:Summary offered
+  checked sum:a r1 to-inputs:300
+    {"summary": "Something unrelated"}
+  write producer:p
+    producer:p LIKELY REFRESHES sum:a @basis:b1 @rev:r1
+  expect reject `below 0.500`
+
+case a pairwise derive must bring its inputs closer
+  fresh bridge:a state:missing recipe:recipe/b mode:derive basis:b1 offered
+  checked bridge:a r1 to-inputs:600,650 between:700
+    A bridge
+  write producer:p
+    producer:p LIKELY REFRESHES bridge:a @basis:b1 @rev:r1
+  expect reject `does not pay for itself`
+
+case with no embedder there is no embedding check
+  fresh sum:a state:missing recipe:recipe/s mode:derive basis:b1 output:Summary offered
+  checked sum:a r1
+    {"summary": "Something unrelated"}
+  write producer:p
+    producer:p LIKELY REFRESHES sum:a @basis:b1 @rev:r1
+  expect pass
+
+case an analyze refresh is claim text
+  fresh find:a state:missing recipe:recipe/f mode:analyze basis:b1 offered
+  checked find:a r1
+    mod:a LIKELY REQUIRES cap:x
+  write producer:p
+    producer:p LIKELY REFRESHES find:a @basis:b1 @rev:r1
+  expect pass
+
+case an analyze refresh that is not claim text is refused
+  fresh find:a state:missing recipe:recipe/f mode:analyze basis:b1 offered
+  checked find:a r1
+    the module requires x
+  write producer:p
+    producer:p LIKELY REFRESHES find:a @basis:b1 @rev:r1
+  expect reject `is not claim text`
+
+case a principal over the refresh rate is refused
+  given
+    store MUST HAS refresh-rate: 2
+  fresh sum:a state:missing recipe:recipe/s mode:derive basis:b1 output:Summary offered
+  checked sum:a r1 to-inputs:800
+    {"summary": "Computes tax"}
+  refreshes producer:p 3
+  write producer:p
+    producer:p LIKELY REFRESHES sum:a @basis:b1 @rev:r1
+  expect reject `over the store's refresh rate`
+
+case a principal within the refresh rate is admitted
+  given
+    store MUST HAS refresh-rate: 2
+  fresh sum:a state:missing recipe:recipe/s mode:derive basis:b1 output:Summary offered
+  checked sum:a r1 to-inputs:800
+    {"summary": "Computes tax"}
+  refreshes producer:p 2
+  write producer:p
+    producer:p LIKELY REFRESHES sum:a @basis:b1 @rev:r1
+  expect pass
+
+case a retraction is always admitted
+  write producer:p retract
+    producer:p LIKELY REFRESHES sum:a @basis:b1 @rev:r1
+  expect pass

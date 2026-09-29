@@ -1,0 +1,9 @@
+; The process build's directory, pinned with a digest it does not hash to.
+extractor:text MUST IS Extractor
+  HAS implementation: `file://target/sources/claim-text-process@sha256:0000000000000000000000000000000000000000000000000000000000000000`
+  HAS anchor: artifact
+  EMITS IS, REQUIRES, PROVIDES, IMPLEMENTS
+IS MUST ASSERTED-BY extractor:text @modality:observed
+REQUIRES MUST ASSERTED-BY extractor:text @modality:observed
+PROVIDES MUST ASSERTED-BY extractor:text @modality:observed
+IMPLEMENTS MUST ASSERTED-BY extractor:text @modality:observed
