@@ -9,6 +9,12 @@ use taggart_testkit::{Harness, OWNER};
 
 use Modality::{Empirical, Observed};
 
+/// An extractor dialect/code grants nothing; the harness never resolves its pin.
+const OTHER: &str = "extractor:other MUST IS Extractor
+  HAS implementation: `file://./extractors/other@sha256:3333333333333333333333333333333333333333333333333333333333333333`
+  HAS anchor: artifact
+  EMITS DEPENDS-ON";
+
 /// Modules a and b, where a requires what b provides.
 fn two_modules(h: &mut Harness) {
     h.observe("mod:a", "mod:a IS Module\nmod:a REQUIRES cap:x");
@@ -124,6 +130,7 @@ fn scenario_5_ungranted_writes() {
     assert_eq!(h.engine.find_all("mod:a", "PROVIDES", "cap:z", true).len(), 1);
 
     h.commit("mod:q", "mod:q IS Module");
+    h.declare(OTHER);
     let report = h.extract("extractor:other", "mod:q");
     match &report.outcomes[0] {
         SubmitOutcome::Rejected { law, why, .. } => {

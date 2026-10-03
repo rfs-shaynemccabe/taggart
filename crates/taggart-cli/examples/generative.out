@@ -1,7 +1,5 @@
 > :install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
-installed dialect/code: 46 of 46 claims committed
-warning: health: extractor:lsp is disabled: fetching failed: <root>/./extractors/lsp is not a directory
-warning: health: extractor:other is disabled: fetching failed: <root>/./extractors/other is not a directory
+installed dialect/code: 91 of 91 claims committed
 > :install dialect/text sources/text.tg
 installed dialect/text: 11 of 11 claims committed
 > :install kernel/cluster ../../taggart-cluster-laws/kernel-cluster.tg
@@ -37,7 +35,7 @@ writing as agent:bob
 > :fresh Summary[mod:tax]
 Summary[mod:tax] is fresh (derive by recipe/file-summary) at basis {{hash}}
    inputs: mod:tax@r1
-   refreshed@g{{hash}} by agent:bob at basis {{hash}} (seq 8043)
+   refreshed@g{{hash}} by agent:bob at basis {{hash}} (seq 8727)
    no refresh is offered
 > :get Summary[mod:tax] LIKELY IS FileSummary
 %1 Summary[mod:tax] LIKELY IS FileSummary [513fbb9a] 100% from rule/file-summaries
@@ -60,7 +58,7 @@ Findings[mod:tax] is missing (analyze by recipe/file-findings) at basis {{hash}}
 contract for agent:bob: Report the capabilities this module likely requires or provides that its imports and exports do not already show (runtime lookups, environment variables, network calls, events), and the design patterns it uses. The patterns are pattern:retry, pattern:cache, pattern:event-emitter, pattern:singleton, pattern:dependency-injection, pattern:middleware, pattern:repository and pattern:factory.
    output Findings
    reads mod:tax@r2: 99 bytes
-   system prompt: 3511 bytes
+   system prompt: 3926 bytes
    may find: REQUIRES
 > :replay
 replay reproduces the store: every claim's series, supports and intervals match

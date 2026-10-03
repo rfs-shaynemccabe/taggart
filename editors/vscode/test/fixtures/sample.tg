@@ -1,0 +1,20 @@
+; A slice of dialect/code, with each kind of token once.
+Module MUST IS Type
+REQUIRES MUST IS Relation
+  HAS gloss: "Module S needs capability O"
+  DOMAIN Module
+  RANGE Capability
+NEEDS MUST ALIAS REQUIRES
+
+$req: mod:a LIKELY REQUIRES cap:y @ 80% #draft @scope:repo:payments
+mod:a NOT PROVIDES cap:y
+mod:a MUST-NOT DEPENDS-ON mod:REQUIRES-x
+mod:a REQUIRES $(mod:b MUST PROVIDES cap:y)
+mod:c IS Module
+
+rule/satisfaction MUST IS Rule
+  HAS rule: `?a ?m REQUIRES ?c, ?b ?n PROVIDES ?c => ?a max(?m, ?n) DEPENDS-ON ?b`
+rule/hidden MUST IS Rule
+  HAS rule: `?a LIKELY REQUIRES ?c UNLESS ?a REQUIRES ?c => Finding(?a, ?c) LIKELY IS HiddenDependency`
+rule/ref MUST IS Rule
+  HAS rule: `$(?a REQUIRES f(?c)) IS Finding => ?a IS Module`

@@ -1,0 +1,157 @@
+{
+  "name": "taggart",
+  "displayName": "Taggart",
+  "description": "Highlighting, diagnostics, hover, completion and navigation for Taggart claim text (.tg), sessions (.tgr) and conformance suites (.suite).",
+  "version": "0.1.0",
+  "publisher": "rfsmart",
+  "private": true,
+  "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rfs-internal/taggart"
+  },
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "workspaceContains:**/*.tg",
+    "workspaceContains:**/*.tgr",
+    "workspaceContains:**/*.suite"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "taggart",
+        "aliases": ["Taggart", "taggart"],
+        "extensions": [".tg"],
+        "configuration": "./language-configuration.json"
+      },
+      {
+        "id": "taggart-session",
+        "aliases": ["Taggart session"],
+        "extensions": [".tgr"],
+        "configuration": "./language-configuration.json"
+      },
+      {
+        "id": "taggart-suite",
+        "aliases": ["Taggart suite"],
+        "extensions": [".suite"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "taggart",
+        "scopeName": "source.taggart",
+        "path": "./syntaxes/taggart.tmLanguage.json"
+      },
+      {
+        "scopeName": "source.taggart.rule",
+        "path": "./syntaxes/taggart-rule.tmLanguage.json"
+      },
+      {
+        "language": "taggart-session",
+        "scopeName": "source.taggart.session",
+        "path": "./syntaxes/taggart-session.tmLanguage.json"
+      },
+      {
+        "language": "taggart-suite",
+        "scopeName": "source.taggart.suite",
+        "path": "./syntaxes/taggart-suite.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.embedded.claims.taggart": "taggart"
+        }
+      }
+    ],
+    "semanticTokenTypes": [
+      { "id": "verb", "superType": "function", "description": "A relation used as a verb." },
+      { "id": "modality", "superType": "keyword", "description": "A modality: LIKELY, MUST, SHOULD, MAY and their negations." },
+      { "id": "node", "superType": "variable", "description": "A node: a subject or object." },
+      { "id": "label", "superType": "variable", "description": "A claim label such as $orig." },
+      { "id": "tag", "superType": "decorator", "description": "An annotation tag." },
+      { "id": "command", "superType": "keyword", "description": "A session command such as :find." },
+      { "id": "step", "superType": "keyword", "description": "A conformance suite step." }
+    ],
+    "semanticTokenModifiers": [
+      { "id": "observed", "description": "An observed claim: a bare verb." },
+      { "id": "empirical", "description": "An empirical claim: LIKELY." },
+      { "id": "normative", "description": "A norm: MUST, SHOULD, MAY and their negations." },
+      { "id": "inherited", "description": "A modality inherited from the block's header." }
+    ],
+    "semanticTokenScopes": [
+      {
+        "scopes": {
+          "verb": ["entity.name.function.verb.taggart"],
+          "verb.observed": ["entity.name.function.verb.observed.taggart"],
+          "verb.empirical": ["support.function.verb.empirical.taggart"],
+          "verb.normative": ["keyword.control.verb.normative.taggart"],
+          "modality": ["keyword.control.modality.taggart"],
+          "modality.empirical": ["storage.modifier.modality.empirical.taggart"],
+          "modality.normative": ["keyword.control.modality.normative.taggart"],
+          "node": ["variable.other.node.taggart"],
+          "label": ["entity.name.label.taggart"],
+          "tag": ["entity.name.tag.taggart"],
+          "command": ["keyword.control.command.taggart"],
+          "step": ["keyword.other.step.taggart"],
+          "namespace": ["entity.name.namespace.taggart"],
+          "property": ["variable.other.property.attribute.taggart"],
+          "parameter": ["variable.parameter.flag.taggart"],
+          "type": ["support.type.taggart"]
+        }
+      }
+    ],
+    "configurationDefaults": {
+      "editor.semanticTokenColorCustomizations": {
+        "rules": {
+          "*.deprecated": { "strikethrough": true },
+          "verb.inherited": { "italic": true }
+        }
+      }
+    },
+    "configuration": {
+      "title": "Taggart",
+      "properties": {
+        "taggart.server.path": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Path to the `taggart-ls` binary. Empty uses the copy bundled with the extension, then the workspace's `target/release` or `target/debug`, then `taggart-ls` on the `PATH`."
+        },
+        "taggart.store": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "A store the server reads its dialect from through `taggartd`, read-only. Empty looks for the workspace's own store and otherwise uses the `.tg` files in the workspace."
+        },
+        "taggart.trace.server": {
+          "type": "string",
+          "enum": ["off", "messages", "verbose"],
+          "default": "off",
+          "description": "Traces the messages between the editor and the language server."
+        }
+      }
+    },
+    "commands": [
+      { "command": "taggart.restartServer", "title": "Taggart: Restart Language Server" },
+      { "command": "taggart.showKernel", "title": "Taggart: Open the Kernel" }
+    ]
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "watch": "tsc -watch -p .",
+    "test:grammar": "vscode-tmgrammar-snap 'test/fixtures/*.{tg,tgr,suite}'",
+    "vscode:prepublish": "npm run compile"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.9.5",
+    "@types/vscode": "~1.91.0",
+    "@vscode/vsce": "^3.9.2",
+    "typescript": "^5.9.3",
+    "vscode-tmgrammar-test": "^0.1.3"
+  }
+}

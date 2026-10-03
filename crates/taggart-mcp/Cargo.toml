@@ -1,0 +1,20 @@
+[package]
+name = "taggart-mcp"
+description = "The Taggart MCP server: a stdio shim that offers a store's taggart/1 operations as MCP tools, by tier, through the store's taggartd."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "taggart-mcp"
+path = "src/main.rs"
+
+[dependencies]
+taggart-wire = { workspace = true }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+taggart-daemon = { workspace = true }
+taggart-lawbuild = { workspace = true }

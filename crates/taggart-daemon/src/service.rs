@@ -810,6 +810,22 @@ impl Service {
             }
             Request::Stale { page } => Reply::Stale(self.listing(self.engine.stale_nodes(), &page)?),
             Request::Head => Reply::Head { seq: self.head() },
+            Request::Check { text, principal: whom, stamp } => {
+                let parsed = self.parse_spanned(&self.stamped(&text, stamp))?;
+                let whom = whom.unwrap_or_else(|| principal.clone());
+                let claims: Vec<Claim> = parsed.iter().map(|p| p.claim.clone()).collect();
+                let mut hints = self.relation_hints(&claims).into_iter();
+                let checked = parsed
+                    .into_iter()
+                    .map(|p| {
+                        let check = self.engine.check(Write::new(p.claim.clone(), whom.clone()));
+                        let judged = if check.outcome.is_committed() { check.judged } else { Vec::new() };
+                        let outcome = outcome(check.outcome, Some(p.claim), judged, hints.next().unwrap_or_default());
+                        wire::Checked { span: p.span, outcome }
+                    })
+                    .collect();
+                Reply::Checked(checked)
+            }
         })
     }
 
@@ -881,14 +897,17 @@ impl Service {
     }
 
     fn parse(&self, text: &str) -> Result<Vec<Claim>, Error> {
-        let parsed = taggart_syntax::parse_claims(text).map_err(|e| {
+        Ok(self.parse_spanned(text)?.into_iter().map(|p| p.claim).collect())
+    }
+
+    fn parse_spanned(&self, text: &str) -> Result<Vec<taggart_model::io::ParsedClaim>, Error> {
+        taggart_syntax::parse_claims(text).map_err(|e| {
             Error::bad_request(e.to_string()).hint(format!(
                 "line {}, column {}: {}. Claim text is `SUBJECT MODALITY RELATION OBJECT`, one claim a line, such as \
                  `mod:a MUST REQUIRES cap:x`; or send the claim's parts as an object",
                 e.span.line, e.span.col, e.message
             ))
-        })?;
-        Ok(parsed.into_iter().map(|p| p.claim).collect())
+        })
     }
 
     /// The claims a claim input names.

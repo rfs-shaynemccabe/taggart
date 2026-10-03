@@ -3,7 +3,6 @@
 ; the bge-small embedding model), its empirical-only grants, and
 ; law/cluster-writes, which passes its conformance suite before it judges.
 :install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
-:install dialect/lsp sources/lsp.tg
 :install kernel/cluster ../../taggart-cluster-laws/kernel-cluster.tg
 :sources
 
@@ -18,4 +17,4 @@
 :? ?a LIKELY SIMILAR-TO ?b
 
 ; Cluster claims are never observed.
-:get mod:src/billing/tax observed IN cluster:src/billing/invoice
+:get mod:app:shop/src/billing/tax.ts observed IN cluster:app:shop/src/billing/invoice.ts

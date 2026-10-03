@@ -18,19 +18,17 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use anyhow::{anyhow, bail, Context, Result};
 use pest_meta::ast::{Expr, Rule as AstRule, RuleType};
-use pest_meta::parser::{self, Rule as MetaRule};
+
+use crate::pest_tokens::{builtin_class, class_char, first, flatten_choice, flatten_seq, parse_rules, Tok, Tokens};
 
 pub fn emit(grammar_name: &str, pest_source: &str) -> Result<String> {
-    let pairs = parser::parse(MetaRule::grammar_rules, pest_source)
-        .map_err(|e| anyhow!("pest grammar does not parse: {e}"))?;
-    let rules = parser::consume_rules(pairs).map_err(|errs| {
-        anyhow!("pest grammar is invalid: {}", errs.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("; "))
-    })?;
+    let rules = parse_rules(pest_source)?;
     Emitter::new(&rules, pest_source)?.render(grammar_name)
 }
 
 struct Emitter<'a> {
     rules: HashMap<&'a str, &'a AstRule>,
+    tokens: Tokens<'a>,
     order: Vec<&'a str>,
     prec: HashMap<String, i32>,
 }
@@ -38,8 +36,12 @@ struct Emitter<'a> {
 impl<'a> Emitter<'a> {
     fn new(rules: &'a [AstRule], source: &str) -> Result<Self> {
         let order = rules.iter().map(|r| r.name.as_str()).collect();
-        let rules = rules.iter().map(|r| (r.name.as_str(), r)).collect();
-        Ok(Emitter { rules, order, prec: precedence_hints(source)? })
+        let tokens = Tokens::new(rules);
+        Ok(Emitter { rules: tokens.rules.clone(), tokens, order, prec: precedence_hints(source)? })
+    }
+
+    fn token(&self, expr: &Expr, depth: usize) -> Result<Tok> {
+        self.tokens.token(expr, depth)
     }
 
     fn render(&self, grammar_name: &str) -> Result<String> {
@@ -56,11 +58,11 @@ impl<'a> Emitter<'a> {
         let mut extras = Vec::new();
         let mut body = Vec::new();
         if let Some(rule) = self.rules.get("WHITESPACE") {
-            extras.push(format!("token({})", self.token(&rule.expr, 0)?.render()));
+            extras.push(format!("token({})", render(&self.token(&rule.expr, 0)?)));
         }
         if let Some(rule) = self.rules.get("COMMENT") {
             extras.push("$._comment".to_string());
-            body.push(format!("    _comment: $ => token({}),", self.token(&rule.expr, 0)?.render()));
+            body.push(format!("    _comment: $ => token({}),", render(&self.token(&rule.expr, 0)?)));
         }
 
         // Emit rules reachable from the start rule, start first (tree-sitter's root).
@@ -78,8 +80,8 @@ impl<'a> Emitter<'a> {
                 RuleType::Atomic | RuleType::CompoundAtomic => {
                     let token = self.token(&rule.expr, 0).with_context(|| format!("in token rule `{name}`"))?;
                     match self.prec.get(&name) {
-                        Some(p) => format!("token(prec({p}, {}))", token.render()),
-                        None => format!("token({})", token.render()),
+                        Some(p) => format!("token(prec({p}, {}))", render(&token)),
+                        None => format!("token({})", render(&token)),
                     }
                 }
                 RuleType::Normal | RuleType::Silent => {
@@ -130,7 +132,7 @@ impl<'a> Emitter<'a> {
                     *newline = true;
                     "$._newline".into()
                 }
-                _ if builtin_class(name).is_some() => Tok::Class(builtin_class(name).unwrap(), false).render(),
+                _ if builtin_class(name).is_some() => render(&Tok::Class(builtin_class(name).unwrap(), false)),
                 _ => {
                     let rule = self.rules.get(name.as_str()).ok_or_else(|| anyhow!("unknown rule `{name}`"))?;
                     refs.push(name.clone());
@@ -168,236 +170,21 @@ impl<'a> Emitter<'a> {
     fn required(&self, expr: &Expr, refs: &mut Vec<String>, newline: &mut bool) -> Result<String> {
         self.syntax(expr, refs, newline)?.ok_or_else(|| anyhow!("SOI/EOI inside a repetition"))
     }
-
-    /// An expression inside a token rule, with called rules inlined.
-    fn token(&self, expr: &Expr, depth: usize) -> Result<Tok> {
-        if depth > 32 {
-            bail!("token rules recurse");
-        }
-        Ok(match expr {
-            Expr::Str(s) => Tok::Str(s.clone()),
-            Expr::Range(a, b) => Tok::Class(vec![(first(a)?, first(b)?)], false),
-            Expr::Ident(name) => match name.as_str() {
-                "NEWLINE" => Tok::Choice(vec![Tok::Str("\n".into()), Tok::Str("\r\n".into()), Tok::Str("\r".into())]),
-                "ANY" => Tok::Class(Vec::new(), true),
-                _ => match builtin_class(name) {
-                    Some(class) => Tok::Class(class, false),
-                    None => {
-                        let rule = self.rules.get(name.as_str()).ok_or_else(|| anyhow!("unknown rule `{name}`"))?;
-                        self.token(&rule.expr, depth + 1)?
-                    }
-                },
-            },
-            Expr::Seq(..) => {
-                let items = flatten_seq(expr);
-                let mut out: Vec<Tok> = Vec::new();
-                let mut i = 0;
-                while i < items.len() {
-                    match items[i] {
-                        Expr::NegPred(excluded) if matches!(items.get(i + 1), Some(Expr::Ident(n)) if n == "ANY") => {
-                            let chars = self.char_set(excluded)?;
-                            out.push(Tok::Class(chars, true));
-                            i += 2;
-                        }
-                        // A boundary at either end of the token: longest match covers it.
-                        Expr::NegPred(_) if i == 0 || i == items.len() - 1 => i += 1,
-                        Expr::NegPred(_) | Expr::PosPred(_) => {
-                            bail!("lookahead in the middle of a token is outside the subset")
-                        }
-                        e => {
-                            out.push(self.token(e, depth)?);
-                            i += 1;
-                        }
-                    }
-                }
-                if out.len() == 1 {
-                    out.pop().unwrap()
-                } else {
-                    Tok::Seq(out)
-                }
-            }
-            Expr::Choice(..) => {
-                let alts = flatten_choice(expr)
-                    .into_iter()
-                    .map(|e| self.token(e, depth))
-                    .collect::<Result<Vec<_>>>()?;
-                merge_classes(alts)
-            }
-            Expr::Opt(e) => Tok::Opt(Box::new(self.token(e, depth)?)),
-            Expr::Rep(e) => Tok::Rep(Box::new(self.token(e, depth)?)),
-            Expr::RepOnce(e) => Tok::Rep1(Box::new(self.token(e, depth)?)),
-            Expr::NegPred(_) | Expr::PosPred(_) => bail!("a bare lookahead is outside the subset"),
-            other => bail!("`{other:?}` is outside the translatable subset"),
-        })
-    }
-
-    /// The characters excluded by `!X ~ ANY`.
-    fn char_set(&self, expr: &Expr) -> Result<Vec<(char, char)>> {
-        Ok(match expr {
-            Expr::Str(s) => s.chars().map(|c| (c, c)).collect(),
-            Expr::Range(a, b) => vec![(first(a)?, first(b)?)],
-            Expr::Choice(..) => {
-                let mut out = Vec::new();
-                for e in flatten_choice(expr) {
-                    out.extend(self.char_set(e)?);
-                }
-                out
-            }
-            Expr::Ident(n) if n == "NEWLINE" => vec![('\n', '\n'), ('\r', '\r')],
-            Expr::Ident(n) => match builtin_class(n) {
-                Some(class) => class,
-                None => self.char_set(&self.rules.get(n.as_str()).ok_or_else(|| anyhow!("unknown rule `{n}`"))?.expr)?,
-            },
-            other => bail!("`!{other:?} ~ ANY` must exclude single characters"),
-        })
-    }
 }
 
-#[derive(Debug)]
-enum Tok {
-    Str(String),
-    /// Character ranges; `true` means negated.
-    Class(Vec<(char, char)>, bool),
-    Seq(Vec<Tok>),
-    Choice(Vec<Tok>),
-    Opt(Box<Tok>),
-    Rep(Box<Tok>),
-    Rep1(Box<Tok>),
-}
-
-impl Tok {
-    /// A string literal when the token is one, otherwise a single regex.
-    /// tree-sitter lexes `repeat(...)` inside `token(...)` differently from a
-    /// regex repetition when it crosses a separator, so tokens stay regexes.
-    fn render(&self) -> String {
-        match self {
-            Tok::Str(s) => js_string(s),
-            other => format!("/{}/", other.regex()),
-        }
-    }
-
-    fn regex(&self) -> String {
-        match self {
-            Tok::Str(s) => s.chars().map(regex_char).collect(),
-            Tok::Class(ranges, negated) => {
-                if ranges.is_empty() && *negated {
-                    return "[\\s\\S]".into();
-                }
-                let mut s = String::from(if *negated { "[^" } else { "[" });
-                for &(a, b) in ranges {
-                    s.push_str(&class_char(a));
-                    if a != b {
-                        s.push('-');
-                        s.push_str(&class_char(b));
-                    }
-                }
-                s.push(']');
-                s
-            }
-            Tok::Seq(items) => items.iter().map(Tok::atom).collect(),
-            Tok::Choice(items) => items.iter().map(Tok::regex).collect::<Vec<_>>().join("|"),
-            Tok::Opt(t) => format!("{}?", t.atom()),
-            Tok::Rep(t) => format!("{}*", t.atom()),
-            Tok::Rep1(t) => format!("{}+", t.atom()),
-        }
-    }
-
-    /// The regex, grouped when it would not bind as one unit.
-    fn atom(&self) -> String {
-        match self {
-            Tok::Class(..) => self.regex(),
-            Tok::Str(s) if s.chars().count() == 1 => self.regex(),
-            _ => format!("({})", self.regex()),
-        }
-    }
-}
-
-fn regex_char(c: char) -> String {
-    match c {
-        '\n' => "\\n".into(),
-        '\r' => "\\r".into(),
-        '\t' => "\\t".into(),
-        '\\' | '.' | '+' | '*' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '|' | '^' | '$' | '/' | '-' => {
-            format!("\\{c}")
-        }
-        c => c.to_string(),
-    }
-}
-
-/// Fold single characters and positive classes in a choice into one class.
-fn merge_classes(alts: Vec<Tok>) -> Tok {
-    let mut ranges = Vec::new();
-    let mut rest = Vec::new();
-    for alt in alts {
-        match alt {
-            Tok::Class(r, false) => ranges.extend(r),
-            Tok::Str(s) if s.chars().count() == 1 => {
-                let c = s.chars().next().unwrap();
-                ranges.push((c, c));
-            }
-            other => rest.push(other),
-        }
-    }
-    if !ranges.is_empty() {
-        rest.push(Tok::Class(ranges, false));
-    }
-    if rest.len() == 1 {
-        rest.pop().unwrap()
-    } else {
-        Tok::Choice(rest)
-    }
-}
-
-fn builtin_class(name: &str) -> Option<Vec<(char, char)>> {
-    Some(match name {
-        "ASCII_DIGIT" => vec![('0', '9')],
-        "ASCII_ALPHA" => vec![('a', 'z'), ('A', 'Z')],
-        "ASCII_ALPHA_UPPER" => vec![('A', 'Z')],
-        "ASCII_ALPHA_LOWER" => vec![('a', 'z')],
-        "ASCII_ALPHANUMERIC" => vec![('a', 'z'), ('A', 'Z'), ('0', '9')],
-        "ASCII_HEX_DIGIT" => vec![('0', '9'), ('a', 'f'), ('A', 'F')],
-        _ => return None,
-    })
-}
-
-fn flatten_seq(expr: &Expr) -> Vec<&Expr> {
-    match expr {
-        Expr::Seq(a, b) => {
-            let mut v = flatten_seq(a);
-            v.extend(flatten_seq(b));
-            v
-        }
-        e => vec![e],
-    }
-}
-
-fn flatten_choice(expr: &Expr) -> Vec<&Expr> {
-    match expr {
-        Expr::Choice(a, b) => {
-            let mut v = flatten_choice(a);
-            v.extend(flatten_choice(b));
-            v
-        }
-        e => vec![e],
+/// A token as tree-sitter reads it: a string literal when the token is one,
+/// otherwise a single regex. tree-sitter lexes `repeat(...)` inside
+/// `token(...)` differently from a regex repetition when it crosses a
+/// separator, so tokens stay regexes.
+fn render(tok: &Tok) -> String {
+    match tok {
+        Tok::Str(s) => js_string(s),
+        other => format!("/{}/", other.regex()),
     }
 }
 
 fn mentions(expr: &Expr, ident: &str) -> bool {
     expr.iter_top_down().any(|e| matches!(e, Expr::Ident(n) if n == ident))
-}
-
-fn first(s: &str) -> Result<char> {
-    s.chars().next().ok_or_else(|| anyhow!("empty range bound"))
-}
-
-fn class_char(c: char) -> String {
-    match c {
-        '\n' => "\\n".into(),
-        '\r' => "\\r".into(),
-        '\t' => "\\t".into(),
-        '\\' | ']' | '[' | '^' | '-' | '/' => format!("\\{c}"),
-        c => c.to_string(),
-    }
 }
 
 fn js_string(s: &str) -> String {

@@ -1,0 +1,235 @@
+>; A slice of dialect/code, with each kind of token once.
+#^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ source.taggart comment.line.semicolon.taggart
+>Module MUST IS Type
+#^^^^^^^ source.taggart
+#       ^^^^ source.taggart keyword.control.modality.taggart
+#           ^ source.taggart
+#            ^^ source.taggart entity.name.function.verb.taggart
+#              ^^^^^^ source.taggart
+>REQUIRES MUST IS Relation
+#^^^^^^^^ source.taggart entity.name.function.verb.taggart
+#        ^ source.taggart
+#         ^^^^ source.taggart keyword.control.modality.taggart
+#             ^ source.taggart
+#              ^^ source.taggart entity.name.function.verb.taggart
+#                ^^^^^^^^^^ source.taggart
+>  HAS gloss: "Module S needs capability O"
+#^^ source.taggart
+#  ^^^ source.taggart keyword.other.has.taggart
+#     ^ source.taggart
+#      ^ source.taggart variable.other.property.attribute.taggart
+#       ^^^^ source.taggart variable.other.property.attribute.taggart punctuation.separator.key-value.taggart
+#           ^ source.taggart
+#            ^ source.taggart
+#             ^ source.taggart string.quoted.double.taggart
+#              ^^^^^^^^^^^^^^^^^^^^^^^^^^^ source.taggart string.quoted.double.taggart
+#                                         ^ source.taggart string.quoted.double.taggart
+>  DOMAIN Module
+#^^ source.taggart
+#  ^^^^^^ source.taggart entity.name.function.verb.taggart
+#        ^^^^^^^^ source.taggart
+>  RANGE Capability
+#^^ source.taggart
+#  ^^^^^ source.taggart entity.name.function.verb.taggart
+#       ^^^^^^^^^^^^ source.taggart
+>NEEDS MUST ALIAS REQUIRES
+#^^^^^ source.taggart entity.name.function.verb.taggart
+#     ^ source.taggart
+#      ^^^^ source.taggart keyword.control.modality.taggart
+#          ^ source.taggart
+#           ^^^^^ source.taggart entity.name.function.verb.taggart
+#                ^ source.taggart
+#                 ^^^^^^^^ source.taggart entity.name.function.verb.taggart
+>
+>$req: mod:a LIKELY REQUIRES cap:y @ 80% #draft @scope:repo:payments
+#^ source.taggart entity.name.label.taggart
+# ^^^ source.taggart entity.name.label.taggart punctuation.separator.label.taggart
+#    ^ source.taggart
+#     ^ source.taggart
+#      ^^^ source.taggart entity.name.namespace.taggart
+#         ^ source.taggart punctuation.separator.namespace.taggart
+#          ^^ source.taggart
+#            ^^^^^^ source.taggart keyword.control.modality.taggart
+#                  ^ source.taggart
+#                   ^^^^^^^^ source.taggart entity.name.function.verb.taggart
+#                           ^ source.taggart
+#                            ^^^ source.taggart entity.name.namespace.taggart
+#                               ^ source.taggart punctuation.separator.namespace.taggart
+#                                ^^ source.taggart
+#                                  ^^^^^ source.taggart constant.numeric.confidence.taggart
+#                                       ^ source.taggart
+#                                        ^^^^^^ source.taggart entity.name.tag.taggart
+#                                              ^ source.taggart
+#                                               ^^^^^^^^^^^^^^^^^^^^ source.taggart entity.other.attribute-name.context.taggart
+>mod:a NOT PROVIDES cap:y
+#^^^ source.taggart entity.name.namespace.taggart
+#   ^ source.taggart punctuation.separator.namespace.taggart
+#    ^^ source.taggart
+#      ^^^ source.taggart keyword.operator.negation.taggart
+#         ^ source.taggart
+#          ^^^^^^^^ source.taggart entity.name.function.verb.taggart
+#                  ^ source.taggart
+#                   ^^^ source.taggart entity.name.namespace.taggart
+#                      ^ source.taggart punctuation.separator.namespace.taggart
+#                       ^^ source.taggart
+>mod:a MUST-NOT DEPENDS-ON mod:REQUIRES-x
+#^^^ source.taggart entity.name.namespace.taggart
+#   ^ source.taggart punctuation.separator.namespace.taggart
+#    ^^ source.taggart
+#      ^^^^^^^^ source.taggart keyword.control.modality.taggart
+#              ^ source.taggart
+#               ^^^^^^^^^^ source.taggart entity.name.function.verb.taggart
+#                         ^ source.taggart
+#                          ^^^ source.taggart entity.name.namespace.taggart
+#                             ^ source.taggart punctuation.separator.namespace.taggart
+#                              ^^^^^^^^^^^ source.taggart
+>mod:a REQUIRES $(mod:b MUST PROVIDES cap:y)
+#^^^ source.taggart entity.name.namespace.taggart
+#   ^ source.taggart punctuation.separator.namespace.taggart
+#    ^^ source.taggart
+#      ^^^^^^^^ source.taggart entity.name.function.verb.taggart
+#              ^ source.taggart
+#               ^^ source.taggart meta.claim-ref.taggart punctuation.section.claim-ref.begin.taggart
+#                 ^^^ source.taggart meta.claim-ref.taggart entity.name.namespace.taggart
+#                    ^ source.taggart meta.claim-ref.taggart punctuation.separator.namespace.taggart
+#                     ^^ source.taggart meta.claim-ref.taggart
+#                       ^^^^ source.taggart meta.claim-ref.taggart keyword.control.modality.taggart
+#                           ^ source.taggart meta.claim-ref.taggart
+#                            ^^^^^^^^ source.taggart meta.claim-ref.taggart entity.name.function.verb.taggart
+#                                    ^ source.taggart meta.claim-ref.taggart
+#                                     ^^^ source.taggart meta.claim-ref.taggart entity.name.namespace.taggart
+#                                        ^ source.taggart meta.claim-ref.taggart punctuation.separator.namespace.taggart
+#                                         ^ source.taggart meta.claim-ref.taggart
+#                                          ^ source.taggart meta.claim-ref.taggart punctuation.section.claim-ref.end.taggart
+>mod:c IS Module
+#^^^ source.taggart entity.name.namespace.taggart
+#   ^ source.taggart punctuation.separator.namespace.taggart
+#    ^^ source.taggart
+#      ^^ source.taggart entity.name.function.verb.taggart
+#        ^^^^^^^^ source.taggart
+>
+>rule/satisfaction MUST IS Rule
+#^^^^^^^^^^^^^^^^^^ source.taggart
+#                  ^^^^ source.taggart keyword.control.modality.taggart
+#                      ^ source.taggart
+#                       ^^ source.taggart entity.name.function.verb.taggart
+#                         ^^^^^^ source.taggart
+>  HAS rule: `?a ?m REQUIRES ?c, ?b ?n PROVIDES ?c => ?a max(?m, ?n) DEPENDS-ON ?b`
+#^^ source.taggart
+#  ^^^ source.taggart keyword.other.has.taggart
+#     ^ source.taggart
+#      ^^^^ source.taggart variable.other.property.attribute.taggart
+#          ^ source.taggart punctuation.separator.key-value.taggart
+#           ^ source.taggart
+#            ^ source.taggart punctuation.definition.string.begin.taggart
+#             ^^ source.taggart meta.embedded.block.rule.taggart variable.other.var.taggart
+#               ^ source.taggart meta.embedded.block.rule.taggart
+#                ^^ source.taggart meta.embedded.block.rule.taggart variable.other.var.taggart
+#                  ^ source.taggart meta.embedded.block.rule.taggart
+#                   ^^^^^^^^ source.taggart meta.embedded.block.rule.taggart entity.name.function.verb.taggart
+#                           ^ source.taggart meta.embedded.block.rule.taggart
+#                            ^^ source.taggart meta.embedded.block.rule.taggart variable.other.var.taggart
+#                              ^ source.taggart meta.embedded.block.rule.taggart punctuation.separator.comma.taggart
+#                               ^ source.taggart meta.embedded.block.rule.taggart
+#                                ^^ source.taggart meta.embedded.block.rule.taggart variable.other.var.taggart
+#                                  ^ source.taggart meta.embedded.block.rule.taggart
+#                                   ^^ source.taggart meta.embedded.block.rule.taggart variable.other.var.taggart
+#                                     ^ source.taggart meta.embedded.block.rule.taggart
+#                                      ^^^^^^^^ source.taggart meta.embedded.block.rule.taggart entity.name.function.verb.taggart
+#                                              ^ source.taggart meta.embedded.block.rule.taggart
+#                                               ^^ source.taggart meta.embedded.block.rule.taggart variable.other.var.taggart
+#                                                 ^ source.taggart meta.embedded.block.rule.taggart
+#                                                  ^^ source.taggart meta.embedded.block.rule.taggart keyword.operator.arrow.taggart
+#                                                    ^ source.taggart meta.embedded.block.rule.taggart
+#                                                     ^^ source.taggart meta.embedded.block.rule.taggart variable.other.var.taggart
+#                                                       ^ source.taggart meta.embedded.block.rule.taggart
+#                                                        ^^^ source.taggart meta.embedded.block.rule.taggart entity.name.function.call.taggart
+#                                                           ^ source.taggart meta.embedded.block.rule.taggart
+#                                                            ^^ source.taggart meta.embedded.block.rule.taggart variable.other.var.taggart
+#                                                              ^ source.taggart meta.embedded.block.rule.taggart punctuation.separator.comma.taggart
+#                                                               ^ source.taggart meta.embedded.block.rule.taggart
+#                                                                ^^ source.taggart meta.embedded.block.rule.taggart variable.other.var.taggart
+#                                                                  ^^ source.taggart meta.embedded.block.rule.taggart
+#                                                                    ^^^^^^^^^^ source.taggart meta.embedded.block.rule.taggart entity.name.function.verb.taggart
+#                                                                              ^ source.taggart meta.embedded.block.rule.taggart
+#                                                                               ^^ source.taggart meta.embedded.block.rule.taggart variable.other.var.taggart
+#                                                                                 ^ source.taggart punctuation.definition.string.end.taggart
+>rule/hidden MUST IS Rule
+#^^^^^^^^^^^^ source.taggart
+#            ^^^^ source.taggart keyword.control.modality.taggart
+#                ^ source.taggart
+#                 ^^ source.taggart entity.name.function.verb.taggart
+#                   ^^^^^^ source.taggart
+>  HAS rule: `?a LIKELY REQUIRES ?c UNLESS ?a REQUIRES ?c => Finding(?a, ?c) LIKELY IS HiddenDependency`
+#^^ source.taggart
+#  ^^^ source.taggart keyword.other.has.taggart
+#     ^ source.taggart
+#      ^^^^ source.taggart variable.other.property.attribute.taggart
+#          ^ source.taggart punctuation.separator.key-value.taggart
+#           ^ source.taggart
+#            ^ source.taggart punctuation.definition.string.begin.taggart
+#             ^^ source.taggart meta.embedded.block.rule.taggart variable.other.var.taggart
+#               ^ source.taggart meta.embedded.block.rule.taggart
+#                ^^^^^^ source.taggart meta.embedded.block.rule.taggart keyword.control.modality.taggart
+#                      ^ source.taggart meta.embedded.block.rule.taggart
+#                       ^^^^^^^^ source.taggart meta.embedded.block.rule.taggart entity.name.function.verb.taggart
+#                               ^ source.taggart meta.embedded.block.rule.taggart
+#                                ^^ source.taggart meta.embedded.block.rule.taggart variable.other.var.taggart
+#                                  ^ source.taggart meta.embedded.block.rule.taggart
+#                                   ^^^^^^ source.taggart meta.embedded.block.rule.taggart keyword.control.unless.taggart
+#                                         ^ source.taggart meta.embedded.block.rule.taggart
+#                                          ^^ source.taggart meta.embedded.block.rule.taggart variable.other.var.taggart
+#                                            ^ source.taggart meta.embedded.block.rule.taggart
+#                                             ^^^^^^^^ source.taggart meta.embedded.block.rule.taggart entity.name.function.verb.taggart
+#                                                     ^ source.taggart meta.embedded.block.rule.taggart
+#                                                      ^^ source.taggart meta.embedded.block.rule.taggart variable.other.var.taggart
+#                                                        ^ source.taggart meta.embedded.block.rule.taggart
+#                                                         ^^ source.taggart meta.embedded.block.rule.taggart keyword.operator.arrow.taggart
+#                                                           ^ source.taggart meta.embedded.block.rule.taggart
+#                                                            ^^^^^^^ source.taggart meta.embedded.block.rule.taggart entity.name.function.call.taggart
+#                                                                   ^ source.taggart meta.embedded.block.rule.taggart
+#                                                                    ^^ source.taggart meta.embedded.block.rule.taggart variable.other.var.taggart
+#                                                                      ^ source.taggart meta.embedded.block.rule.taggart punctuation.separator.comma.taggart
+#                                                                       ^ source.taggart meta.embedded.block.rule.taggart
+#                                                                        ^^ source.taggart meta.embedded.block.rule.taggart variable.other.var.taggart
+#                                                                          ^^ source.taggart meta.embedded.block.rule.taggart
+#                                                                            ^^^^^^ source.taggart meta.embedded.block.rule.taggart keyword.control.modality.taggart
+#                                                                                  ^ source.taggart meta.embedded.block.rule.taggart
+#                                                                                   ^^ source.taggart meta.embedded.block.rule.taggart entity.name.function.verb.taggart
+#                                                                                     ^^^^^^^^^^^^^^^^^ source.taggart meta.embedded.block.rule.taggart
+#                                                                                                      ^ source.taggart punctuation.definition.string.end.taggart
+>rule/ref MUST IS Rule
+#^^^^^^^^^ source.taggart
+#         ^^^^ source.taggart keyword.control.modality.taggart
+#             ^ source.taggart
+#              ^^ source.taggart entity.name.function.verb.taggart
+#                ^^^^^^ source.taggart
+>  HAS rule: `$(?a REQUIRES f(?c)) IS Finding => ?a IS Module`
+#^^ source.taggart
+#  ^^^ source.taggart keyword.other.has.taggart
+#     ^ source.taggart
+#      ^^^^ source.taggart variable.other.property.attribute.taggart
+#          ^ source.taggart punctuation.separator.key-value.taggart
+#           ^ source.taggart
+#            ^ source.taggart punctuation.definition.string.begin.taggart
+#             ^^ source.taggart meta.embedded.block.rule.taggart meta.claim-ref.taggart punctuation.section.claim-ref.begin.taggart
+#               ^^ source.taggart meta.embedded.block.rule.taggart meta.claim-ref.taggart variable.other.var.taggart
+#                 ^ source.taggart meta.embedded.block.rule.taggart meta.claim-ref.taggart
+#                  ^^^^^^^^ source.taggart meta.embedded.block.rule.taggart meta.claim-ref.taggart entity.name.function.verb.taggart
+#                          ^ source.taggart meta.embedded.block.rule.taggart meta.claim-ref.taggart
+#                           ^ source.taggart meta.embedded.block.rule.taggart meta.claim-ref.taggart entity.name.function.call.taggart
+#                            ^ source.taggart meta.embedded.block.rule.taggart meta.claim-ref.taggart
+#                             ^^ source.taggart meta.embedded.block.rule.taggart meta.claim-ref.taggart variable.other.var.taggart
+#                               ^ source.taggart meta.embedded.block.rule.taggart meta.claim-ref.taggart
+#                                ^ source.taggart meta.embedded.block.rule.taggart meta.claim-ref.taggart punctuation.section.claim-ref.end.taggart
+#                                 ^ source.taggart meta.embedded.block.rule.taggart
+#                                  ^^ source.taggart meta.embedded.block.rule.taggart entity.name.function.verb.taggart
+#                                    ^^^^^^^^^ source.taggart meta.embedded.block.rule.taggart
+#                                             ^^ source.taggart meta.embedded.block.rule.taggart keyword.operator.arrow.taggart
+#                                               ^ source.taggart meta.embedded.block.rule.taggart
+#                                                ^^ source.taggart meta.embedded.block.rule.taggart variable.other.var.taggart
+#                                                  ^ source.taggart meta.embedded.block.rule.taggart
+#                                                   ^^ source.taggart meta.embedded.block.rule.taggart entity.name.function.verb.taggart
+#                                                     ^^^^^^^ source.taggart meta.embedded.block.rule.taggart
+#                                                            ^ source.taggart punctuation.definition.string.end.taggart
+>

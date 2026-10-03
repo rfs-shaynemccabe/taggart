@@ -18,6 +18,9 @@ taggart-runner = { workspace = true }
 taggart-sqlite = { workspace = true }
 serde_json = "1"
 
+[dev-dependencies]
+tempfile = "3"
+
 [features]
 # Runs every harness on the SQLite backend (in memory) instead of Memory.
 sqlite = []

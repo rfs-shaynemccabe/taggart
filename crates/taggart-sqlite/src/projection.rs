@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use rusqlite::{params, OptionalExtension};
 use taggart_model::ClaimId;
-use taggart_ports::{PortError, PortResult, ProjectionPort, Seq};
+use taggart_ports::{Generation, PortError, PortResult, ProjectionPort, Seq};
 
 use crate::cache::EpochCache;
 use crate::{ok, Db};
@@ -20,11 +20,12 @@ struct Caches {
 pub struct SqliteProjection {
     db: Rc<Db>,
     cache: RefCell<Caches>,
+    generation: Generation,
 }
 
 impl SqliteProjection {
     pub(crate) fn new(db: Rc<Db>) -> SqliteProjection {
-        SqliteProjection { db, cache: RefCell::default() }
+        SqliteProjection { db, cache: RefCell::default(), generation: Generation::default() }
     }
 
     pub(crate) fn cached(&self) -> usize {
@@ -84,6 +85,7 @@ impl ProjectionPort for SqliteProjection {
             .and_then(|mut s| s.execute(params![n, v.len() as i64, seq])));
         v.push((seq, None));
         self.cache.borrow_mut().intervals.put(id.clone(), v, epoch);
+        self.generation.bump();
         Ok(())
     }
 
@@ -101,6 +103,7 @@ impl ProjectionPort for SqliteProjection {
             .prepare_cached("UPDATE intervals SET closed = ?3 WHERE claim = ?1 AND pos = ?2")
             .and_then(|mut s| s.execute(params![n, v.len() as i64 - 1, seq])));
         self.cache.borrow_mut().intervals.put(id.clone(), v, epoch);
+        self.generation.bump();
         Ok(())
     }
 
@@ -136,6 +139,7 @@ impl ProjectionPort for SqliteProjection {
             .prepare_cached("INSERT OR REPLACE INTO continuity (old, new) VALUES (?1, ?2)")
             .and_then(|mut s| s.execute(params![o, n])));
         self.cache.borrow_mut().continuity.put(old.clone(), Some(new.clone()), epoch);
+        self.generation.bump();
     }
 
     fn current_id(&self, id: &ClaimId) -> ClaimId {
@@ -149,5 +153,9 @@ impl ProjectionPort for SqliteProjection {
             current = next;
         }
         current
+    }
+
+    fn generation(&self) -> u64 {
+        self.generation.get()
     }
 }

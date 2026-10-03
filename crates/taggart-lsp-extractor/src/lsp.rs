@@ -4,6 +4,7 @@
 //! The server's output is read on its own thread, so a server that logs a
 //! lot while it is being fed documents never blocks on a full pipe.
 
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -18,6 +19,14 @@ pub struct Client {
     messages: Receiver<Value>,
     timeout: Duration,
     next: u64,
+    /// What `workspace/configuration` is answered with, by section.
+    settings: Value,
+    /// The last `experimental/serverStatus` `quiescent` (rust-analyzer).
+    quiescent: Option<bool>,
+    /// Work-done progress begun and not yet ended.
+    working: BTreeSet<String>,
+    progressed: bool,
+    last_heard: Instant,
 }
 
 impl Client {
@@ -28,6 +37,8 @@ impl Client {
         let mut child = Command::new(program)
             .args(args)
             .current_dir(cwd)
+            .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
+            .env("DOTNET_NOLOGO", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -43,7 +54,24 @@ impl Client {
                 }
             }
         });
-        Ok(Client { child, stdin, messages, timeout, next: 0 })
+        Ok(Client {
+            child,
+            stdin,
+            messages,
+            timeout,
+            next: 0,
+            settings: Value::Null,
+            quiescent: None,
+            working: BTreeSet::new(),
+            progressed: false,
+            last_heard: Instant::now(),
+        })
+    }
+
+    /// What the client answers `workspace/configuration` with: `settings`
+    /// holds one value per section, as `{"rust-analyzer": {...}}`.
+    pub fn set_settings(&mut self, settings: Value) {
+        self.settings = settings;
     }
 
     /// Sends a request and waits for its result, answering the requests the
@@ -94,21 +122,87 @@ impl Client {
                     *slot = Some(m.get("result").cloned().unwrap_or(Value::Null));
                     deadline = Instant::now() + self.timeout;
                 }
-                (_, Some(asked)) if m.get("id").is_some() => {
-                    let i = m["id"].clone();
-                    let result = match asked {
-                        "workspace/configuration" => {
-                            let items = m.pointer("/params/items").and_then(Value::as_array).map_or(0, Vec::len);
-                            Value::Array(vec![Value::Null; items])
-                        }
-                        _ => Value::Null,
-                    };
-                    self.send(&json!({ "jsonrpc": "2.0", "id": i, "result": result }))?;
-                }
-                _ => {}
+                _ => self.handle(&m)?,
             }
         }
         Ok(results.into_iter().map(Option::unwrap).collect())
+    }
+
+    /// Waits until the server has finished loading the tree, so what it
+    /// answers covers all of it:
+    ///
+    /// - a server that reports `experimental/serverStatus` (rust-analyzer)
+    ///   is done when it is quiescent with no progress under way;
+    /// - one that reports work-done progress is done when all of it has
+    ///   ended and it has been quiet for `QUIET`;
+    /// - one that reports neither within `GRACE` is taken as ready.
+    ///
+    /// Fails when it is still loading after `bound`.
+    pub fn settle(&mut self, bound: Duration) -> Result<(), String> {
+        const QUIET: Duration = Duration::from_millis(1500);
+        const GRACE: Duration = Duration::from_secs(5);
+        let start = Instant::now();
+        loop {
+            let done = match self.quiescent {
+                Some(q) => q && self.working.is_empty(),
+                None if self.progressed => self.working.is_empty() && self.last_heard.elapsed() >= QUIET,
+                None => start.elapsed() >= GRACE,
+            };
+            if done {
+                return Ok(());
+            }
+            if start.elapsed() >= bound {
+                return Err(format!("the language server was still loading the tree after {}s", bound.as_secs()));
+            }
+            match self.messages.recv_timeout(Duration::from_millis(200)) {
+                Ok(m) => self.handle(&m)?,
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return Err("the language server exited while loading the tree".into()),
+            }
+        }
+    }
+
+    /// A message that is not the answer to a request: a request from the
+    /// server, which is answered, or a notification, which may say how far
+    /// the server has got.
+    fn handle(&mut self, m: &Value) -> Result<(), String> {
+        let Some(method) = m.get("method").and_then(Value::as_str) else { return Ok(()) };
+        self.last_heard = Instant::now();
+        if let Some(id) = m.get("id") {
+            let result = match method {
+                "workspace/configuration" => {
+                    let items = m.pointer("/params/items").and_then(Value::as_array).cloned().unwrap_or_default();
+                    Value::Array(
+                        items
+                            .iter()
+                            .map(|i| i.get("section").and_then(Value::as_str).map_or(Value::Null, |s| section(&self.settings, s)))
+                            .collect(),
+                    )
+                }
+                _ => Value::Null,
+            };
+            return self.send(&json!({ "jsonrpc": "2.0", "id": id, "result": result }));
+        }
+        match method {
+            "experimental/serverStatus" => {
+                self.quiescent = m.pointer("/params/quiescent").and_then(Value::as_bool);
+            }
+            "$/progress" => {
+                let token = m.pointer("/params/token").map(|t| t.to_string()).unwrap_or_default();
+                match m.pointer("/params/value/kind").and_then(Value::as_str) {
+                    Some("begin") => {
+                        self.progressed = true;
+                        self.working.insert(token);
+                    }
+                    Some("end") => {
+                        self.working.remove(&token);
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     pub fn notify(&mut self, method: &str, params: Option<Value>) -> Result<(), String> {
@@ -127,13 +221,7 @@ impl Client {
     }
 
     fn send(&mut self, msg: &Value) -> Result<(), String> {
-        let body = serde_json::to_vec(msg).map_err(|e| e.to_string())?;
-        let header = format!("Content-Length: {}\r\n\r\n", body.len());
-        self.stdin
-            .write_all(header.as_bytes())
-            .and_then(|_| self.stdin.write_all(&body))
-            .and_then(|_| self.stdin.flush())
-            .map_err(|e| format!("writing to the language server: {e}"))
+        write_message(&mut self.stdin, msg).map_err(|e| format!("writing to the language server: {e}"))
     }
 }
 
@@ -142,6 +230,12 @@ impl Drop for Client {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// A dotted section of the settings: `rust-analyzer.cargo` is
+/// `settings["rust-analyzer"]["cargo"]`.
+fn section(settings: &Value, name: &str) -> Value {
+    name.split('.').try_fold(settings, |v, part| v.get(part)).cloned().unwrap_or(Value::Null)
 }
 
 /// One framed message, or `None` at the end of the stream.
@@ -168,6 +262,14 @@ pub fn read_message(input: &mut impl BufRead) -> std::io::Result<Option<Value>> 
     serde_json::from_slice(&body).map(Some).map_err(std::io::Error::other)
 }
 
+/// Writes one framed message and flushes it.
+pub fn write_message(out: &mut impl Write, msg: &Value) -> std::io::Result<()> {
+    let body = serde_json::to_vec(msg).map_err(std::io::Error::other)?;
+    out.write_all(format!("Content-Length: {}\r\n\r\n", body.len()).as_bytes())?;
+    out.write_all(&body)?;
+    out.flush()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,5 +283,19 @@ mod tests {
         assert_eq!(read_message(&mut input).unwrap(), Some(json!({ "id": 1, "result": "é" })));
         assert_eq!(read_message(&mut input).unwrap(), Some(json!({ "method": "x" })));
         assert_eq!(read_message(&mut input).unwrap(), None);
+    }
+
+    #[test]
+    fn written_messages_read_back() {
+        let mut out = Vec::new();
+        write_message(&mut out, &json!({ "id": 2, "result": [1, "ü"] })).unwrap();
+        assert_eq!(read_message(&mut out.as_slice()).unwrap(), Some(json!({ "id": 2, "result": [1, "ü"] })));
+    }
+
+    #[test]
+    fn configuration_is_answered_by_section() {
+        let s = json!({ "rust-analyzer": { "cargo": { "sysroot": null, "buildScripts": { "enable": false } } } });
+        assert_eq!(section(&s, "rust-analyzer.cargo.buildScripts"), json!({ "enable": false }));
+        assert_eq!(section(&s, "csharp"), Value::Null);
     }
 }

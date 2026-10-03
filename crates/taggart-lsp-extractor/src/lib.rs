@@ -1,131 +1,72 @@
-//! `extractor:lsp`: reads a TypeScript source tree through a language server.
+//! `extractor:lsp` and its siblings: read a source tree through a language
+//! server.
 //!
 //! A revision's content is the tree as a ustar archive (the canonical pack,
 //! as `:snapshot` records it). The extractor unpacks it into a scratch
 //! directory, never into the taggart workspace, starts the language server
-//! there, opens every `.ts`, `.tsx`, `.mts` and `.cts` file (not `.d.ts`),
-//! and asks it:
+//! there, opens every file of its [`Language`], and asks the server what the
+//! files declare and use ([`code`], and [`json`] for JSON documents).
 //!
-//! - `textDocument/documentSymbol` for each file's top-level declarations;
-//! - `textDocument/references` for each of them, to find the files that use
-//!   it, through re-exports and barrels. A declaration is exported when it
-//!   says `export`, or when another module uses it, which covers
-//!   `export { ... }` lists and `export default`;
-//! - `textDocument/implementation` for each interface, to find the classes
-//!   that implement it.
+//! Every node is named within its tree, so two trees recorded as different
+//! nodes never share names: a file `src/billing/ledger.ts` of `app:shop` is
+//! `mod:app:shop/src/billing/ledger.ts`, and its declarations are
+//! `class:app:shop/src/billing/ledger.ts#Ledger` and the like ([`Names`]).
 //!
-//! It reports, in dialect/code:
-//!
-//! - `mod:<path> IS Module` for each file, `<path>` without its extension;
-//! - `class:<path>#<Name> IS Class` and `interface:<path>#<Name> IS Interface`;
-//! - for each exported declaration, `cap:<path>#<Name> IS Capability`, which
-//!   its module `PROVIDES` and each module that uses it `REQUIRES`;
-//! - `class:... IMPLEMENTS interface:...`.
-//!
-//! It also writes each file as a revision of its `mod:<path>`, named by its
-//! content, which recipes that read a module's `content` summarize.
+//! Each file is also written as a revision of its node, named by its
+//! content, which recipes that read a module's `content` summarize, and
+//! each claim cites the lines it rests on in that revision, as
+//! `@src:<file node>@<file rev>#L<first>-L<last>`.
 //!
 //! The same tree and the same server give the same claims, in the same
 //! order.
 
+pub mod amd;
+pub mod code;
+pub mod csharp;
+pub mod json;
+pub mod language;
 pub mod lsp;
+pub mod rust;
+pub mod typescript;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use taggart_source_sdk::{Output, Produced, RevPoint, Revision};
 
-use crate::lsp::Client;
+pub use language::Language;
 
 /// How long the server may take over one request.
-pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
-const EXTENSIONS: [&str; 4] = [".ts", ".tsx", ".mts", ".cts"];
+/// Where the extractor writes what it adds to the scratch tree: project
+/// files the server loads. Never read as part of the tree.
+pub const SCRATCH_DIR: &str = ".taggart";
 
-/// LSP `SymbolKind`s the extractor distinguishes.
-const CLASS: u64 = 5;
-const INTERFACE: u64 = 11;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Kind {
-    Class,
-    Interface,
-    Other,
-}
-
-/// A top-level declaration.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Decl {
-    /// The module: the file's path without its extension.
-    pub module: String,
-    pub name: String,
-    pub kind: Kind,
-    pub exported: bool,
-}
-
-impl Decl {
-    fn id(&self, prefix: &str) -> String {
-        format!("{prefix}:{}#{}", id_part(&self.module), id_part(&self.name))
+/// Runs over one revision: its content must be a ustar archive of the tree.
+/// Reports the claims, and each file it read as a revision of its node.
+pub fn extract(input: &Revision, language: Language, server: &[String]) -> Result<Output, String> {
+    if input.content.get(257..262) != Some(b"ustar".as_slice()) {
+        return Err(format!(
+            "{}@{} is not a source tree: {} reads a ustar archive (record one with :snapshot)",
+            input.node,
+            input.rev,
+            language.extractor()
+        ));
     }
-
-    fn capability(&self) -> String {
-        self.id("cap")
-    }
-
-    fn node(&self) -> Option<String> {
-        match self.kind {
-            Kind::Class => Some(self.id("class")),
-            Kind::Interface => Some(self.id("interface")),
-            Kind::Other => None,
-        }
-    }
-}
-
-/// What the server reported about a tree.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Findings {
-    pub modules: BTreeSet<String>,
-    pub decls: BTreeSet<Decl>,
-    /// A module that uses a declaration of another module.
-    pub uses: BTreeSet<(String, Decl)>,
-    /// A class and an interface it implements.
-    pub implements: BTreeSet<(Decl, Decl)>,
-}
-
-impl Findings {
-    /// The findings as claim text, one claim per line.
-    pub fn claims(&self) -> String {
-        let mut lines: Vec<String> = Vec::new();
-        for m in &self.modules {
-            lines.push(format!("mod:{} IS Module", id_part(m)));
-        }
-        for d in &self.decls {
-            match (d.node(), d.kind) {
-                (Some(n), Kind::Class) => lines.push(format!("{n} IS Class")),
-                (Some(n), Kind::Interface) => lines.push(format!("{n} IS Interface")),
-                _ => {}
-            }
-        }
-        for d in self.decls.iter().filter(|d| d.exported) {
-            lines.push(format!("{} IS Capability", d.capability()));
-            lines.push(format!("mod:{} PROVIDES {}", id_part(&d.module), d.capability()));
-        }
-        for (m, d) in &self.uses {
-            lines.push(format!("mod:{} REQUIRES {}", id_part(m), d.capability()));
-        }
-        for (class, interface) in &self.implements {
-            if let (Some(c), Some(i)) = (class.node(), interface.node()) {
-                lines.push(format!("{c} IMPLEMENTS {i}"));
-            }
-        }
-        let mut seen = BTreeSet::new();
-        lines.retain(|l| seen.insert(l.clone()));
-        lines.join("\n")
-    }
+    let scratch = Scratch::new()?;
+    unpack(&input.content, &scratch.0)?;
+    let names = Names::new(&input.node, language);
+    let files = source_files(&scratch.0, language)?;
+    let (revisions, revs) = file_revisions(&scratch.0, &files, &names, input)?;
+    let claims = match language {
+        Language::Json => json::analyse(&scratch.0, &files, server)?.claims(&names),
+        _ => code::analyse(&scratch.0, &files, language, server)?.claims(&names),
+    };
+    Ok(Output { claims: claims.render(&revs), revisions })
 }
 
 /// A path or name as part of a node name: characters a name may not hold
@@ -134,54 +75,183 @@ pub fn id_part(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_alphanumeric() || "_-/.~".contains(c) { c } else { '_' }).collect()
 }
 
-/// A source file's module: its path without the extension; `None` for what
-/// the extractor does not read.
+/// A tree's node name as the first part of the names inside it. It keeps
+/// single colons between name characters (`app:shop`), which a name may
+/// hold, and turns the rest of what [`id_part`] would into `_`.
+pub fn tree_part(node: &str) -> String {
+    let chars: Vec<char> = node.chars().collect();
+    let mut out = String::new();
+    for (i, &c) in chars.iter().enumerate() {
+        let colon = c == ':' && i > 0 && i + 1 < chars.len() && chars[i - 1] != ':' && chars[i + 1] != ':';
+        out.push(if colon || c.is_ascii_alphanumeric() || "_-/.~".contains(c) { c } else { '_' });
+    }
+    out
+}
+
+/// A package or external module id as part of a node name: like
+/// [`id_part`], and it keeps `@`, which npm scopes start with.
+pub fn package_part(s: &str) -> String {
+    s.chars().map(|c| if c.is_ascii_alphanumeric() || "_-/.~@".contains(c) { c } else { '_' }).collect()
+}
+
+/// A source file the code extractors read (any of them): what
+/// `extractor:cluster` embeds, under the same module name.
 pub fn module_of(path: &str) -> Option<&str> {
-    if path.ends_with(".d.ts") || path.split('/').any(|p| p == "node_modules") {
-        return None;
-    }
-    EXTENSIONS.iter().find_map(|e| path.strip_suffix(e))
+    [Language::TypeScript, Language::Rust, Language::CSharp].into_iter().any(|l| l.reads(path)).then_some(path)
 }
 
-/// Runs over one revision: its content must be a ustar archive of the tree.
-/// Reports the claims, and each source file as a revision of its module.
-pub fn extract(input: &Revision, server: &[String]) -> Result<Output, String> {
-    if input.content.get(257..262) != Some(b"ustar".as_slice()) {
-        return Err(format!("{}@{} is not a source tree: extractor:lsp reads a ustar archive (record one with :snapshot)", input.node, input.rev));
-    }
-    let scratch = Scratch::new()?;
-    unpack(&input.content, &scratch.0)?;
-    let claims = analyse(&scratch.0, server)?.claims();
-    Ok(Output { claims, revisions: file_revisions(&scratch.0, input)? })
+/// The names of the nodes in one tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Names {
+    tree: String,
+    file: &'static str,
 }
 
-/// Each source file under `root` as a revision of `mod:<path>`, named by its
+impl Names {
+    /// Names inside the tree recorded as `node`. A code language's files
+    /// are modules (`mod:`), JSON's documents (`doc:`).
+    pub fn new(node: &str, language: Language) -> Names {
+        Names { tree: tree_part(node), file: language.file_prefix() }
+    }
+
+    /// `mod:<tree>/<path>`.
+    pub fn module(&self, path: &str) -> String {
+        format!("mod:{}/{}", self.tree, id_part(path))
+    }
+
+    /// `doc:<tree>/<path>`.
+    pub fn document(&self, path: &str) -> String {
+        format!("doc:{}/{}", self.tree, id_part(path))
+    }
+
+    /// The node a file is a revision of.
+    pub fn file(&self, path: &str) -> String {
+        format!("{}:{}/{}", self.file, self.tree, id_part(path))
+    }
+
+    /// `<prefix>:<tree>/<path>#<name>`: a declaration in a file.
+    pub fn decl(&self, prefix: &str, path: &str, name: &str) -> String {
+        format!("{prefix}:{}/{}#{}", self.tree, id_part(path), id_part(name))
+    }
+
+    /// `cluster:<tree>/<path>`: the cluster a file is the medoid of.
+    pub fn cluster(&self, path: &str) -> String {
+        format!("cluster:{}/{}", self.tree, id_part(path))
+    }
+}
+
+/// Lines of a file, 0-based and inclusive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Lines {
+    pub first: u32,
+    pub last: u32,
+}
+
+impl Lines {
+    pub fn new(first: u32, last: u32) -> Lines {
+        Lines { first, last: last.max(first) }
+    }
+
+    pub fn one(line: u32) -> Lines {
+        Lines { first: line, last: line }
+    }
+}
+
+/// Where a claim's evidence is: lines of a file of the tree.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Span {
+    pub file: String,
+    pub lines: Lines,
+}
+
+impl Span {
+    pub fn new(file: &str, lines: Lines) -> Span {
+        Span { file: file.to_string(), lines }
+    }
+}
+
+/// Each file's node and revision, as [`file_revisions`] writes them.
+pub type Revs = BTreeMap<String, (String, String)>;
+
+/// Claims in the order they were first added, one per claim text, each
+/// with the earliest span that supports it and the contexts of its file.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Claims {
+    order: Vec<String>,
+    spans: BTreeMap<String, Option<Span>>,
+    contexts: BTreeMap<String, Vec<String>>,
+}
+
+impl Claims {
+    pub fn add(&mut self, claim: String, span: Option<Span>) {
+        match self.spans.get_mut(&claim) {
+            None => {
+                self.order.push(claim.clone());
+                self.spans.insert(claim, span);
+            }
+            Some(had) => {
+                if let Some(s) = span {
+                    if had.as_ref().is_none_or(|h| s < *h) {
+                        *had = Some(s);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Adds a context, such as `@project:...`, to every claim whose span is
+    /// in `file`.
+    pub fn file_context(&mut self, file: &str, context: String) {
+        self.contexts.entry(file.to_string()).or_default().push(context);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.order.is_empty()
+    }
+
+    /// The claims as text, one per line, each followed by its `@src:` span
+    /// and its file's contexts.
+    pub fn render(&self, revs: &Revs) -> String {
+        let mut lines = Vec::new();
+        for claim in &self.order {
+            let mut line = claim.clone();
+            if let Some(span) = &self.spans[claim] {
+                if let Some((node, rev)) = revs.get(&span.file) {
+                    line.push_str(&format!(" @src:{node}@{rev}#L{}-L{}", span.lines.first + 1, span.lines.last + 1));
+                }
+                for c in self.contexts.get(&span.file).into_iter().flatten() {
+                    line.push(' ');
+                    line.push_str(c);
+                }
+            }
+            lines.push(line);
+        }
+        lines.join("\n")
+    }
+}
+
+/// Each of `files` under `root` as a revision of its node, named by its
 /// content (`f` and 12 hex of its sha256), so an unchanged file keeps its
-/// revision. Each read the tree revision it came from.
-pub fn file_revisions(root: &Path, tree: &Revision) -> Result<Vec<Produced>, String> {
+/// revision. Each reads the tree revision it came from.
+pub fn file_revisions(root: &Path, files: &[String], names: &Names, tree: &Revision) -> Result<(Vec<Produced>, Revs), String> {
     let mut out = Vec::new();
-    for path in source_files(root)? {
-        let Some(module) = module_of(&path) else { continue };
-        let content = std::fs::read(root.join(&path)).map_err(|e| format!("{path}: {e}"))?;
-        let hash = Sha256::digest(&content);
-        let rev: String = hash.iter().take(6).map(|b| format!("{b:02x}")).collect();
-        out.push(Produced {
-            node: format!("mod:{}", id_part(module)),
-            rev: format!("f{rev}"),
-            parents: Vec::new(),
-            content,
-            inputs: vec![RevPoint { node: tree.node.clone(), rev: tree.rev.clone() }],
-        });
+    let mut revs = Revs::new();
+    for path in files {
+        let content = std::fs::read(root.join(path)).map_err(|e| format!("{path}: {e}"))?;
+        let rev = format!("f{}", Sha256::digest(&content).iter().take(6).map(|b| format!("{b:02x}")).collect::<String>());
+        let node = names.file(path);
+        revs.insert(path.clone(), (node.clone(), rev.clone()));
+        out.push(Produced { node, rev, parents: Vec::new(), content, inputs: vec![RevPoint { node: tree.node.clone(), rev: tree.rev.clone() }] });
     }
-    Ok(out)
+    Ok((out, revs))
 }
 
 /// A scratch directory under the system's temporary directory, removed on
 /// drop.
-struct Scratch(PathBuf);
+pub struct Scratch(pub PathBuf);
 
 impl Scratch {
-    fn new() -> Result<Scratch, String> {
+    pub fn new() -> Result<Scratch, String> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!("taggart-lsp-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         let _ = std::fs::remove_dir_all(&dir);
@@ -214,17 +284,18 @@ pub fn unpack(archive: &[u8], into: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The source files under `root`, as `/`-separated relative paths, sorted.
-pub fn source_files(root: &Path) -> Result<Vec<String>, String> {
+/// Every file under `root`, as `/`-separated relative paths, sorted,
+/// outside `.git`, `node_modules` and the extractor's own [`SCRATCH_DIR`].
+pub fn all_files(root: &Path) -> Result<Vec<String>, String> {
     fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) -> std::io::Result<()> {
         for entry in std::fs::read_dir(dir)? {
             let entry = entry?;
             let name = entry.file_name().to_string_lossy().into_owned();
             let path = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
             let kind = entry.file_type()?;
-            if kind.is_dir() && name != "node_modules" && name != ".git" {
+            if kind.is_dir() && !matches!(name.as_str(), "node_modules" | ".git" | SCRATCH_DIR) {
                 walk(&entry.path(), &path, out)?;
-            } else if kind.is_file() && module_of(&path).is_some() {
+            } else if kind.is_file() {
                 out.push(path);
             }
         }
@@ -236,171 +307,9 @@ pub fn source_files(root: &Path) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// A top-level symbol and where its name is.
-#[derive(Clone, Debug)]
-struct Symbol {
-    decl: Decl,
-    at: (u64, u64),
-}
-
-/// Runs the language server over the tree at `root`.
-pub fn analyse(root: &Path, server: &[String]) -> Result<Findings, String> {
-    let files = source_files(root)?;
-    let mut client = Client::start(server, root, REQUEST_TIMEOUT)?;
-    let root_uri = uri(root);
-    client.request(
-        "initialize",
-        Some(json!({
-            "processId": std::process::id(),
-            "rootUri": root_uri,
-            "workspaceFolders": [{ "uri": root_uri, "name": "tree" }],
-            "capabilities": { "textDocument": { "documentSymbol": { "hierarchicalDocumentSymbolSupport": true } } },
-        })),
-    )?;
-    client.notify("initialized", Some(json!({})))?;
-
-    let mut texts = BTreeMap::new();
-    for f in &files {
-        let text = std::fs::read_to_string(root.join(f)).map_err(|e| format!("{f}: {e}"))?;
-        client.notify(
-            "textDocument/didOpen",
-            Some(json!({ "textDocument": { "uri": uri(&root.join(f)), "languageId": "typescript", "version": 1, "text": text } })),
-        )?;
-        texts.insert(f.clone(), text);
-    }
-
-    let mut findings = Findings::default();
-    let mut symbols: BTreeMap<String, Vec<Symbol>> = BTreeMap::new();
-    let docs = files.iter().map(|f| Some(json!({ "textDocument": { "uri": uri(&root.join(f)) } }))).collect();
-    for (f, listed) in files.iter().zip(client.requests("textDocument/documentSymbol", docs)?) {
-        let module = module_of(f).unwrap().to_string();
-        findings.modules.insert(module.clone());
-        let lines: Vec<&str> = texts[f].lines().collect();
-        let found: Vec<Symbol> = listed.as_array().into_iter().flatten().filter_map(|s| symbol(s, &module, &lines)).collect();
-        symbols.insert(f.clone(), found);
-    }
-
-    // A `Location`, or a `LocationLink`.
-    let locate = |loc: &Value| -> Option<(String, (u64, u64))> {
-        let uri = loc.get("uri").or_else(|| loc.get("targetUri"))?.as_str()?;
-        let start = loc.pointer("/range/start").or_else(|| loc.pointer("/targetSelectionRange/start"))?;
-        Some((path_of(uri, root, &files)?, position(start)?))
-    };
-    let at = |f: &str, s: &Symbol| json!({ "textDocument": { "uri": uri(&root.join(f)) }, "position": { "line": s.at.0, "character": s.at.1 } });
-
-    // Every declaration's users. One used from another module is exported,
-    // however it was: `export` on the declaration, an `export { ... }` list,
-    // or `export default`.
-    let batch = symbols
-        .iter()
-        .flat_map(|(f, syms)| syms.iter().map(move |s| (f, s)))
-        .map(|(f, s)| {
-            let mut params = at(f, s);
-            params["context"] = json!({ "includeDeclaration": false });
-            Some(params)
-        })
-        .collect();
-    let mut refs = client.requests("textDocument/references", batch)?.into_iter();
-    for s in symbols.values_mut().flatten() {
-        let outside: BTreeSet<String> = refs
-            .next()
-            .unwrap()
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(locate)
-            .map(|(path, _)| module_of(&path).unwrap().to_string())
-            .filter(|user| *user != s.decl.module)
-            .collect();
-        s.decl.exported |= !outside.is_empty();
-        findings.decls.insert(s.decl.clone());
-        for user in outside {
-            findings.uses.insert((user, s.decl.clone()));
-        }
-    }
-
-    let interfaces: Vec<(&String, &Symbol)> =
-        symbols.iter().flat_map(|(f, syms)| syms.iter().map(move |s| (f, s))).filter(|(_, s)| s.decl.kind == Kind::Interface).collect();
-    let found = client.requests("textDocument/implementation", interfaces.iter().map(|(f, s)| Some(at(f, s))).collect())?;
-    for ((_, interface), found) in interfaces.iter().zip(found) {
-        let locations = match found {
-            Value::Array(a) => a,
-            Value::Null => Vec::new(),
-            one => vec![one],
-        };
-        for (path, start) in locations.iter().filter_map(locate) {
-            let class = symbols.get(&path).into_iter().flatten().find(|c| c.decl.kind == Kind::Class && c.at == start);
-            if let Some(c) = class {
-                findings.implements.insert((c.decl.clone(), interface.decl.clone()));
-            }
-        }
-    }
-    client.shutdown();
-    Ok(findings)
-}
-
-/// A top-level `DocumentSymbol` as a declaration.
-///
-/// The server lists an import or export binding (`a`, `a as b`, `* as ns`,
-/// `type a`) as a symbol too, of the kind it binds; it is not a declaration. It lists a type alias with the
-/// class kind, so a class is told by its `class` keyword.
-fn symbol(s: &Value, module: &str, lines: &[&str]) -> Option<Symbol> {
-    let name = s.get("name")?.as_str()?.to_string();
-    let kind = s.get("kind")?.as_u64()?;
-    let start = position(s.pointer("/range/start")?)?;
-    let end = position(s.pointer("/range/end")?)?;
-    let at = position(s.pointer("/selectionRange/start")?)?;
-    let line = lines.get(start.0 as usize).copied().unwrap_or("");
-    if is_binding(&text(lines, start, end)) && !declares(line) {
-        return None;
-    }
-    let kind = match kind {
-        CLASS if words(&text(lines, start, at)).any(|w| w == "class") => Kind::Class,
-        INTERFACE => Kind::Interface,
-        _ => Kind::Other,
-    };
-    let exported = line.trim_start().starts_with("export ") || words(&text(lines, start, at)).any(|w| w == "export");
-    Some(Symbol { decl: Decl { module: module.to_string(), name, kind, exported }, at })
-}
-
-/// `a`, `a as b`, `* as ns`, `type a`: an import or export specifier.
-fn is_binding(text: &str) -> bool {
-    let w: Vec<&str> = words(text).collect();
-    let w = w.strip_prefix(&["type"]).filter(|rest| !rest.is_empty()).unwrap_or(&w);
-    let ident = |s: &str| s == "*" || (!s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '$'));
-    match w {
-        [a] => ident(a),
-        [a, "as", b] => ident(a) && ident(b),
-        _ => false,
-    }
-}
-
-fn declares(line: &str) -> bool {
-    words(line).any(|w| matches!(w, "const" | "let" | "var"))
-}
-
-fn words(s: &str) -> impl Iterator<Item = &str> {
-    s.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$' || c == '*')).filter(|w| !w.is_empty())
-}
-
-/// The text between two positions. Characters stand in for UTF-16 units,
-/// which differ only outside the Basic Multilingual Plane.
-fn text(lines: &[&str], from: (u64, u64), to: (u64, u64)) -> String {
-    let mut out = String::new();
-    for l in from.0..=to.0 {
-        let chars: Vec<char> = lines.get(l as usize).copied().unwrap_or("").chars().collect();
-        let a = if l == from.0 { (from.1 as usize).min(chars.len()) } else { 0 };
-        let b = if l == to.0 { (to.1 as usize).min(chars.len()) } else { chars.len() };
-        out.extend(chars.get(a..b.max(a)).unwrap_or(&[]));
-        if l != to.0 {
-            out.push('\n');
-        }
-    }
-    out
-}
-
-fn position(p: &Value) -> Option<(u64, u64)> {
-    Some((p.get("line")?.as_u64()?, p.get("character")?.as_u64()?))
+/// The files under `root` that `language` reads, sorted.
+pub fn source_files(root: &Path, language: Language) -> Result<Vec<String>, String> {
+    Ok(all_files(root)?.into_iter().filter(|p| language.reads(p)).collect())
 }
 
 /// A `file://` URI for an absolute path.
@@ -429,7 +338,8 @@ pub fn path_of(uri: &str, root: &Path, files: &[String]) -> Option<String> {
     files.iter().find(|f| **f == rel).or_else(|| files.iter().find(|f| f.eq_ignore_ascii_case(&rel))).cloned()
 }
 
-fn decode(s: &str) -> String {
+/// A URI's path, with its `%XX` escapes decoded.
+pub fn decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -449,79 +359,59 @@ fn decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Joins a `/`-separated relative path onto a directory of the tree,
+/// folding `.` and `..`. `None` when it climbs out of the tree.
+pub fn join(dir: &str, rel: &str) -> Option<String> {
+    let mut parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
+    for p in rel.split('/') {
+        match p {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            p => parts.push(p),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// The directory of a tree-relative path, `""` at the root.
+pub fn parent(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(d, _)| d)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn decl(module: &str, name: &str, kind: Kind, exported: bool) -> Decl {
-        Decl { module: module.into(), name: name.into(), kind, exported }
-    }
-
     #[test]
-    fn findings_become_dialect_code_claims() {
-        let ledger = decl("src/ledger", "Ledger", Kind::Interface, true);
-        let memory = decl("src/ledger", "MemoryLedger", Kind::Class, false);
-        let f = Findings {
-            modules: ["src/ledger".to_string(), "src/checkout".to_string()].into(),
-            decls: [ledger.clone(), memory.clone()].into(),
-            uses: [("src/checkout".to_string(), ledger.clone())].into(),
-            implements: [(memory, ledger)].into(),
-        };
-        assert_eq!(
-            f.claims(),
-            "mod:src/checkout IS Module
-mod:src/ledger IS Module
-interface:src/ledger#Ledger IS Interface
-class:src/ledger#MemoryLedger IS Class
-cap:src/ledger#Ledger IS Capability
-mod:src/ledger PROVIDES cap:src/ledger#Ledger
-mod:src/checkout REQUIRES cap:src/ledger#Ledger
-class:src/ledger#MemoryLedger IMPLEMENTS interface:src/ledger#Ledger"
-        );
-    }
-
-    const VARIABLE: u64 = 13;
-
-    fn listed(name: &str, kind: u64, range: [u64; 4], at: [u64; 2]) -> Value {
-        let pos = |l: u64, c: u64| json!({ "line": l, "character": c });
-        json!({
-            "name": name,
-            "kind": kind,
-            "range": { "start": pos(range[0], range[1]), "end": pos(range[2], range[3]) },
-            "selectionRange": { "start": pos(at[0], at[1]), "end": pos(at[0], at[1] + name.len() as u64) },
-        })
-    }
-
-    #[test]
-    fn symbols_are_told_apart_by_their_text() {
-        let lines = [
-            "export type Config = { port: number };",
-            "@sealed",
-            "export default abstract class Box {}",
-            "import Box, { helper as h } from './a';",
-            "export { inner as renamed };",
-            "let pending;",
-            "const { a, b } = pair;",
-            "  type ContextBudget,",
-        ];
-        let kind = |s: Option<Symbol>| s.map(|s| (s.decl.kind, s.decl.exported));
-        assert_eq!(kind(symbol(&listed("Config", CLASS, [0, 0, 0, 38], [0, 12]), "m", &lines)), Some((Kind::Other, true)));
-        assert_eq!(kind(symbol(&listed("Box", CLASS, [1, 0, 2, 36], [2, 30]), "m", &lines)), Some((Kind::Class, true)));
-        assert!(symbol(&listed("h", VARIABLE, [3, 14, 3, 25], [3, 24]), "m", &lines).is_none(), "an import binding");
-        assert!(symbol(&listed("renamed", VARIABLE, [4, 9, 4, 25], [4, 18]), "m", &lines).is_none(), "an export binding");
-        assert!(symbol(&listed("pending", VARIABLE, [5, 4, 5, 11], [5, 4]), "m", &lines).is_some());
-        assert!(symbol(&listed("a", VARIABLE, [6, 8, 6, 9], [6, 8]), "m", &lines).is_some());
-        assert!(symbol(&listed("ContextBudget", CLASS, [7, 2, 7, 20], [7, 7]), "m", &lines).is_none(), "a re-exported type");
-    }
-
-    #[test]
-    fn modules_are_paths_without_their_extension() {
-        assert_eq!(module_of("src/a.ts"), Some("src/a"));
-        assert_eq!(module_of("src/view.tsx"), Some("src/view"));
-        assert_eq!(module_of("src/types.d.ts"), None);
-        assert_eq!(module_of("node_modules/x/index.ts"), None);
-        assert_eq!(module_of("README.md"), None);
+    fn names_are_qualified_by_their_tree() {
+        let n = Names::new("app:shop", Language::TypeScript);
+        assert_eq!(n.module("src/a b.ts"), "mod:app:shop/src/a_b.ts");
+        assert_eq!(n.file("src/a.ts"), "mod:app:shop/src/a.ts");
+        assert_eq!(n.decl("class", "src/a.ts", "A$"), "class:app:shop/src/a.ts#A_");
+        assert_eq!(Names::new("app:shop", Language::Json).file("package.json"), "doc:app:shop/package.json");
+        assert_eq!(tree_part("app::x:"), "app__x_");
+        assert_eq!(tree_part("repo:org/name@main"), "repo:org/name_main");
+        assert_eq!(package_part("@types/node"), "@types/node");
         assert_eq!(id_part("src/my file$.ts"), "src/my_file_.ts");
+    }
+
+    #[test]
+    fn claims_keep_their_first_order_and_earliest_span() {
+        let mut c = Claims::default();
+        c.add("mod:t/b.ts IS Module".into(), Some(Span::new("b.ts", Lines::new(0, 9))));
+        c.add("mod:t/a.ts REQUIRES cap:t/b.ts#B".into(), Some(Span::new("a.ts", Lines::one(7))));
+        c.add("mod:t/a.ts REQUIRES cap:t/b.ts#B".into(), Some(Span::new("a.ts", Lines::one(2))));
+        c.add("pkg:npm/x IS Package".into(), None);
+        c.file_context("a.ts", "@project:catch-all".into());
+        let revs: Revs = [("a.ts".into(), ("mod:t/a.ts".into(), "f1".into())), ("b.ts".into(), ("mod:t/b.ts".into(), "f2".into()))].into();
+        assert_eq!(
+            c.render(&revs),
+            "mod:t/b.ts IS Module @src:mod:t/b.ts@f2#L1-L10\n\
+             mod:t/a.ts REQUIRES cap:t/b.ts#B @src:mod:t/a.ts@f1#L3-L3 @project:catch-all\n\
+             pkg:npm/x IS Package"
+        );
     }
 
     #[test]
@@ -536,9 +426,18 @@ class:src/ledger#MemoryLedger IMPLEMENTS interface:src/ledger#Ledger"
     }
 
     #[test]
+    fn paths_join_inside_the_tree() {
+        assert_eq!(join("src/a", "../b/c.js").as_deref(), Some("src/b/c.js"));
+        assert_eq!(join("", "./x").as_deref(), Some("x"));
+        assert_eq!(join("src", "../../x"), None);
+        assert_eq!(parent("src/a/b.js"), "src/a");
+        assert_eq!(parent("b.js"), "");
+    }
+
+    #[test]
     fn content_that_is_not_a_tree_is_refused() {
         let rev = Revision { node: "app:x".into(), rev: "r1".into(), parents: vec![], content: b"mod:a IS Module".to_vec() };
-        assert!(extract(&rev, &["true".into()]).unwrap_err().contains("not a source tree"));
+        assert!(extract(&rev, Language::TypeScript, &["true".into()]).unwrap_err().contains("not a source tree"));
     }
 
     #[test]
@@ -549,9 +448,10 @@ class:src/ledger#MemoryLedger IMPLEMENTS interface:src/ledger#Ledger"
         h.set_mode(0o644);
         h.set_cksum();
         b.append_data(&mut h.clone(), "src/a.ts", &b"x;\n"[..]).unwrap();
+        b.append_data(&mut h.clone(), ".taggart/x.ts", &b"x;\n"[..]).unwrap();
         let bytes = b.into_inner().unwrap();
         let dir = Scratch::new().unwrap();
         unpack(&bytes, &dir.0).unwrap();
-        assert_eq!(source_files(&dir.0).unwrap(), vec!["src/a.ts".to_string()]);
+        assert_eq!(source_files(&dir.0, Language::TypeScript).unwrap(), vec!["src/a.ts".to_string()]);
     }
 }

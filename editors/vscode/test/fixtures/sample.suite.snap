@@ -1,0 +1,95 @@
+>; law/sample: steps, flags and claim bodies.
+#^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ source.taggart.suite comment.line.semicolon.taggart
+>suite law/sample
+#^^^^^ source.taggart.suite keyword.control.suite.taggart
+#     ^ source.taggart.suite
+#      ^^^^^^^^^^ source.taggart.suite entity.name.section.law.taggart
+>  given
+#^^ source.taggart.suite
+#  ^^^^^ source.taggart.suite keyword.other.step.taggart
+>    user:alice MUST IS Human
+#^^^^ source.taggart.suite
+#    ^^^^ source.taggart.suite meta.embedded.claims.taggart entity.name.namespace.taggart
+#        ^ source.taggart.suite meta.embedded.claims.taggart punctuation.separator.namespace.taggart
+#         ^^^^^^ source.taggart.suite meta.embedded.claims.taggart
+#               ^^^^ source.taggart.suite meta.embedded.claims.taggart keyword.control.modality.taggart
+#                   ^ source.taggart.suite meta.embedded.claims.taggart
+#                    ^^ source.taggart.suite meta.embedded.claims.taggart entity.name.function.verb.taggart
+#                      ^^^^^^ source.taggart.suite meta.embedded.claims.taggart
+>    mod:new MUST IS Thing
+#^^^^ source.taggart.suite
+#    ^^^ source.taggart.suite meta.embedded.claims.taggart entity.name.namespace.taggart
+#       ^ source.taggart.suite meta.embedded.claims.taggart punctuation.separator.namespace.taggart
+#        ^^^^ source.taggart.suite meta.embedded.claims.taggart
+#            ^^^^ source.taggart.suite meta.embedded.claims.taggart keyword.control.modality.taggart
+#                ^ source.taggart.suite meta.embedded.claims.taggart
+#                 ^^ source.taggart.suite meta.embedded.claims.taggart entity.name.function.verb.taggart
+#                   ^^^^^^ source.taggart.suite meta.embedded.claims.taggart
+>
+>case a norm copied to an owned continuation holds
+#^^^^ source.taggart.suite keyword.control.case.taggart
+#    ^ source.taggart.suite
+#     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ source.taggart.suite entity.name.section.case.taggart
+>  said user:alice
+#^^ source.taggart.suite
+#  ^^^^ source.taggart.suite keyword.other.step.taggart
+#      ^ source.taggart.suite
+#       ^^^^ source.taggart.suite entity.name.namespace.taggart
+#           ^ source.taggart.suite punctuation.separator.namespace.taggart
+#            ^^^^^ source.taggart.suite
+>    $orig: mod:old MUST USES mod:lib
+#^^^^ source.taggart.suite
+#    ^^^^^ source.taggart.suite meta.embedded.claims.taggart variable.other.label.taggart
+#         ^^ source.taggart.suite meta.embedded.claims.taggart
+#           ^^^ source.taggart.suite meta.embedded.claims.taggart entity.name.namespace.taggart
+#              ^ source.taggart.suite meta.embedded.claims.taggart punctuation.separator.namespace.taggart
+#               ^^^^ source.taggart.suite meta.embedded.claims.taggart
+#                   ^^^^ source.taggart.suite meta.embedded.claims.taggart keyword.control.modality.taggart
+#                       ^ source.taggart.suite meta.embedded.claims.taggart
+#                        ^^^^ source.taggart.suite meta.embedded.claims.taggart entity.name.function.verb.taggart
+#                            ^ source.taggart.suite meta.embedded.claims.taggart
+#                             ^^^ source.taggart.suite meta.embedded.claims.taggart entity.name.namespace.taggart
+#                                ^ source.taggart.suite meta.embedded.claims.taggart punctuation.separator.namespace.taggart
+#                                 ^^^ source.taggart.suite meta.embedded.claims.taggart
+>  write engine:continuity derived because:link,$orig
+#^^ source.taggart.suite
+#  ^^^^^ source.taggart.suite keyword.other.step.taggart
+#       ^ source.taggart.suite
+#        ^^^^^^ source.taggart.suite entity.name.namespace.taggart
+#              ^ source.taggart.suite punctuation.separator.namespace.taggart
+#               ^^^^^^^^^^^^^^^^^^^ source.taggart.suite
+#                                  ^^^^^^^ source.taggart.suite variable.parameter.flag.taggart
+#                                         ^ source.taggart.suite punctuation.separator.key-value.taggart
+#                                          ^^^^ source.taggart.suite
+#                                              ^ source.taggart.suite punctuation.separator.comma.taggart
+#                                               ^^^^^ source.taggart.suite variable.other.label.taggart
+>    mod:new MUST USES mod:lib
+#^^^^ source.taggart.suite
+#    ^^^ source.taggart.suite meta.embedded.claims.taggart entity.name.namespace.taggart
+#       ^ source.taggart.suite meta.embedded.claims.taggart punctuation.separator.namespace.taggart
+#        ^^^^ source.taggart.suite meta.embedded.claims.taggart
+#            ^^^^ source.taggart.suite meta.embedded.claims.taggart keyword.control.modality.taggart
+#                ^ source.taggart.suite meta.embedded.claims.taggart
+#                 ^^^^ source.taggart.suite meta.embedded.claims.taggart entity.name.function.verb.taggart
+#                     ^ source.taggart.suite meta.embedded.claims.taggart
+#                      ^^^ source.taggart.suite meta.embedded.claims.taggart entity.name.namespace.taggart
+#                         ^ source.taggart.suite meta.embedded.claims.taggart punctuation.separator.namespace.taggart
+#                          ^^^ source.taggart.suite meta.embedded.claims.taggart
+>  expect pass
+#^^ source.taggart.suite
+#  ^^^^^^ source.taggart.suite keyword.other.step.taggart
+#        ^^^^^ source.taggart.suite
+>
+>case a step the runner does not read
+#^^^^ source.taggart.suite keyword.control.case.taggart
+#    ^ source.taggart.suite
+#     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ source.taggart.suite entity.name.section.case.taggart
+>  frobnicate
+#^^ source.taggart.suite
+#  ^^^^^^^^^^ source.taggart.suite invalid.illegal.step.taggart
+>  rule `?a REQUIRES ?c => ?a DEPENDS-ON ?c`
+#^^ source.taggart.suite
+#  ^^^^ source.taggart.suite keyword.other.step.taggart
+#      ^ source.taggart.suite
+#       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ source.taggart.suite string.quoted.other.backtick.taggart
+>

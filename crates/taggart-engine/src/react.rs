@@ -25,7 +25,7 @@ use taggart_model::{codec, Claim, ClaimId, Write};
 use taggart_ports::{Backend, Job, LogPort, QueuePort, Seq};
 
 use crate::generative::RefreshContract;
-use crate::schema::{self, ClaimView, HookKind, Matcher};
+use crate::schema::{self, HookKind, Matcher};
 use crate::{Engine, EngineError, SubmitOutcome};
 
 /// Refreshes that fail in a row before a producer's pass stops: past that
@@ -141,14 +141,7 @@ impl<B: Backend> Engine<B> {
         let view = self.view();
         let mut bindings = Vec::new();
         let mut problems = Vec::new();
-        for (_, c) in view.with_relation("IS") {
-            let name = c.subject_id();
-            if c.via_has || bindings.iter().any(|b: &Binding| b.producer == name) {
-                continue;
-            }
-            if !schema::types(&view, &name).iter().any(|t| t == "Producer") {
-                continue;
-            }
+        for name in schema::instances(&view, "Producer") {
             let decls = schema::declarations(&view, &name);
             let Some(hook) = schema::attr_text(&decls, "hook") else { continue };
             if self.hooks.get(&hook).map(|h| h.kind) != Some(HookKind::Effect) {

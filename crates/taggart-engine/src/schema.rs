@@ -17,11 +17,36 @@ pub trait ClaimView {
     fn about(&self, node: &str) -> Vec<(Option<ClaimId>, Claim)>;
     /// Usable claims with this canonical relation.
     fn with_relation(&self, relation: &str) -> Vec<(Option<ClaimId>, Claim)>;
+    /// Usable claims with this canonical relation whose object is the node
+    /// `object`, never `HAS` attributes. A view may find them through an index
+    /// on the key's object, which differs from the claim's object only for a
+    /// subtree scope (`path:x/**` keys as `path:x/`); no type, relation, `Law`
+    /// or `Hook` is one.
+    fn with_object(&self, relation: &str, object: &str) -> Vec<(Option<ClaimId>, Claim)> {
+        self.with_relation(relation).into_iter().filter(|(_, c)| has_object(c, object)).collect()
+    }
     /// The log position of a claim's latest live assertion. `None` for a
     /// claim not committed yet, which is newer than any that is.
     fn asserted(&self, _id: &ClaimId) -> Option<u64> {
         None
     }
+    /// [`types`] of `node`: from a cache the view keeps, else `compute()`d.
+    /// A view with claims on top of another must not answer from the other's
+    /// cache. Only answers that read claim text and liveness may be cached:
+    /// a belief series grows without a generation change, so nothing that
+    /// reads [`ClaimView::asserted`] (such as [`latest_attr`]) can be.
+    fn memo_types(&self, _node: &str, compute: &dyn Fn() -> Vec<String>) -> Vec<String> {
+        compute()
+    }
+    /// [`relation_info`] of `name`, cached on the same terms as [`ClaimView::memo_types`].
+    fn memo_relation(&self, _name: &str, compute: &dyn Fn() -> Option<RelationInfo>) -> Option<RelationInfo> {
+        compute()
+    }
+}
+
+/// Whether `c` is a relation claim (not `HAS`) whose object is the node `object`.
+pub(crate) fn has_object(c: &Claim, object: &str) -> bool {
+    !c.via_has && matches!(c.object, Term::Node(_)) && c.object_id() == object
 }
 
 /// The parsed kernel, during bootstrap.
@@ -51,6 +76,12 @@ impl ClaimView for Layered<'_> {
     fn with_relation(&self, relation: &str) -> Vec<(Option<ClaimId>, Claim)> {
         let mut out = self.0.with_relation(relation);
         out.extend(BootView(self.1).with_relation(relation));
+        out
+    }
+
+    fn with_object(&self, relation: &str, object: &str) -> Vec<(Option<ClaimId>, Claim)> {
+        let mut out = self.0.with_object(relation, object);
+        out.extend(BootView(self.1).with_object(relation, object));
         out
     }
 
@@ -111,7 +142,7 @@ fn objects(claims: &[Claim], verb: &str) -> Vec<String> {
 }
 
 pub fn relation_info(view: &dyn ClaimView, name: &str) -> Option<RelationInfo> {
-    relation_info_at(view, name, 0)
+    view.memo_relation(name, &|| relation_info_at(view, name, 0))
 }
 
 fn relation_info_at(view: &dyn ClaimView, name: &str, depth: usize) -> Option<RelationInfo> {
@@ -167,9 +198,9 @@ fn view_of(view: &dyn ClaimView, name: &str, decls: &[Claim]) -> Option<String> 
         return None;
     }
     let declared_by_partner = view
-        .with_relation("INVERSE")
+        .with_object("INVERSE", name)
         .into_iter()
-        .filter(|(_, c)| c.modality == Modality::Must && c.object_id() == name)
+        .filter(|(_, c)| c.modality == Modality::Must)
         .map(|(_, c)| c.subject_id());
     objects(decls, "INVERSE")
         .into_iter()
@@ -253,9 +284,7 @@ pub fn source_info(view: &dyn ClaimView, source: &str) -> SourceInfo {
 
 /// Some kernel `MUST DEPRECATES name`.
 fn deprecated(view: &dyn ClaimView, name: &str) -> bool {
-    view.with_relation("DEPRECATES")
-        .into_iter()
-        .any(|(_, c)| c.modality == Modality::Must && !c.negated && c.object_id() == name)
+    view.with_object("DEPRECATES", name).into_iter().any(|(_, c)| c.modality == Modality::Must && !c.negated)
 }
 
 pub fn canonical(view: &dyn ClaimView, relation: &str) -> String {
@@ -267,6 +296,10 @@ pub const THING: &str = "Thing";
 
 /// Every type a node is an instance of, with supertypes and `Thing`, sorted.
 pub fn types(view: &dyn ClaimView, node: &str) -> Vec<String> {
+    view.memo_types(node, &|| types_uncached(view, node))
+}
+
+fn types_uncached(view: &dyn ClaimView, node: &str) -> Vec<String> {
     let mut direct: Vec<String> = view
         .about(node)
         .into_iter()
@@ -286,6 +319,41 @@ pub fn types(view: &dyn ClaimView, node: &str) -> Vec<String> {
         out.insert(THING.to_string());
     }
     out.into_iter().collect()
+}
+
+/// `ty` and every type that reaches it through `MUST EXTENDS`.
+pub fn subtypes(view: &dyn ClaimView, ty: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::from([ty.to_string()]);
+    let mut frontier = vec![ty.to_string()];
+    while let Some(t) = frontier.pop() {
+        for (_, c) in view.with_object("EXTENDS", &t) {
+            let sub = c.subject_id();
+            if c.modality == Modality::Must && !c.negated && out.insert(sub.clone()) {
+                frontier.push(sub);
+            }
+        }
+    }
+    out
+}
+
+/// The subjects of `IS` claims that [`types`] makes instances of `ty`,
+/// without walking each one's hierarchy.
+pub fn instances(view: &dyn ClaimView, ty: &str) -> BTreeSet<String> {
+    let of = subtypes(view, ty);
+    let claim = of.contains("Claim");
+    if ty != THING && !claim {
+        return of.iter().flat_map(|t| view.with_object("IS", t)).map(|(_, c)| c.subject_id()).collect();
+    }
+    // Every typed node is a `Thing`, and every `$sha256:` node a `Claim`.
+    view.with_relation("IS")
+        .into_iter()
+        .filter(|(_, c)| {
+            let typed = matches!(c.object, Term::Node(_));
+            let sha = c.subject_id().starts_with("$sha256:");
+            !c.via_has && ((typed && (ty == THING || of.contains(&c.object_id()))) || (sha && (claim || ty == THING)))
+        })
+        .map(|(_, c)| c.subject_id())
+        .collect()
 }
 
 pub fn extends(view: &dyn ClaimView, a: &str, b: &str) -> bool {
@@ -368,8 +436,8 @@ pub struct HookDef {
 /// The hooks the root kernel declares. A plug-in cannot add one (N10).
 pub fn hooks(view: &dyn ClaimView, root: &str) -> Result<BTreeMap<String, HookDef>, String> {
     let mut out = BTreeMap::new();
-    for (_, c) in view.with_relation("IS") {
-        if c.modality != Modality::Must || c.object != Term::node("Hook") || c.context("kernel") != Some(root) {
+    for (_, c) in view.with_object("IS", "Hook") {
+        if c.modality != Modality::Must || c.context("kernel") != Some(root) {
             continue;
         }
         let name = c.subject_id();
@@ -484,8 +552,8 @@ pub fn overrides(claims: &[Claim]) -> Vec<(String, Option<String>)> {
 
 pub fn laws(view: &dyn ClaimView) -> Result<Vec<LawDef>, String> {
     let mut out = Vec::new();
-    for (_, c) in view.with_relation("IS") {
-        if c.modality != Modality::Must || c.object != Term::node("Law") {
+    for (_, c) in view.with_object("IS", "Law") {
+        if c.modality != Modality::Must {
             continue;
         }
         let label = c.subject_id();
@@ -621,5 +689,49 @@ mod tests {
         );
         assert!(Matcher::parse("became stale:").is_err());
         assert!(Matcher::parse("sometimes").is_err());
+    }
+
+    #[test]
+    fn instances_agree_with_types() {
+        let claim = |s: &str, m: Modality, r: &str, o: &str| Claim::new(Term::node(s), m, r, Term::node(o));
+        let mut negated = claim("Gone", Modality::Must, "EXTENDS", "Producer");
+        negated.negated = true;
+        let mut has = claim("Attr", Modality::Must, "EXTENDS", "Producer");
+        has.via_has = true;
+        let mut has_is = claim("v", Modality::Observed, "IS", "Producer");
+        has_is.via_has = true;
+        let claims = vec![
+            claim("Lsp", Modality::Must, "EXTENDS", "Producer"),
+            claim("Special", Modality::Must, "EXTENDS", "Lsp"),
+            claim("A", Modality::Must, "EXTENDS", "B"),
+            claim("B", Modality::Must, "EXTENDS", "A"),
+            claim("B", Modality::Must, "EXTENDS", "Extractor"),
+            claim("Maybe", Modality::Observed, "EXTENDS", "Producer"),
+            claim("Claim", Modality::Must, "EXTENDS", "Evidence"),
+            negated,
+            has,
+            claim("x", Modality::Observed, "IS", "Special"),
+            claim("y", Modality::Must, "IS", "A"),
+            claim("z", Modality::Observed, "IS", "Module"),
+            claim("w", Modality::Observed, "IS", "Gone"),
+            claim("u", Modality::Observed, "IS", "Attr"),
+            claim("t", Modality::Observed, "IS", "Maybe"),
+            has_is,
+            claim("x", Modality::Observed, "IS", "Module"),
+            claim("$sha256:ab", Modality::Observed, "IS", "Module"),
+            Claim::new(Term::node("lit"), Modality::Observed, "IS", Term::Text("Producer".into())),
+        ];
+        let view = BootView(&claims);
+        let subjects: Vec<String> = claims.iter().filter(|c| c.relation == "IS" && !c.via_has).map(|c| c.subject_id()).collect();
+        let tys = ["Producer", "Lsp", "Special", "Extractor", "A", "B", "Module", "Gone", "Attr", "Maybe", "Claim", "Evidence", THING];
+        for ty in tys {
+            let found = instances(&view, ty);
+            for n in &subjects {
+                assert_eq!(found.contains(n), types(&view, n).iter().any(|t| t == ty), "{n} as {ty}: {:?}", types(&view, n));
+            }
+        }
+        let set = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<BTreeSet<String>>();
+        assert_eq!(instances(&view, "Producer"), set(&["x"]));
+        assert_eq!(instances(&view, "Module"), set(&["$sha256:ab", "x", "z"]));
     }
 }

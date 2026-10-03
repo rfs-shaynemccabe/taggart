@@ -21,6 +21,7 @@ pub fn run<B: Backend>() {
     facts_find_supports_by_maker::<B>();
     projection_keeps_liveness_intervals::<B>();
     projection_follows_continuity::<B>();
+    facts_and_projection_count_changes::<B>();
     queue_leases_retries_and_completes::<B>();
     queue_keeps_cursors::<B>();
     blobs_are_content_addressed_and_pinned::<B>();
@@ -165,7 +166,12 @@ pub fn facts_key_claims_and_index_them<B: Backend>() {
     assert_eq!(s.facts.with_relation("REQUIRES"), vec![id("1")]);
     assert_eq!(s.facts.about("cap:x"), vec![id("1"), id("2")], "node objects are indexed");
     assert_eq!(s.facts.about("mod:b"), vec![id("2")], "subjects are indexed");
-    assert!(s.facts.claim(&id("3")).is_none());
+    assert!(s.facts.with_subject("cap:x").is_empty(), "objects are not subjects");
+    assert_eq!(s.facts.with_subject("mod:a"), vec![id("1")], "an update in place is not indexed again");
+    let (k3, c3) = sample("mod:a", "PROVIDES", "cap:y");
+    assert!(s.facts.upsert_claim(&id("3"), &k3, &c3, 10));
+    assert_eq!(s.facts.with_subject("mod:a"), vec![id("1"), id("3")], "in first-seen order");
+    assert!(s.facts.claim(&id("4")).is_none());
 }
 
 pub fn facts_keep_a_belief_series<B: Backend>() {
@@ -256,6 +262,36 @@ pub fn projection_follows_continuity<B: Backend>() {
     assert_eq!(s.projection.current_id(&id("other")), id("other"));
     s.projection.set_continuity(&id("new"), &id("old"));
     let _ = s.projection.current_id(&id("old")); // must terminate on a cycle
+}
+
+pub fn facts_and_projection_count_changes<B: Backend>() {
+    let mut s = B::open();
+    let other = B::open();
+    let (f, p) = (s.facts.generation(), s.projection.generation());
+    assert_ne!(f, other.facts.generation(), "two stores never share a facts generation");
+    assert_ne!(p, other.projection.generation(), "two stores never share a projection generation");
+    let (k, c) = sample("mod:a", "REQUIRES", "cap:x");
+    s.facts.upsert_claim(&id("1"), &k, &c, 1);
+    let added = s.facts.generation();
+    assert_ne!(added, f, "a new claim changes the facts generation");
+    let _ = (s.facts.claim(&id("1")), s.facts.claims(), s.facts.with_subject("mod:a"), s.facts.about("cap:x"));
+    assert_eq!(s.facts.generation(), added, "reads change nothing");
+    let mut updated = c.clone();
+    updated.confidence = Some(500);
+    s.facts.upsert_claim(&id("1"), &k, &updated, 2);
+    assert_ne!(s.facts.generation(), added, "an update in place changes it");
+    s.projection.open(&id("1"), 1).unwrap();
+    let opened = s.projection.generation();
+    assert_ne!(opened, p, "opening changes the projection generation");
+    let _ = (s.projection.is_live(&id("1")), s.projection.live(), s.projection.intervals(&id("1")));
+    assert_eq!(s.projection.generation(), opened, "reads change nothing");
+    assert!(s.projection.open(&id("1"), 2).is_err());
+    assert_eq!(s.projection.generation(), opened, "a refused open changes nothing");
+    s.projection.close(&id("1"), 3).unwrap();
+    let closed = s.projection.generation();
+    assert_ne!(closed, opened, "closing changes it");
+    s.projection.set_continuity(&id("1"), &id("2"));
+    assert_ne!(s.projection.generation(), closed, "continuity changes it");
 }
 
 pub fn queue_leases_retries_and_completes<B: Backend>() {

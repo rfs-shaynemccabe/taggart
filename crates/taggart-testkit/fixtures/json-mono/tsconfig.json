@@ -1,0 +1,6 @@
+{
+  // The solution: builds each package in order.
+  "extends": "./tsconfig.base.json",
+  "files": [],
+  "references": [{ "path": "./packages/core" }, { "path": "./packages/web" }]
+}

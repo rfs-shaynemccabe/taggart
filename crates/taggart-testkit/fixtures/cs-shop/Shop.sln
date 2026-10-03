@@ -1,0 +1,7 @@
+
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Shop", "src\Shop\Shop.csproj", "{1B5C3F61-6E2A-4C7B-9C3E-5A2D8F0B7E11}"
+EndProject
+Global
+EndGlobal

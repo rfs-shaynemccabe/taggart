@@ -43,10 +43,10 @@ pub const KERNEL: &str = taggart_kernel::LABEL;
 pub const DIALECT: &str = "dialect/code";
 pub const CAPABILITIES: &str = "cap:x MUST IS Capability\ncap:y MUST IS Capability\ncap:z MUST IS Capability";
 
-/// Built law packages, once per test process.
+/// Built law packages, once per test process (or once per `cargo xtask test`).
 pub fn built() -> &'static [BuiltLaws] {
     static BUILT: OnceLock<Vec<BuiltLaws>> = OnceLock::new();
-    BUILT.get_or_init(|| taggart_lawbuild::build_all().expect("building law packages"))
+    BUILT.get_or_init(|| taggart_lawbuild::laws_for_tests().expect("building law packages"))
 }
 
 pub fn package(name: &str) -> &'static BuiltLaws {
@@ -66,7 +66,7 @@ pub fn host() -> Arc<Host> {
 /// The workspace's `file://` registry, with every built law package
 /// published into it.
 pub fn registry() -> Registry {
-    Registry::dir(&taggart_lawbuild::publish_laws(built()).expect("publishing the law packages"))
+    Registry::dir(&taggart_lawbuild::registry_for_tests(built()).expect("publishing the law packages"))
 }
 
 /// A law resolver over the workspace registry, with a fresh cache.
@@ -74,10 +74,35 @@ pub fn law_resolver(name: &str) -> LawResolver {
     LawResolver::new(registry(), taggart_runner::scratch(name).join("cache"))
 }
 
-/// The test sources, built once per test process.
+static BUILT_SOURCES: OnceLock<Vec<BuiltSource>> = OnceLock::new();
+/// The fingerprints the last build recorded, if text was stamped with them.
+static RECORDED_SOURCES: OnceLock<Vec<BuiltSource>> = OnceLock::new();
+
+/// The test sources, built once per test process (or once per `cargo xtask test`).
 pub fn built_sources() -> &'static [BuiltSource] {
-    static BUILT: OnceLock<Vec<BuiltSource>> = OnceLock::new();
-    BUILT.get_or_init(|| taggart_lawbuild::build_sources().expect("building the test sources"))
+    let built = BUILT_SOURCES.get_or_init(|| taggart_lawbuild::sources_for_tests().expect("building the test sources"));
+    if let Some(recorded) = RECORDED_SOURCES.get() {
+        let stale: Vec<&str> = recorded
+            .iter()
+            .filter(|r| built.iter().any(|b| b.name == r.name && b.fingerprint != r.fingerprint))
+            .map(|r| r.name.as_str())
+            .collect();
+        assert!(stale.is_empty(), "{stale:?} changed since target/sources/built.json was written, and this test stamped the old pins; it is rewritten now, so run the test again");
+    }
+    built
+}
+
+/// What source placeholders are stamped with: the sources built in this
+/// process, else the fingerprints the last build recorded, so a test that
+/// only names a source does not build them all.
+fn source_pins() -> &'static [BuiltSource] {
+    if let Some(built) = BUILT_SOURCES.get() {
+        return built;
+    }
+    match taggart_lawbuild::prebuilt() {
+        Ok((_, recorded)) => RECORDED_SOURCES.get_or_init(|| recorded),
+        Err(_) => built_sources(),
+    }
 }
 
 pub fn built_source(name: &str) -> &'static BuiltSource {
@@ -85,8 +110,9 @@ pub fn built_source(name: &str) -> &'static BuiltSource {
 }
 
 /// A source supervisor whose `file://` specifiers are relative to the
-/// workspace, with a fresh cache.
+/// workspace, with a fresh cache, over the test sources as built now.
 pub fn sources(name: &str) -> Sources {
+    built_sources();
     static WASI: OnceLock<Arc<WasiHost>> = OnceLock::new();
     let wasi = WASI.get_or_init(|| Arc::new(WasiHost::new().expect("creating the WASI host"))).clone();
     let cache = taggart_runner::scratch(name).join("cache");
@@ -98,13 +124,12 @@ pub fn fixtures_dir() -> PathBuf {
 }
 
 /// Stamps `{{package}}` placeholders with built fingerprints, and
-/// `{{claim-text-process}}` and the like with the test sources'. Sources are
-/// built only for text that names one.
+/// `{{claim-text-process}}` and the like with the test sources'.
 pub fn stamp(text: &str) -> String {
     let out = taggart_lawbuild::stamp(text, built());
     let names_source = out.contains("-process}}") || out.contains("-wasi}}");
     if names_source {
-        taggart_lawbuild::stamp_sources(&out, built_sources())
+        taggart_lawbuild::stamp_sources(&out, source_pins())
     } else {
         out
     }

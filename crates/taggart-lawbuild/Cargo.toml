@@ -12,6 +12,8 @@ wit-component = "0.259"
 sha2 = "0.11"
 hex = "0.4"
 serde_json = "1"
+flate2 = "1"
+zip = { version = "8", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 taggart-kernel = { workspace = true }
 taggart-runner = { workspace = true }
 taggart-embed = { workspace = true }

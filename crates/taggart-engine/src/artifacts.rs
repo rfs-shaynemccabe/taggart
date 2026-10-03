@@ -215,22 +215,14 @@ impl<B: Backend> Engine<B> {
     /// source's own declaration wins over its type's.
     pub fn sources(&self) -> Vec<SourceDecl> {
         let view = self.view();
+        let producers = schema::instances(&view, "Producer");
+        let extractors = schema::instances(&view, "Extractor");
         let mut out: Vec<SourceDecl> = Vec::new();
-        for (_, c) in view.with_relation("IS") {
-            let name = c.subject_id();
-            if c.via_has || out.iter().any(|s| s.name == name) {
-                continue;
-            }
-            let types = schema::types(&view, &name);
-            let kind = if types.iter().any(|t| t == "Producer") {
-                SourceKind::Producer
-            } else if types.iter().any(|t| t == "Extractor") {
-                SourceKind::Extractor
-            } else {
-                continue;
-            };
+        for name in producers.union(&extractors) {
+            let name = name.clone();
+            let kind = if producers.contains(&name) { SourceKind::Producer } else { SourceKind::Extractor };
             let config = std::iter::once(name.clone())
-                .chain(types)
+                .chain(schema::types(&view, &name))
                 .find_map(|n| schema::latest_attr(&view, &n, "config"));
             out.push(SourceDecl {
                 implementation: schema::source_info(&view, &name).implementation,

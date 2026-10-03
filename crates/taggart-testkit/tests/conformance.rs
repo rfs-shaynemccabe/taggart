@@ -1,23 +1,40 @@
-//! Conformance suites: every root law passes its suite at bootstrap, and a
-//! law that fails its suite, or whose suite is missing, is unresolved.
+//! Conformance suites: a law that fails its suite, or whose suite is
+//! missing, is unresolved. That every root law passes its suite is
+//! `tests/attest.rs`.
 
+use std::sync::{Arc, OnceLock};
+
+use taggart_host::Host;
 use taggart_testkit::taggart_engine::{Engine, EngineError, MemorySource, SubmitOutcome};
 use taggart_testkit::taggart_model::sha256_hex;
 use taggart_testkit::taggart_ports::QueuePort;
-use taggart_testkit::{host, kernel_text, package, Harness, KERNEL};
+use taggart_testkit::{kernel_text, package, Harness, KERNEL};
+
+/// A host with no cache directory, so no recorded pass stands in for running
+/// a suite.
+fn host() -> Arc<Host> {
+    static HOST: OnceLock<Arc<Host>> = OnceLock::new();
+    HOST.get_or_init(|| Arc::new(Host::new().expect("creating the law host"))).clone()
+}
 
 fn suite(name: &str) -> &'static str {
     taggart_kernel::suites().iter().find(|(n, _)| *n == name).map(|(_, s)| *s).unwrap()
 }
 
-/// Boots the shipped kernel with one suite replaced, or its pin removed.
-fn boot_with(name: &str, replacement: Option<&str>) -> Result<Engine, EngineError> {
-    let original = format!("`sha256:{}`", sha256_hex(suite(name).as_bytes()));
+/// The kernel's laws and suites.
+fn kernel_source() -> MemorySource {
     let source = MemorySource::default();
     source.insert(package("kernel-laws").bytes().unwrap());
     for (_, s) in taggart_kernel::suites() {
         source.insert(s.as_bytes().to_vec());
     }
+    source
+}
+
+/// Boots the shipped kernel with one suite replaced, or its pin removed.
+fn boot_with(name: &str, replacement: Option<&str>) -> Result<Engine, EngineError> {
+    let original = format!("`sha256:{}`", sha256_hex(suite(name).as_bytes()));
+    let source = kernel_source();
     let text = match replacement {
         Some(r) => {
             source.insert(r.as_bytes().to_vec());
@@ -26,15 +43,6 @@ fn boot_with(name: &str, replacement: Option<&str>) -> Result<Engine, EngineErro
         None => kernel_text().replace(&format!("  HAS conformance: {original}\n"), ""),
     };
     Engine::bootstrap(host(), Box::new(source), KERNEL, &text)
-}
-
-#[test]
-fn every_root_law_passes_its_suite() {
-    let h = Harness::kernel();
-    for (name, _) in taggart_kernel::suites() {
-        let law = name.replacen('-', "/", 1);
-        assert_eq!(h.engine.law_resolved(&law), Some(true), "{law}");
-    }
 }
 
 #[test]

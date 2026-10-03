@@ -1,0 +1,16 @@
+; law/sample: steps, flags and claim bodies.
+suite law/sample
+  given
+    user:alice MUST IS Human
+    mod:new MUST IS Thing
+
+case a norm copied to an owned continuation holds
+  said user:alice
+    $orig: mod:old MUST USES mod:lib
+  write engine:continuity derived because:link,$orig
+    mod:new MUST USES mod:lib
+  expect pass
+
+case a step the runner does not read
+  frobnicate
+  rule `?a REQUIRES ?c => ?a DEPENDS-ON ?c`

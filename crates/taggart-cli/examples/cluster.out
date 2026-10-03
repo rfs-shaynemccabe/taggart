@@ -1,9 +1,5 @@
 > :install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
-installed dialect/code: 46 of 46 claims committed
-warning: health: extractor:lsp is disabled: fetching failed: <root>/./extractors/lsp is not a directory
-warning: health: extractor:other is disabled: fetching failed: <root>/./extractors/other is not a directory
-> :install dialect/lsp sources/lsp.tg
-installed dialect/lsp: 1 of 1 claims committed
+installed dialect/code: 91 of 91 claims committed
 > :install kernel/cluster ../../taggart-cluster-laws/kernel-cluster.tg
 installed kernel/cluster: 73 of 73 claims committed
 > :sources
@@ -11,95 +7,99 @@ installed kernel/cluster: 73 of 73 claims committed
    verified {{cluster-process}} as process, idle
 %2 extractor:lsp (extractor) file://target/sources/lsp-process@sha256:{{lsp-process}}
    verified {{lsp-process}} as process, idle
-%3 extractor:other (extractor) file://./extractors/other@sha256:{{hash}}
-   disabled: fetching failed: <root>/./extractors/other is not a directory
+%3 extractor:lsp-csharp (extractor) file://target/sources/lsp-csharp-process@sha256:{{lsp-csharp-process}}
+   verified {{lsp-csharp-process}} as process, idle
+%4 extractor:lsp-json (extractor) file://target/sources/lsp-json-process@sha256:{{lsp-json-process}}
+   verified {{lsp-json-process}} as process, idle
+%5 extractor:lsp-rust (extractor) file://target/sources/lsp-rust-process@sha256:{{lsp-rust-process}}
+   verified {{lsp-rust-process}} as process, idle
 > :snapshot app:shop ../../taggart-testkit/fixtures/ts-domains
 recorded app:shop@r1: a tree of 7 files
 > :extract extractor:lsp app:shop
 extractor:lsp on app:shop@r1:
-%1 committed mod:src/auth/password IS Module [fb9d4ce2]
-%2 committed mod:src/auth/session IS Module [f348d979]
-%3 committed mod:src/auth/token IS Module [bc1e43d4]
-%4 committed mod:src/billing/invoice IS Module [8b6a60f5]
-%5 committed mod:src/billing/payments IS Module [e158b9dc]
-%6 committed mod:src/billing/tax IS Module [b837e90a]
-%7 committed interface:src/auth/password#PasswordHash IS Interface [8f4739f4]
-%8 committed class:src/auth/session#Session IS Class [cea396e5]
-%9 committed interface:src/auth/session#User IS Interface [5c5a6e46]
-%10 committed class:src/billing/invoice#Invoice IS Class [f0101ab3]
-%11 committed interface:src/billing/invoice#LineItem IS Interface [29720049]
-%12 committed interface:src/billing/payments#Payment IS Interface [194fb674]
-%13 committed class:src/billing/payments#PaymentLedger IS Class [1e2b9535]
-%14 committed cap:src/auth/password#PasswordHash IS Capability [3e5606fc]
-%15 committed mod:src/auth/password PROVIDES cap:src/auth/password#PasswordHash [5b49a24f]
-%16 committed cap:src/auth/password#hashPassword IS Capability [04f76d6f]
-%17 committed mod:src/auth/password PROVIDES cap:src/auth/password#hashPassword [4491c297]
-%18 committed cap:src/auth/password#verifyPassword IS Capability [1fe8b804]
-%19 committed mod:src/auth/password PROVIDES cap:src/auth/password#verifyPassword [26e69045]
-%20 committed cap:src/auth/session#Session IS Capability [eb4bc57e]
-%21 committed mod:src/auth/session PROVIDES cap:src/auth/session#Session [d4a7ff6a]
-%22 committed cap:src/auth/session#User IS Capability [88c419ad]
-%23 committed mod:src/auth/session PROVIDES cap:src/auth/session#User [79b7c987]
-%24 committed cap:src/auth/session#login IS Capability [8efdf369]
-%25 committed mod:src/auth/session PROVIDES cap:src/auth/session#login [68524cbe]
-%26 committed cap:src/auth/token#issueToken IS Capability [e1454300]
-%27 committed mod:src/auth/token PROVIDES cap:src/auth/token#issueToken [c311acc3]
-%28 committed cap:src/auth/token#verifyToken IS Capability [8a1950a2]
-%29 committed mod:src/auth/token PROVIDES cap:src/auth/token#verifyToken [e0bb1fcc]
-%30 committed cap:src/billing/invoice#Invoice IS Capability [3ed21004]
-%31 committed mod:src/billing/invoice PROVIDES cap:src/billing/invoice#Invoice [b1869e68]
-%32 committed cap:src/billing/invoice#LineItem IS Capability [9bcb7e36]
-%33 committed mod:src/billing/invoice PROVIDES cap:src/billing/invoice#LineItem [a135b260]
-%34 committed cap:src/billing/payments#Payment IS Capability [184b477a]
-%35 committed mod:src/billing/payments PROVIDES cap:src/billing/payments#Payment [95bceaf1]
-%36 committed cap:src/billing/payments#PaymentLedger IS Capability [00e5fb81]
-%37 committed mod:src/billing/payments PROVIDES cap:src/billing/payments#PaymentLedger [d42a73ba]
-%38 committed cap:src/billing/tax#taxFor IS Capability [b3ac65e9]
-%39 committed mod:src/billing/tax PROVIDES cap:src/billing/tax#taxFor [dc9a6dfe]
-%40 committed cap:src/billing/tax#taxRate IS Capability [414da05b]
-%41 committed mod:src/billing/tax PROVIDES cap:src/billing/tax#taxRate [a508ea8f]
-%42 committed mod:src/auth/session REQUIRES cap:src/auth/password#PasswordHash [f4871fda]
-%43 committed mod:src/auth/session REQUIRES cap:src/auth/password#verifyPassword [c80fd731]
-%44 committed mod:src/auth/token REQUIRES cap:src/auth/session#Session [1c847b1d]
-%45 committed mod:src/billing/invoice REQUIRES cap:src/billing/tax#taxFor [4e700675]
-%46 committed mod:src/billing/payments REQUIRES cap:src/billing/invoice#Invoice [33d12137]
+%1 committed mod:app:shop/src/auth/password.ts IS Module @src:mod:app:shop/src/auth/password.ts@{{hash}}#L1-L17 [90ed061e]
+%2 committed mod:app:shop/src/auth/session.ts IS Module @src:mod:app:shop/src/auth/session.ts@{{hash}}#L1-L21 [b0be215e]
+%3 committed mod:app:shop/src/auth/token.ts IS Module @src:mod:app:shop/src/auth/token.ts@{{hash}}#L1-L17 [4bf495fe]
+%4 committed mod:app:shop/src/billing/invoice.ts IS Module @src:mod:app:shop/src/billing/invoice.ts@{{hash}}#L1-L24 [879f0e94]
+%5 committed mod:app:shop/src/billing/payments.ts IS Module @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L1-L22 [d105e038]
+%6 committed mod:app:shop/src/billing/tax.ts IS Module @src:mod:app:shop/src/billing/tax.ts@{{hash}}#L1-L13 [dda8f074]
+%7 committed interface:app:shop/src/auth/password.ts#PasswordHash IS Interface @src:mod:app:shop/src/auth/password.ts@{{hash}}#L3-L6 [6c747654]
+%8 committed class:app:shop/src/auth/session.ts#Session IS Class @src:mod:app:shop/src/auth/session.ts@{{hash}}#L8-L14 [316e9ced]
+%9 committed interface:app:shop/src/auth/session.ts#User IS Interface @src:mod:app:shop/src/auth/session.ts@{{hash}}#L3-L6 [6c47d09c]
+%10 committed class:app:shop/src/billing/invoice.ts#Invoice IS Class @src:mod:app:shop/src/billing/invoice.ts@{{hash}}#L9-L24 [d9bd3a46]
+%11 committed interface:app:shop/src/billing/invoice.ts#LineItem IS Interface @src:mod:app:shop/src/billing/invoice.ts@{{hash}}#L3-L7 [fb086b48]
+%12 committed interface:app:shop/src/billing/payments.ts#Payment IS Interface @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L3-L7 [bc1237a8]
+%13 committed class:app:shop/src/billing/payments.ts#PaymentLedger IS Class @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L9-L22 [1335bdfd]
+%14 committed cap:app:shop/src/auth/password.ts#PasswordHash IS Capability @src:mod:app:shop/src/auth/password.ts@{{hash}}#L3-L6 [44517f2b]
+%15 committed mod:app:shop/src/auth/password.ts PROVIDES cap:app:shop/src/auth/password.ts#PasswordHash @src:mod:app:shop/src/auth/password.ts@{{hash}}#L3-L6 [f575070f]
+%16 committed cap:app:shop/src/auth/password.ts#hashPassword IS Capability @src:mod:app:shop/src/auth/password.ts@{{hash}}#L8-L12 [ab1171a7]
+%17 committed mod:app:shop/src/auth/password.ts PROVIDES cap:app:shop/src/auth/password.ts#hashPassword @src:mod:app:shop/src/auth/password.ts@{{hash}}#L8-L12 [cdfa365e]
+%18 committed cap:app:shop/src/auth/password.ts#verifyPassword IS Capability @src:mod:app:shop/src/auth/password.ts@{{hash}}#L14-L17 [77d59e72]
+%19 committed mod:app:shop/src/auth/password.ts PROVIDES cap:app:shop/src/auth/password.ts#verifyPassword @src:mod:app:shop/src/auth/password.ts@{{hash}}#L14-L17 [f2bc8bf3]
+%20 committed cap:app:shop/src/auth/session.ts#Session IS Capability @src:mod:app:shop/src/auth/session.ts@{{hash}}#L8-L14 [1be6fbba]
+%21 committed mod:app:shop/src/auth/session.ts PROVIDES cap:app:shop/src/auth/session.ts#Session @src:mod:app:shop/src/auth/session.ts@{{hash}}#L8-L14 [e1395f5d]
+%22 committed cap:app:shop/src/auth/session.ts#User IS Capability @src:mod:app:shop/src/auth/session.ts@{{hash}}#L3-L6 [a298515c]
+%23 committed mod:app:shop/src/auth/session.ts PROVIDES cap:app:shop/src/auth/session.ts#User @src:mod:app:shop/src/auth/session.ts@{{hash}}#L3-L6 [0c949d42]
+%24 committed cap:app:shop/src/auth/session.ts#login IS Capability @src:mod:app:shop/src/auth/session.ts@{{hash}}#L16-L21 [0f65533a]
+%25 committed mod:app:shop/src/auth/session.ts PROVIDES cap:app:shop/src/auth/session.ts#login @src:mod:app:shop/src/auth/session.ts@{{hash}}#L16-L21 [cdc2e9bc]
+%26 committed cap:app:shop/src/auth/token.ts#issueToken IS Capability @src:mod:app:shop/src/auth/token.ts@{{hash}}#L4-L8 [b05033cd]
+%27 committed mod:app:shop/src/auth/token.ts PROVIDES cap:app:shop/src/auth/token.ts#issueToken @src:mod:app:shop/src/auth/token.ts@{{hash}}#L4-L8 [d6ef8de6]
+%28 committed cap:app:shop/src/auth/token.ts#verifyToken IS Capability @src:mod:app:shop/src/auth/token.ts@{{hash}}#L10-L17 [db829597]
+%29 committed mod:app:shop/src/auth/token.ts PROVIDES cap:app:shop/src/auth/token.ts#verifyToken @src:mod:app:shop/src/auth/token.ts@{{hash}}#L10-L17 [0287d4bf]
+%30 committed cap:app:shop/src/billing/invoice.ts#Invoice IS Capability @src:mod:app:shop/src/billing/invoice.ts@{{hash}}#L9-L24 [41f67cc3]
+%31 committed mod:app:shop/src/billing/invoice.ts PROVIDES cap:app:shop/src/billing/invoice.ts#Invoice @src:mod:app:shop/src/billing/invoice.ts@{{hash}}#L9-L24 [11455aae]
+%32 committed cap:app:shop/src/billing/invoice.ts#LineItem IS Capability @src:mod:app:shop/src/billing/invoice.ts@{{hash}}#L3-L7 [92457924]
+%33 committed mod:app:shop/src/billing/invoice.ts PROVIDES cap:app:shop/src/billing/invoice.ts#LineItem @src:mod:app:shop/src/billing/invoice.ts@{{hash}}#L3-L7 [253e609d]
+%34 committed cap:app:shop/src/billing/payments.ts#Payment IS Capability @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L3-L7 [ba6fed08]
+%35 committed mod:app:shop/src/billing/payments.ts PROVIDES cap:app:shop/src/billing/payments.ts#Payment @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L3-L7 [e7067434]
+%36 committed cap:app:shop/src/billing/payments.ts#PaymentLedger IS Capability @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L9-L22 [f64bf7cd]
+%37 committed mod:app:shop/src/billing/payments.ts PROVIDES cap:app:shop/src/billing/payments.ts#PaymentLedger @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L9-L22 [95e42d56]
+%38 committed cap:app:shop/src/billing/tax.ts#taxFor IS Capability @src:mod:app:shop/src/billing/tax.ts@{{hash}}#L11-L13 [0596de90]
+%39 committed mod:app:shop/src/billing/tax.ts PROVIDES cap:app:shop/src/billing/tax.ts#taxFor @src:mod:app:shop/src/billing/tax.ts@{{hash}}#L11-L13 [4153e6ca]
+%40 committed cap:app:shop/src/billing/tax.ts#taxRate IS Capability @src:mod:app:shop/src/billing/tax.ts@{{hash}}#L7-L9 [d7692670]
+%41 committed mod:app:shop/src/billing/tax.ts PROVIDES cap:app:shop/src/billing/tax.ts#taxRate @src:mod:app:shop/src/billing/tax.ts@{{hash}}#L7-L9 [a0472a92]
+%42 committed mod:app:shop/src/auth/session.ts REQUIRES cap:app:shop/src/auth/password.ts#PasswordHash @src:mod:app:shop/src/auth/session.ts@{{hash}}#L5-L5 [912aa394]
+%43 committed mod:app:shop/src/auth/session.ts REQUIRES cap:app:shop/src/auth/password.ts#verifyPassword @src:mod:app:shop/src/auth/session.ts@{{hash}}#L17-L17 [e7beb63f]
+%44 committed mod:app:shop/src/auth/token.ts REQUIRES cap:app:shop/src/auth/session.ts#Session @src:mod:app:shop/src/auth/token.ts@{{hash}}#L4-L4 [cd5cb1b5]
+%45 committed mod:app:shop/src/billing/invoice.ts REQUIRES cap:app:shop/src/billing/tax.ts#taxFor @src:mod:app:shop/src/billing/invoice.ts@{{hash}}#L22-L22 [eac3f195]
+%46 committed mod:app:shop/src/billing/payments.ts REQUIRES cap:app:shop/src/billing/invoice.ts#Invoice @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L4-L4 [2abc597d]
 > :extract extractor:cluster app:shop
 extractor:cluster on app:shop@r1:
-%1 committed cluster:src/auth/token LIKELY IS Cluster [c795fa12]
-%2 committed cluster:src/auth/token LIKELY HAS cohesion: 0.89 [4c2215c7]
-%3 committed mod:src/auth/token LIKELY IN cluster:src/auth/token [fcfb51ab]
-%4 committed mod:src/auth/password LIKELY IN cluster:src/auth/token [c22e6483]
-%5 committed mod:src/auth/session LIKELY IN cluster:src/auth/token [6be61508]
-%6 committed cluster:src/billing/invoice LIKELY IS Cluster [037eef79]
-%7 committed cluster:src/billing/invoice LIKELY HAS cohesion: 0.87 [9278106b]
-%8 committed mod:src/billing/invoice LIKELY IN cluster:src/billing/invoice [130f2565]
-%9 committed mod:src/billing/payments LIKELY IN cluster:src/billing/invoice [204d4a77]
-%10 committed mod:src/billing/tax LIKELY IN cluster:src/billing/invoice [ba272907]
-%11 committed mod:src/auth/password LIKELY SIMILAR-TO mod:src/auth/session @score:0.86 [6054b59c]
-%12 committed mod:src/auth/password LIKELY SIMILAR-TO mod:src/auth/token @score:0.91 [3025479d]
-%13 committed mod:src/auth/session LIKELY SIMILAR-TO mod:src/auth/token @score:0.87 [4907b002]
-%14 committed mod:src/billing/invoice LIKELY SIMILAR-TO mod:src/billing/payments @score:0.89 [6158659b]
-%15 committed mod:src/billing/invoice LIKELY SIMILAR-TO mod:src/billing/tax @score:0.86 [4c17e89c]
-%16 committed mod:src/billing/payments LIKELY SIMILAR-TO mod:src/billing/tax @score:0.82 [fed429b6]
+%1 committed cluster:app:shop/src/auth/token.ts LIKELY IS Cluster [20f11ecb]
+%2 committed cluster:app:shop/src/auth/token.ts LIKELY HAS cohesion: 0.89 [bd2b9cf9]
+%3 committed mod:app:shop/src/auth/token.ts LIKELY IN cluster:app:shop/src/auth/token.ts [42941647]
+%4 committed mod:app:shop/src/auth/password.ts LIKELY IN cluster:app:shop/src/auth/token.ts [9eb6ecba]
+%5 committed mod:app:shop/src/auth/session.ts LIKELY IN cluster:app:shop/src/auth/token.ts [e49d502f]
+%6 committed cluster:app:shop/src/billing/invoice.ts LIKELY IS Cluster [1d275792]
+%7 committed cluster:app:shop/src/billing/invoice.ts LIKELY HAS cohesion: 0.87 [ffb6b8bc]
+%8 committed mod:app:shop/src/billing/invoice.ts LIKELY IN cluster:app:shop/src/billing/invoice.ts [742d8294]
+%9 committed mod:app:shop/src/billing/payments.ts LIKELY IN cluster:app:shop/src/billing/invoice.ts [d7feed2b]
+%10 committed mod:app:shop/src/billing/tax.ts LIKELY IN cluster:app:shop/src/billing/invoice.ts [248803e9]
+%11 committed mod:app:shop/src/auth/password.ts LIKELY SIMILAR-TO mod:app:shop/src/auth/session.ts @score:0.86 [e7f0c168]
+%12 committed mod:app:shop/src/auth/password.ts LIKELY SIMILAR-TO mod:app:shop/src/auth/token.ts @score:0.91 [96124f1b]
+%13 committed mod:app:shop/src/auth/session.ts LIKELY SIMILAR-TO mod:app:shop/src/auth/token.ts @score:0.87 [271965dc]
+%14 committed mod:app:shop/src/billing/invoice.ts LIKELY SIMILAR-TO mod:app:shop/src/billing/payments.ts @score:0.89 [da03be7d]
+%15 committed mod:app:shop/src/billing/invoice.ts LIKELY SIMILAR-TO mod:app:shop/src/billing/tax.ts @score:0.86 [ae54e1bf]
+%16 committed mod:app:shop/src/billing/payments.ts LIKELY SIMILAR-TO mod:app:shop/src/billing/tax.ts @score:0.82 [fbb87b3e]
 > :? ?m LIKELY IN ?k
 6 matches
-%1 ?k = cluster:src/auth/token, ?m = mod:src/auth/password  [c22e6483]
-%2 ?k = cluster:src/auth/token, ?m = mod:src/auth/session  [6be61508]
-%3 ?k = cluster:src/auth/token, ?m = mod:src/auth/token  [fcfb51ab]
-%4 ?k = cluster:src/billing/invoice, ?m = mod:src/billing/invoice  [130f2565]
-%5 ?k = cluster:src/billing/invoice, ?m = mod:src/billing/payments  [204d4a77]
-%6 ?k = cluster:src/billing/invoice, ?m = mod:src/billing/tax  [ba272907]
+%1 ?k = cluster:app:shop/src/auth/token.ts, ?m = mod:app:shop/src/auth/password.ts  [9eb6ecba]
+%2 ?k = cluster:app:shop/src/auth/token.ts, ?m = mod:app:shop/src/auth/session.ts  [e49d502f]
+%3 ?k = cluster:app:shop/src/auth/token.ts, ?m = mod:app:shop/src/auth/token.ts  [42941647]
+%4 ?k = cluster:app:shop/src/billing/invoice.ts, ?m = mod:app:shop/src/billing/invoice.ts  [742d8294]
+%5 ?k = cluster:app:shop/src/billing/invoice.ts, ?m = mod:app:shop/src/billing/payments.ts  [d7feed2b]
+%6 ?k = cluster:app:shop/src/billing/invoice.ts, ?m = mod:app:shop/src/billing/tax.ts  [248803e9]
 > :? ?k LIKELY HAS cohesion: ?c
 2 matches
-%1 ?c = 0.87, ?k = cluster:src/billing/invoice  [9278106b]
-%2 ?c = 0.89, ?k = cluster:src/auth/token  [4c2215c7]
+%1 ?c = 0.87, ?k = cluster:app:shop/src/billing/invoice.ts  [ffb6b8bc]
+%2 ?c = 0.89, ?k = cluster:app:shop/src/auth/token.ts  [bd2b9cf9]
 > :? ?a LIKELY SIMILAR-TO ?b
 6 matches
-%1 ?a = mod:src/auth/password, ?b = mod:src/auth/session  [6054b59c]
-%2 ?a = mod:src/auth/password, ?b = mod:src/auth/token  [3025479d]
-%3 ?a = mod:src/auth/session, ?b = mod:src/auth/token  [4907b002]
-%4 ?a = mod:src/billing/invoice, ?b = mod:src/billing/payments  [6158659b]
-%5 ?a = mod:src/billing/invoice, ?b = mod:src/billing/tax  [4c17e89c]
-%6 ?a = mod:src/billing/payments, ?b = mod:src/billing/tax  [fed429b6]
-> :get mod:src/billing/tax observed IN cluster:src/billing/invoice
+%1 ?a = mod:app:shop/src/auth/password.ts, ?b = mod:app:shop/src/auth/session.ts  [e7f0c168]
+%2 ?a = mod:app:shop/src/auth/password.ts, ?b = mod:app:shop/src/auth/token.ts  [96124f1b]
+%3 ?a = mod:app:shop/src/auth/session.ts, ?b = mod:app:shop/src/auth/token.ts  [271965dc]
+%4 ?a = mod:app:shop/src/billing/invoice.ts, ?b = mod:app:shop/src/billing/payments.ts  [da03be7d]
+%5 ?a = mod:app:shop/src/billing/invoice.ts, ?b = mod:app:shop/src/billing/tax.ts  [ae54e1bf]
+%6 ?a = mod:app:shop/src/billing/payments.ts, ?b = mod:app:shop/src/billing/tax.ts  [fbb87b3e]
+> :get mod:app:shop/src/billing/tax.ts observed IN cluster:app:shop/src/billing/invoice.ts
 (none)

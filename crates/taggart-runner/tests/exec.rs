@@ -4,13 +4,13 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use taggart_lawbuild::{build_sources, workspace_root, BuiltSource};
+use taggart_lawbuild::{sources_for_tests, workspace_root, BuiltSource};
 use taggart_runner::exec::{self, Revision, WireDelivery};
 use taggart_runner::{pack, scratch, Limits, Registry, Resolver, SourceKind, SourceRunner, WasiHost};
 
 fn sources() -> &'static [BuiltSource] {
     static BUILT: OnceLock<Vec<BuiltSource>> = OnceLock::new();
-    BUILT.get_or_init(|| build_sources().expect("building the test sources"))
+    BUILT.get_or_init(|| sources_for_tests().expect("building the test sources"))
 }
 
 fn wasi() -> Arc<WasiHost> {

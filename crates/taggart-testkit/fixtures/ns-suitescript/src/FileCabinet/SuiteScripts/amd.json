@@ -1,0 +1,6 @@
+{
+  "baseUrl": "/SuiteScripts",
+  "paths": {
+    "moment": "vendor/moment.min"
+  }
+}

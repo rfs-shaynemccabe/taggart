@@ -6,6 +6,12 @@ use taggart_testkit::{Harness, OWNER};
 
 use Modality::Observed;
 
+/// An extractor with no closed world; the harness never resolves its pin.
+const OTHER: &str = "extractor:other MUST IS Extractor
+  HAS implementation: `file://./extractors/other@sha256:3333333333333333333333333333333333333333333333333333333333333333`
+  HAS anchor: artifact
+  EMITS DEPENDS-ON";
+
 fn triple(s: &str, r: &str, o: &str) -> Triple {
     Triple { subject: s.into(), relation: r.into(), object: o.into() }
 }
@@ -50,6 +56,7 @@ fn absence_counts_only_on_the_current_revision() {
 #[test]
 fn only_closed_world_extractors_make_absences() {
     let mut h = payments();
+    h.declare(OTHER);
     h.install("dialect/other", "IS MUST ASSERTED-BY extractor:other @modality:observed");
     h.say(OWNER, "PaymentAdapter MUST IMPLEMENTS IPayment");
     let norm = h.id_of("PaymentAdapter MUST IMPLEMENTS IPayment");

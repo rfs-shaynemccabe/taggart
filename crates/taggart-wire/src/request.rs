@@ -360,6 +360,15 @@ pub enum Request {
         page: Page,
     },
     Head,
+    /// What writing each claim in `text` would get, as `principal` (else
+    /// the connection's), found without writing anything.
+    Check {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        principal: Option<String>,
+        #[serde(default)]
+        stamp: bool,
+    },
 }
 
 impl Request {
@@ -375,7 +384,7 @@ impl Request {
             Find { .. } | Get { .. } | About { .. } | Why { .. } | Query { .. } | Lookup { .. } | Rules { .. } | Laws
             | Warnings { .. } | Held { .. } | Blocked | ReviewQueue { .. } | Closure { .. } | Degraded | Calls { .. }
             | Sources | Root { .. } | ResolvePin { .. } | Log { .. } | Deliveries { .. } | Freshness { .. } | Stale { .. }
-            | Head => Class::Read,
+            | Head | Check { .. } => Class::Read,
         }
     }
 
@@ -462,5 +471,6 @@ pub fn examples() -> Vec<Request> {
         Request::Freshness { node: "n".into() },
         Request::Stale { page: Page::default() },
         Request::Head,
+        Request::Check { text: "mod:a MUST REQUIRES cap:x".into(), principal: Some("agent:eve".into()), stamp: false },
     ]
 }

@@ -5,7 +5,6 @@
 ; the JWT in $TAGGART_INFERENCE_TOKEN. (The script test points it at a
 ; stand-in that answers from the request alone.)
 :install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
-:install dialect/lsp sources/lsp.tg
 :install kernel/cluster ../../taggart-cluster-laws/kernel-cluster.tg
 :install kernel/generative ../../taggart-generative-laws/kernel-generative.tg
 :install dialect/summaries ../../taggart-testkit/fixtures/dialect-summaries.tg
@@ -21,6 +20,6 @@
 ; and that analyze findings are claim text.
 :jobs
 :stale
-:fresh Summary[mod:src/billing/tax]
-:fresh Domain[cluster:src/billing/invoice]
+:fresh Summary[mod:app:shop/src/billing/tax.ts]
+:fresh Domain[cluster:app:shop/src/billing/invoice.ts]
 :? ?m LIKELY USES ?p

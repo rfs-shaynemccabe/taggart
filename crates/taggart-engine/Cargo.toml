@@ -18,6 +18,11 @@ hex = "0.4"
 semver = "1"
 thiserror = "2"
 
+[build-dependencies]
+sha2 = "0.11"
+hex = "0.4"
+
 [dev-dependencies]
 taggart-lawbuild = { workspace = true }
 taggart-kernel = { workspace = true }
+tempfile = "3"

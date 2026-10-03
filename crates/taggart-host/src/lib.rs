@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde::de::DeserializeOwned;
@@ -269,6 +269,17 @@ impl Host {
     pub fn with_cache_dir(mut self, dir: impl Into<PathBuf>) -> Host {
         self.cache_dir = Some(dir.into());
         self
+    }
+
+    /// Where compiled code is cached on disk, if anywhere.
+    pub fn cache_dir(&self) -> Option<&Path> {
+        self.cache_dir.as_deref()
+    }
+
+    /// A hash of the wasmtime version and configuration that compiles and
+    /// runs laws: code compiled under one runs only under the same.
+    pub fn compatibility(&self) -> u64 {
+        self.compatibility
     }
 
     /// Verifies and compiles a law package pinned at `fingerprint` (hex sha256).

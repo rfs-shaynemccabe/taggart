@@ -142,6 +142,11 @@ fn a_real_extractor_commits_what_it_finds_and_survives_a_re_pin() {
     assert!(committed(&report), "{report:#?}");
     assert!(h.holds("mod:a", Observed, "PROVIDES", "cap:x"));
     let id = h.id_of("mod:a PROVIDES cap:x");
+    let before = s.status().into_iter().find(|st| st.name == "extractor:text").unwrap();
+    s.sync(&mut h.engine);
+    s.sync(&mut h.engine);
+    let after = s.status().into_iter().find(|st| st.name == "extractor:text").unwrap();
+    assert_eq!(after, before, "a sync with no new declaration restarts nothing");
 
     let wasi = built_source("claim-text-wasi");
     let out = h.install("dialect/text", &text_extractor("claim-text-wasi"));

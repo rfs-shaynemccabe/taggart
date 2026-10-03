@@ -1,58 +1,133 @@
 > :install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
-installed dialect/code: 46 of 46 claims committed
-warning: health: extractor:lsp is disabled: fetching failed: <root>/./extractors/lsp is not a directory
-warning: health: extractor:other is disabled: fetching failed: <root>/./extractors/other is not a directory
-> :install dialect/lsp sources/lsp.tg
-installed dialect/lsp: 1 of 1 claims committed
+installed dialect/code: 91 of 91 claims committed
 > :sources
 %1 extractor:lsp (extractor) file://target/sources/lsp-process@sha256:{{lsp-process}}
    verified {{lsp-process}} as process, idle
-%2 extractor:other (extractor) file://./extractors/other@sha256:{{hash}}
-   disabled: fetching failed: <root>/./extractors/other is not a directory
+%2 extractor:lsp-csharp (extractor) file://target/sources/lsp-csharp-process@sha256:{{lsp-csharp-process}}
+   verified {{lsp-csharp-process}} as process, idle
+%3 extractor:lsp-json (extractor) file://target/sources/lsp-json-process@sha256:{{lsp-json-process}}
+   verified {{lsp-json-process}} as process, idle
+%4 extractor:lsp-rust (extractor) file://target/sources/lsp-rust-process@sha256:{{lsp-rust-process}}
+   verified {{lsp-rust-process}} as process, idle
 > :snapshot app:shop ../../taggart-testkit/fixtures/ts-shop
 recorded app:shop@r1: a tree of 5 files
 > :extract extractor:lsp app:shop
 extractor:lsp on app:shop@r1:
-%1 committed mod:src/billing/index IS Module [14d92d3a]
-%2 committed mod:src/billing/ledger IS Module [eeb389b5]
-%3 committed mod:src/checkout/cart IS Module [9bafffd1]
-%4 committed mod:src/checkout/service IS Module [0b90f3b3]
-%5 committed interface:src/billing/ledger#Ledger IS Interface [19e9a372]
-%6 committed class:src/billing/ledger#MemoryLedger IS Class [bf149573]
-%7 committed class:src/checkout/cart#Cart IS Class [dcf7a92d]
-%8 committed class:src/checkout/service#Checkout IS Class [b77a7bed]
-%9 committed interface:src/checkout/service#PaymentService IS Interface [6dd7cbea]
-%10 committed cap:src/billing/ledger#Ledger IS Capability [b9dabc61]
-%11 committed mod:src/billing/ledger PROVIDES cap:src/billing/ledger#Ledger [1dcfd7a5]
-%12 committed cap:src/billing/ledger#MemoryLedger IS Capability [3e8b9e8f]
-%13 committed mod:src/billing/ledger PROVIDES cap:src/billing/ledger#MemoryLedger [95f02f03]
-%14 committed cap:src/billing/ledger#auditCount IS Capability [42d7316f]
-%15 committed mod:src/billing/ledger PROVIDES cap:src/billing/ledger#auditCount [048330de]
-%16 committed cap:src/checkout/cart#Cart IS Capability [7c29da73]
-%17 committed mod:src/checkout/cart PROVIDES cap:src/checkout/cart#Cart [c72c659d]
-%18 committed cap:src/checkout/service#Checkout IS Capability [62f9fb9e]
-%19 committed mod:src/checkout/service PROVIDES cap:src/checkout/service#Checkout [408aff3f]
-%20 committed cap:src/checkout/service#PaymentService IS Capability [f4222f07]
-%21 committed mod:src/checkout/service PROVIDES cap:src/checkout/service#PaymentService [7a8b22ab]
-%22 committed mod:src/checkout/service REQUIRES cap:src/billing/ledger#Ledger [3cc9daad]
-%23 committed mod:src/checkout/service REQUIRES cap:src/checkout/cart#Cart [2aacc60c]
-%24 committed class:src/billing/ledger#MemoryLedger IMPLEMENTS interface:src/billing/ledger#Ledger [f0c39d7b]
-%25 committed class:src/checkout/service#Checkout IMPLEMENTS interface:src/checkout/service#PaymentService [7585429b]
+%1 committed mod:app:shop/src/billing/index.ts IS Module @src:mod:app:shop/src/billing/index.ts@{{hash}}#L1-L1 [e70c60dd]
+%2 committed mod:app:shop/src/billing/ledger.ts IS Module @src:mod:app:shop/src/billing/ledger.ts@{{hash}}#L1-L17 [01fc030d]
+%3 committed mod:app:shop/src/checkout/cart.ts IS Module @src:mod:app:shop/src/checkout/cart.ts@{{hash}}#L1-L7 [d5ce6084]
+%4 committed mod:app:shop/src/checkout/service.ts IS Module @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L1-L14 [ac633cb5]
+%5 committed interface:app:shop/src/billing/ledger.ts#Ledger IS Interface @src:mod:app:shop/src/billing/ledger.ts@{{hash}}#L1-L3 [9cfb0df5]
+%6 committed class:app:shop/src/billing/ledger.ts#MemoryLedger IS Class @src:mod:app:shop/src/billing/ledger.ts@{{hash}}#L5-L11 [d0704c87]
+%7 committed class:app:shop/src/checkout/cart.ts#Cart IS Class @src:mod:app:shop/src/checkout/cart.ts@{{hash}}#L1-L7 [47c1de11]
+%8 committed class:app:shop/src/checkout/service.ts#Checkout IS Class @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L8-L14 [c0912139]
+%9 committed interface:app:shop/src/checkout/service.ts#PaymentService IS Interface @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L4-L6 [8ded11f4]
+%10 committed cap:app:shop/src/billing/ledger.ts#Ledger IS Capability @src:mod:app:shop/src/billing/ledger.ts@{{hash}}#L1-L3 [f3f29177]
+%11 committed mod:app:shop/src/billing/ledger.ts PROVIDES cap:app:shop/src/billing/ledger.ts#Ledger @src:mod:app:shop/src/billing/ledger.ts@{{hash}}#L1-L3 [454dce9a]
+%12 committed cap:app:shop/src/billing/ledger.ts#MemoryLedger IS Capability @src:mod:app:shop/src/billing/ledger.ts@{{hash}}#L5-L11 [413e1a05]
+%13 committed mod:app:shop/src/billing/ledger.ts PROVIDES cap:app:shop/src/billing/ledger.ts#MemoryLedger @src:mod:app:shop/src/billing/ledger.ts@{{hash}}#L5-L11 [5bb75370]
+%14 committed cap:app:shop/src/billing/ledger.ts#auditCount IS Capability @src:mod:app:shop/src/billing/ledger.ts@{{hash}}#L17-L17 [9a675f06]
+%15 committed mod:app:shop/src/billing/ledger.ts PROVIDES cap:app:shop/src/billing/ledger.ts#auditCount @src:mod:app:shop/src/billing/ledger.ts@{{hash}}#L17-L17 [a37906a5]
+%16 committed cap:app:shop/src/checkout/cart.ts#Cart IS Capability @src:mod:app:shop/src/checkout/cart.ts@{{hash}}#L1-L7 [8ee5f831]
+%17 committed mod:app:shop/src/checkout/cart.ts PROVIDES cap:app:shop/src/checkout/cart.ts#Cart @src:mod:app:shop/src/checkout/cart.ts@{{hash}}#L1-L7 [fc8f5818]
+%18 committed cap:app:shop/src/checkout/service.ts#Checkout IS Capability @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L8-L14 [cb8121ed]
+%19 committed mod:app:shop/src/checkout/service.ts PROVIDES cap:app:shop/src/checkout/service.ts#Checkout @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L8-L14 [e7db150a]
+%20 committed cap:app:shop/src/checkout/service.ts#PaymentService IS Capability @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L4-L6 [65c6a0e6]
+%21 committed mod:app:shop/src/checkout/service.ts PROVIDES cap:app:shop/src/checkout/service.ts#PaymentService @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L4-L6 [dc10b9a1]
+%22 committed mod:app:shop/src/checkout/service.ts REQUIRES cap:app:shop/src/billing/ledger.ts#Ledger @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L9-L9 [29a3e6cf]
+%23 committed mod:app:shop/src/checkout/service.ts REQUIRES cap:app:shop/src/checkout/cart.ts#Cart @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L5-L5 [afd1a1e0]
+%24 committed class:app:shop/src/billing/ledger.ts#MemoryLedger IMPLEMENTS interface:app:shop/src/billing/ledger.ts#Ledger @src:mod:app:shop/src/billing/ledger.ts@{{hash}}#L5-L11 [56bb65ba]
+%25 committed class:app:shop/src/checkout/service.ts#Checkout IMPLEMENTS interface:app:shop/src/checkout/service.ts#PaymentService @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L8-L14 [54a9403a]
 > :? ?a DEPENDS-ON ?b
 2 matches
-%1 ?a = mod:src/checkout/service, ?b = mod:src/billing/ledger  [e7a701e5]
-%2 ?a = mod:src/checkout/service, ?b = mod:src/checkout/cart  [9b073400]
-> :why mod:src/checkout/service DEPENDS-ON mod:src/billing/ledger
-mod:src/checkout/service DEPENDS-ON mod:src/billing/ledger [e7a701e5]
+%1 ?a = mod:app:shop/src/checkout/service.ts, ?b = mod:app:shop/src/billing/ledger.ts  [b3a24246]
+%2 ?a = mod:app:shop/src/checkout/service.ts, ?b = mod:app:shop/src/checkout/cart.ts  [d93dabbc]
+> :why mod:app:shop/src/checkout/service.ts DEPENDS-ON mod:app:shop/src/billing/ledger.ts
+mod:app:shop/src/checkout/service.ts DEPENDS-ON mod:app:shop/src/billing/ledger.ts [b3a24246]
 supports:
   derived via rule/satisfaction
-    because mod:src/checkout/service REQUIRES cap:src/billing/ledger#Ledger
-    because mod:src/billing/ledger PROVIDES cap:src/billing/ledger#Ledger
+    because mod:app:shop/src/checkout/service.ts REQUIRES cap:app:shop/src/billing/ledger.ts#Ledger @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L9-L9
+    because mod:app:shop/src/billing/ledger.ts PROVIDES cap:app:shop/src/billing/ledger.ts#Ledger @src:mod:app:shop/src/billing/ledger.ts@{{hash}}#L1-L3
   exists via law/existence
-    because mod:src/checkout/service IS Module
+    because mod:app:shop/src/checkout/service.ts IS Module @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L1-L14
   exists via law/existence
-    because mod:src/billing/ledger IS Module
+    because mod:app:shop/src/billing/ledger.ts IS Module @src:mod:app:shop/src/billing/ledger.ts@{{hash}}#L1-L17
 verdicts:
   passed: law/genesis, law/acyclic, law/admits, law/exists, law/type-check, law/continuity-norms, law/delegation, law/normative-write, law/lineage, law/review
 admitted by:
   @ {{kernel-laws}}: law/acyclic, law/admits, law/claim-key, law/continuity-norms, law/delegation, law/existence, law/exists, law/genesis, law/lineage, law/normative-write, law/review, law/type-check, law/valid-time
+> :snapshot app:rs ../../taggart-testkit/fixtures/rs-shop
+recorded app:rs@r1: a tree of 7 files
+> :extract extractor:lsp-rust app:rs
+extractor:lsp-rust on app:rs@r1:
+%1 committed mod:app:rs/crates/checkout/src/cart.rs IS Module @src:mod:app:rs/crates/checkout/src/cart.rs@{{hash}}#L1-L9 [fbd99c75]
+%2 committed mod:app:rs/crates/checkout/src/main.rs IS Module @src:mod:app:rs/crates/checkout/src/main.rs@{{hash}}#L1-L10 [ca9f0962]
+%3 committed mod:app:rs/crates/ledger/src/lib.rs IS Module @src:mod:app:rs/crates/ledger/src/lib.rs@{{hash}}#L1-L13 [67286392]
+%4 committed mod:app:rs/crates/ledger/src/memory.rs IS Module @src:mod:app:rs/crates/ledger/src/memory.rs@{{hash}}#L1-L11 [641d86c7]
+%5 committed class:app:rs/crates/checkout/src/cart.rs#Cart IS Class @src:mod:app:rs/crates/checkout/src/cart.rs@{{hash}}#L1-L3 [69b07642]
+%6 committed class:app:rs/crates/ledger/src/lib.rs#Entry IS Class @src:mod:app:rs/crates/ledger/src/lib.rs@{{hash}}#L7-L9 [d44dd5a9]
+%7 committed interface:app:rs/crates/ledger/src/lib.rs#Ledger IS Interface @src:mod:app:rs/crates/ledger/src/lib.rs@{{hash}}#L3-L5 [b2a496cf]
+%8 committed class:app:rs/crates/ledger/src/memory.rs#MemoryLedger IS Class @src:mod:app:rs/crates/ledger/src/memory.rs@{{hash}}#L3-L5 [26d5124e]
+%9 committed cap:app:rs/crates/checkout/src/cart.rs#Cart IS Capability @src:mod:app:rs/crates/checkout/src/cart.rs@{{hash}}#L1-L3 [0c2c4874]
+%10 committed mod:app:rs/crates/checkout/src/cart.rs PROVIDES cap:app:rs/crates/checkout/src/cart.rs#Cart @src:mod:app:rs/crates/checkout/src/cart.rs@{{hash}}#L1-L3 [f7c88e92]
+%11 committed cap:app:rs/crates/ledger/src/lib.rs#Entry IS Capability @src:mod:app:rs/crates/ledger/src/lib.rs@{{hash}}#L7-L9 [57ad89a7]
+%12 committed mod:app:rs/crates/ledger/src/lib.rs PROVIDES cap:app:rs/crates/ledger/src/lib.rs#Entry @src:mod:app:rs/crates/ledger/src/lib.rs@{{hash}}#L7-L9 [a077620e]
+%13 committed cap:app:rs/crates/ledger/src/lib.rs#Ledger IS Capability @src:mod:app:rs/crates/ledger/src/lib.rs@{{hash}}#L3-L5 [a2a10634]
+%14 committed mod:app:rs/crates/ledger/src/lib.rs PROVIDES cap:app:rs/crates/ledger/src/lib.rs#Ledger @src:mod:app:rs/crates/ledger/src/lib.rs@{{hash}}#L3-L5 [d3b9dde3]
+%15 committed cap:app:rs/crates/ledger/src/memory.rs#MemoryLedger IS Capability @src:mod:app:rs/crates/ledger/src/memory.rs@{{hash}}#L3-L5 [884dbca2]
+%16 committed mod:app:rs/crates/ledger/src/memory.rs PROVIDES cap:app:rs/crates/ledger/src/memory.rs#MemoryLedger @src:mod:app:rs/crates/ledger/src/memory.rs@{{hash}}#L3-L5 [727c5972]
+%17 committed mod:app:rs/crates/checkout/src/main.rs REQUIRES cap:app:rs/crates/checkout/src/cart.rs#Cart @src:mod:app:rs/crates/checkout/src/main.rs@{{hash}}#L8-L8 [0a2fe8f9]
+%18 committed mod:app:rs/crates/checkout/src/main.rs REQUIRES cap:app:rs/crates/ledger/src/lib.rs#Ledger @src:mod:app:rs/crates/checkout/src/main.rs@{{hash}}#L4-L4 [e7906d89]
+%19 committed mod:app:rs/crates/checkout/src/main.rs REQUIRES cap:app:rs/crates/ledger/src/memory.rs#MemoryLedger @src:mod:app:rs/crates/checkout/src/main.rs@{{hash}}#L3-L3 [6f127115]
+%20 committed mod:app:rs/crates/ledger/src/memory.rs REQUIRES cap:app:rs/crates/ledger/src/lib.rs#Entry @src:mod:app:rs/crates/ledger/src/memory.rs@{{hash}}#L1-L1 [38e47169]
+%21 committed mod:app:rs/crates/ledger/src/memory.rs REQUIRES cap:app:rs/crates/ledger/src/lib.rs#Ledger @src:mod:app:rs/crates/ledger/src/memory.rs@{{hash}}#L1-L1 [d3ae0593]
+%22 committed class:app:rs/crates/ledger/src/memory.rs#MemoryLedger IMPLEMENTS interface:app:rs/crates/ledger/src/lib.rs#Ledger @src:mod:app:rs/crates/ledger/src/memory.rs@{{hash}}#L7-L7 [4dc51a8a]
+> :? ?c IMPLEMENTS ?i
+3 matches
+%1 ?c = class:app:rs/crates/ledger/src/memory.rs#MemoryLedger, ?i = interface:app:rs/crates/ledger/src/lib.rs#Ledger  [4dc51a8a]
+%2 ?c = class:app:shop/src/billing/ledger.ts#MemoryLedger, ?i = interface:app:shop/src/billing/ledger.ts#Ledger  [56bb65ba]
+%3 ?c = class:app:shop/src/checkout/service.ts#Checkout, ?i = interface:app:shop/src/checkout/service.ts#PaymentService  [54a9403a]
+> :? mod:app:rs/crates/checkout/src/main.rs DEPENDS-ON ?b
+3 matches
+%1 ?b = mod:app:rs/crates/checkout/src/cart.rs  [77207d75]
+%2 ?b = mod:app:rs/crates/ledger/src/lib.rs  [63b90014]
+%3 ?b = mod:app:rs/crates/ledger/src/memory.rs  [e5f0c19a]
+> :snapshot app:mono ../../taggart-testkit/fixtures/json-mono
+recorded app:mono@r1: a tree of 8 files
+> :extract extractor:lsp-json app:mono
+extractor:lsp-json on app:mono@r1:
+%1 committed doc:app:mono/package.json IS Document @src:doc:app:mono/package.json@{{hash}}#L1-L8 [3ee689c8]
+%2 committed doc:app:mono/packages/core/package.json IS Document @src:doc:app:mono/packages/core/package.json@{{hash}}#L1-L4 [1c05bd4f]
+%3 committed doc:app:mono/packages/core/tsconfig.json IS Document @src:doc:app:mono/packages/core/tsconfig.json@{{hash}}#L1-L4 [b32188bd]
+%4 committed doc:app:mono/packages/web/package.json IS Document @src:doc:app:mono/packages/web/package.json@{{hash}}#L1-L9 [996eacf5]
+%5 committed doc:app:mono/packages/web/tsconfig.json IS Document @src:doc:app:mono/packages/web/tsconfig.json@{{hash}}#L1-L5 [91e8ea2b]
+%6 committed doc:app:mono/tsconfig.base.json IS Document @src:doc:app:mono/tsconfig.base.json@{{hash}}#L1-L6 [f96ad689]
+%7 committed doc:app:mono/tsconfig.json IS Document @src:doc:app:mono/tsconfig.json@{{hash}}#L1-L6 [e54c232d]
+%8 committed pkg:npm/mono IS Package @src:doc:app:mono/package.json@{{hash}}#L2-L2 [4daad4cb]
+%9 committed doc:app:mono/package.json PROVIDES pkg:npm/mono @src:doc:app:mono/package.json@{{hash}}#L2-L2 [e86fb34b]
+%10 committed pkg:npm/typescript IS Package @src:doc:app:mono/package.json@{{hash}}#L6-L6 [2d37bee8]
+%11 committed doc:app:mono/package.json REQUIRES pkg:npm/typescript @src:doc:app:mono/package.json@{{hash}}#L6-L6 [f18490cb]
+%12 committed pkg:npm/@mono/core IS Package @src:doc:app:mono/packages/core/package.json@{{hash}}#L2-L2 [0868da58]
+%13 committed doc:app:mono/packages/core/package.json PROVIDES pkg:npm/@mono/core @src:doc:app:mono/packages/core/package.json@{{hash}}#L2-L2 [44e7c14d]
+%14 committed pkg:npm/@mono/web IS Package @src:doc:app:mono/packages/web/package.json@{{hash}}#L3-L3 [c45cab1a]
+%15 committed doc:app:mono/packages/web/package.json PROVIDES pkg:npm/@mono/web @src:doc:app:mono/packages/web/package.json@{{hash}}#L3-L3 [46e42c63]
+%16 committed doc:app:mono/packages/web/package.json REQUIRES pkg:npm/@mono/core @src:doc:app:mono/packages/web/package.json@{{hash}}#L6-L6 [a08f85cc]
+%17 committed pkg:npm/left-pad IS Package @src:doc:app:mono/packages/web/package.json@{{hash}}#L7-L7 [0f91847f]
+%18 committed doc:app:mono/packages/web/package.json REQUIRES pkg:npm/left-pad @src:doc:app:mono/packages/web/package.json@{{hash}}#L7-L7 [260accf6]
+%19 committed doc:app:mono/packages/core/tsconfig.json LINKS-TO doc:app:mono/tsconfig.base.json @src:doc:app:mono/packages/core/tsconfig.json@{{hash}}#L2-L2 [564542c1]
+%20 committed doc:app:mono/packages/web/tsconfig.json LINKS-TO doc:app:mono/tsconfig.base.json @src:doc:app:mono/packages/web/tsconfig.json@{{hash}}#L2-L2 [490566c4]
+%21 committed doc:app:mono/packages/web/tsconfig.json LINKS-TO doc:app:mono/packages/core/tsconfig.json @src:doc:app:mono/packages/web/tsconfig.json@{{hash}}#L4-L4 [df5aba03]
+%22 committed doc:app:mono/tsconfig.json LINKS-TO doc:app:mono/tsconfig.base.json @src:doc:app:mono/tsconfig.json@{{hash}}#L3-L3 [56284ff9]
+%23 committed doc:app:mono/tsconfig.json LINKS-TO doc:app:mono/packages/core/tsconfig.json @src:doc:app:mono/tsconfig.json@{{hash}}#L5-L5 [bc8b5b2e]
+%24 committed doc:app:mono/tsconfig.json LINKS-TO doc:app:mono/packages/web/tsconfig.json @src:doc:app:mono/tsconfig.json@{{hash}}#L5-L5 [ab08667d]
+> :? ?a DEPENDS-ON doc:app:mono/packages/core/package.json
+1 match
+%1 ?a = doc:app:mono/packages/web/package.json  [e9992e62]
+> :? ?a LINKS-TO ?b
+6 matches
+%1 ?a = doc:app:mono/packages/core/tsconfig.json, ?b = doc:app:mono/tsconfig.base.json  [564542c1]
+%2 ?a = doc:app:mono/packages/web/tsconfig.json, ?b = doc:app:mono/packages/core/tsconfig.json  [df5aba03]
+%3 ?a = doc:app:mono/packages/web/tsconfig.json, ?b = doc:app:mono/tsconfig.base.json  [490566c4]
+%4 ?a = doc:app:mono/tsconfig.json, ?b = doc:app:mono/packages/core/tsconfig.json  [bc8b5b2e]
+%5 ?a = doc:app:mono/tsconfig.json, ?b = doc:app:mono/packages/web/tsconfig.json  [ab08667d]
+%6 ?a = doc:app:mono/tsconfig.json, ?b = doc:app:mono/tsconfig.base.json  [56284ff9]

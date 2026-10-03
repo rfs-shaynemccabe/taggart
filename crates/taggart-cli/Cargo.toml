@@ -16,7 +16,7 @@ path = "src/taggartd.rs"
 
 [dependencies]
 taggart-model = { workspace = true }
-taggart-syntax = { workspace = true }
+taggart-syntax = { workspace = true, features = ["session"] }
 taggart-kernel = { workspace = true }
 taggart-runner = { workspace = true }
 taggart-wire = { workspace = true }

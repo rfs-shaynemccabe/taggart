@@ -10,6 +10,11 @@ publish.workspace = true
 default = ["diagnostics"]
 # miette reports for editors and CLIs; law packages build without it.
 diagnostics = ["dep:miette", "dep:thiserror"]
+# REPL scripts (.tgr): block splitting and the command table, for the REPL
+# and the language server.
+session = []
+# Tokens, term spans and a recovering parse, for the language server.
+editor = ["session"]
 
 [dependencies]
 taggart-model.workspace = true

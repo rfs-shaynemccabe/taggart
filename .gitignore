@@ -18,6 +18,11 @@
 node_modules/
 npm-debug.log*
 
+# Built by `cargo xtask vscode`
+/editors/vscode/out
+/editors/vscode/server
+*.vsix
+
 # Local stores, logs, profiling
 *.sqlite
 *.sqlite-journal

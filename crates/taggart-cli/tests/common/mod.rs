@@ -14,14 +14,13 @@ pub fn examples() -> PathBuf {
 }
 
 /// Builds and publishes every law package and source once, before the
-/// first REPL starts; each then boots `--prebuilt` on the result. Returns
-/// `(fingerprint, placeholder)` for each.
+/// first REPL starts, unless `cargo xtask test` already has; each then
+/// boots `--prebuilt` on the result. Returns `(fingerprint, placeholder)`
+/// for each.
 pub fn fingerprints() -> &'static [(String, String)] {
     static FPS: OnceLock<Vec<(String, String)>> = OnceLock::new();
     FPS.get_or_init(|| {
-        let laws = taggart_lawbuild::build_all().expect("building law packages");
-        let sources = taggart_lawbuild::build_sources().expect("building sources");
-        taggart_lawbuild::publish_laws(&laws).expect("publishing laws");
+        let (laws, sources) = taggart_lawbuild::built_for_tests().expect("building the laws and sources");
         laws.into_iter()
             .map(|b| (b.fingerprint, b.name))
             .chain(sources.into_iter().map(|s| (s.fingerprint, s.name)))

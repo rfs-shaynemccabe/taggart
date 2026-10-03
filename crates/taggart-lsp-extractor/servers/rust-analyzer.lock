@@ -1,0 +1,9 @@
+# rust-analyzer, release 2026-09-28: one asset per platform, as
+# `rust-analyzer-<target triple>` and its archive extension. extractor:lsp-rust
+# bundles the one for the build's platform.
+rust-analyzer-aarch64-apple-darwin.gz 54ec873d8996e2c127d758bf45d4eacb6d3371dae4f6f6d5d3f05cedbae5fd59 https://github.com/rust-lang/rust-analyzer/releases/download/2026-09-28/rust-analyzer-aarch64-apple-darwin.gz
+rust-analyzer-x86_64-apple-darwin.gz d032c0eb75e4597cc8ffc35ea4cdbd9eecc8341936b6edac6749e679fc3f0682 https://github.com/rust-lang/rust-analyzer/releases/download/2026-09-28/rust-analyzer-x86_64-apple-darwin.gz
+rust-analyzer-aarch64-unknown-linux-gnu.gz 03bad9c3dabb0f07a2678d5f9f8f1575a3742ea141506e14b3a26b42a1f896f3 https://github.com/rust-lang/rust-analyzer/releases/download/2026-09-28/rust-analyzer-aarch64-unknown-linux-gnu.gz
+rust-analyzer-x86_64-unknown-linux-gnu.gz 23f711d86b5f826e22886f01d7355dc01e0f4c1357dafa29710a95b903b48c85 https://github.com/rust-lang/rust-analyzer/releases/download/2026-09-28/rust-analyzer-x86_64-unknown-linux-gnu.gz
+rust-analyzer-x86_64-pc-windows-msvc.zip ad78fb368525404c6ac09c4bba33e90797902ce1f5a17db0925c695cae096ccc https://github.com/rust-lang/rust-analyzer/releases/download/2026-09-28/rust-analyzer-x86_64-pc-windows-msvc.zip
+rust-analyzer-aarch64-pc-windows-msvc.zip f63c7fc9a00a7e863b21b5e0b77cda7ff61aaa9f6f83b0affa5bbb525be7c43c https://github.com/rust-lang/rust-analyzer/releases/download/2026-09-28/rust-analyzer-aarch64-pc-windows-msvc.zip

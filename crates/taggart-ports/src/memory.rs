@@ -161,6 +161,7 @@ pub struct MemoryFacts {
     claims: HashMap<ClaimId, StoredClaim>,
     order: Vec<ClaimId>,
     by_relation: HashMap<String, Vec<ClaimId>>,
+    by_subject: HashMap<String, Vec<ClaimId>>,
     by_node: HashMap<String, Vec<ClaimId>>,
     by_label: HashMap<String, BTreeSet<ClaimId>>,
     series: HashMap<ClaimId, Vec<Assertion>>,
@@ -169,6 +170,7 @@ pub struct MemoryFacts {
     by_claim: HashMap<ClaimId, BTreeSet<SupportId>>,
     by_premise: HashMap<ClaimId, BTreeSet<SupportId>>,
     next_support: u64,
+    generation: Generation,
 }
 
 impl MemoryFacts {
@@ -179,6 +181,7 @@ impl MemoryFacts {
 
 impl FactPort for MemoryFacts {
     fn upsert_claim(&mut self, id: &ClaimId, key: &ClaimKey, claim: &Claim, seq: Seq) -> bool {
+        self.generation.bump();
         if let Some(label) = &claim.label {
             self.by_label.entry(label.clone()).or_default().insert(id.clone());
         }
@@ -197,6 +200,7 @@ impl FactPort for MemoryFacts {
         );
         self.order.push(id.clone());
         self.by_relation.entry(key.relation.clone()).or_default().push(id.clone());
+        self.by_subject.entry(key.subject.clone()).or_default().push(id.clone());
         self.by_node.entry(key.subject.clone()).or_default().push(id.clone());
         if let KeyObject::Node(object) = &key.object {
             if object != &key.subject {
@@ -216,6 +220,10 @@ impl FactPort for MemoryFacts {
 
     fn with_relation(&self, relation: &str) -> Vec<ClaimId> {
         self.by_relation.get(relation).cloned().unwrap_or_default()
+    }
+
+    fn with_subject(&self, node: &str) -> Vec<ClaimId> {
+        self.by_subject.get(node).cloned().unwrap_or_default()
     }
 
     fn about(&self, node: &str) -> Vec<ClaimId> {
@@ -287,6 +295,10 @@ impl FactPort for MemoryFacts {
     fn supports_via(&self, kind: SupportKind, via: &str) -> Vec<Support> {
         self.supports.values().filter(|s| s.kind == kind && s.via == via).cloned().collect()
     }
+
+    fn generation(&self) -> u64 {
+        self.generation.get()
+    }
 }
 
 #[derive(Default, Clone)]
@@ -321,6 +333,7 @@ impl StatePort for MemoryState {
 pub struct MemoryProjection {
     intervals: BTreeMap<ClaimId, Vec<(Seq, Option<Seq>)>>,
     continuity: HashMap<ClaimId, ClaimId>,
+    generation: Generation,
 }
 
 impl ProjectionPort for MemoryProjection {
@@ -329,6 +342,7 @@ impl ProjectionPort for MemoryProjection {
             return Err(PortError::AlreadyLive(id.clone()));
         }
         self.intervals.entry(id.clone()).or_default().push((seq, None));
+        self.generation.bump();
         Ok(())
     }
 
@@ -336,6 +350,7 @@ impl ProjectionPort for MemoryProjection {
         match self.intervals.get_mut(id).and_then(|v| v.last_mut()) {
             Some(last) if last.1.is_none() => {
                 last.1 = Some(seq);
+                self.generation.bump();
                 Ok(())
             }
             _ => Err(PortError::NotLive(id.clone())),
@@ -362,6 +377,7 @@ impl ProjectionPort for MemoryProjection {
 
     fn set_continuity(&mut self, old: &ClaimId, new: &ClaimId) {
         self.continuity.insert(old.clone(), new.clone());
+        self.generation.bump();
     }
 
     fn current_id(&self, id: &ClaimId) -> ClaimId {
@@ -374,6 +390,10 @@ impl ProjectionPort for MemoryProjection {
             current = next.clone();
         }
         current
+    }
+
+    fn generation(&self) -> u64 {
+        self.generation.get()
     }
 }
 

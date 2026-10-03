@@ -1,0 +1,88 @@
+>; A session: commands, claim text, and a braced block.
+#^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ source.taggart.session comment.line.semicolon.taggart
+>:install dialect/code ../dialect-code.tg
+#^^^^^^^^ source.taggart.session keyword.control.command.taggart
+#        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ source.taggart.session
+>cap:x MUST IS Capability
+#^^^ source.taggart.session entity.name.namespace.taggart
+#   ^ source.taggart.session punctuation.separator.namespace.taggart
+#    ^^ source.taggart.session
+#      ^^^^ source.taggart.session keyword.control.modality.taggart
+#          ^ source.taggart.session
+#           ^^ source.taggart.session entity.name.function.verb.taggart
+#             ^^^^^^^^^^^^ source.taggart.session
+>
+>:observe mod:a
+#^^^^^^^^ source.taggart.session keyword.control.command.taggart
+#        ^ source.taggart.session
+#         ^^^ source.taggart.session entity.name.namespace.taggart
+#            ^ source.taggart.session punctuation.separator.namespace.taggart
+#             ^ source.taggart.session
+>  mod:a IS Module
+#^^ source.taggart.session
+#  ^^^ source.taggart.session entity.name.namespace.taggart
+#     ^ source.taggart.session punctuation.separator.namespace.taggart
+#      ^^ source.taggart.session
+#        ^^ source.taggart.session entity.name.function.verb.taggart
+#          ^^^^^^^^ source.taggart.session
+>  mod:a REQUIRES cap:x
+#^^ source.taggart.session
+#  ^^^ source.taggart.session entity.name.namespace.taggart
+#     ^ source.taggart.session punctuation.separator.namespace.taggart
+#      ^^ source.taggart.session
+#        ^^^^^^^^ source.taggart.session entity.name.function.verb.taggart
+#                ^ source.taggart.session
+#                 ^^^ source.taggart.session entity.name.namespace.taggart
+#                    ^ source.taggart.session punctuation.separator.namespace.taggart
+#                     ^^ source.taggart.session
+>
+>:find mod:a DEPENDS-ON ?b
+#^^^^^ source.taggart.session keyword.control.command.taggart
+#     ^ source.taggart.session
+#      ^^^ source.taggart.session entity.name.namespace.taggart
+#         ^ source.taggart.session punctuation.separator.namespace.taggart
+#          ^^ source.taggart.session
+#            ^^^^^^^^^^ source.taggart.session entity.name.function.verb.taggart
+#                      ^ source.taggart.session
+#                       ^^ source.taggart.session variable.other.var.taggart
+>:why %1
+#^^^^ source.taggart.session keyword.control.command.taggart
+#    ^ source.taggart.session
+#     ^^ source.taggart.session variable.other.row.taggart
+>:as agent:eve
+#^^^ source.taggart.session keyword.control.command.taggart
+#   ^ source.taggart.session
+#    ^^^^^ source.taggart.session entity.name.namespace.taggart
+#         ^ source.taggart.session punctuation.separator.namespace.taggart
+#          ^^^ source.taggart.session
+>:{
+#^^ source.taggart.session meta.block.braced.taggart punctuation.section.block.begin.taggart
+>mod:a MUST REQUIRES cap:y
+#^^^ source.taggart.session meta.block.braced.taggart entity.name.namespace.taggart
+#   ^ source.taggart.session meta.block.braced.taggart punctuation.separator.namespace.taggart
+#    ^^ source.taggart.session meta.block.braced.taggart
+#      ^^^^ source.taggart.session meta.block.braced.taggart keyword.control.modality.taggart
+#          ^ source.taggart.session meta.block.braced.taggart
+#           ^^^^^^^^ source.taggart.session meta.block.braced.taggart entity.name.function.verb.taggart
+#                   ^ source.taggart.session meta.block.braced.taggart
+#                    ^^^ source.taggart.session meta.block.braced.taggart entity.name.namespace.taggart
+#                       ^ source.taggart.session meta.block.braced.taggart punctuation.separator.namespace.taggart
+#                        ^^ source.taggart.session meta.block.braced.taggart
+>mod:b MUST REQUIRES cap:y
+#^^^ source.taggart.session meta.block.braced.taggart entity.name.namespace.taggart
+#   ^ source.taggart.session meta.block.braced.taggart punctuation.separator.namespace.taggart
+#    ^^ source.taggart.session meta.block.braced.taggart
+#      ^^^^ source.taggart.session meta.block.braced.taggart keyword.control.modality.taggart
+#          ^ source.taggart.session meta.block.braced.taggart
+#           ^^^^^^^^ source.taggart.session meta.block.braced.taggart entity.name.function.verb.taggart
+#                   ^ source.taggart.session meta.block.braced.taggart
+#                    ^^^ source.taggart.session meta.block.braced.taggart entity.name.namespace.taggart
+#                       ^ source.taggart.session meta.block.braced.taggart punctuation.separator.namespace.taggart
+#                        ^^ source.taggart.session meta.block.braced.taggart
+>:}
+#^^ source.taggart.session meta.block.braced.taggart punctuation.section.block.end.taggart
+>:q
+#^^ source.taggart.session keyword.control.command.taggart
+>:frobnicate
+#^^^^^^^^^^^ source.taggart.session invalid.illegal.command.taggart
+>

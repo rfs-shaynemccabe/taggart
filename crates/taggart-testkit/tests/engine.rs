@@ -1,5 +1,6 @@
 //! Engine core: bootstrap, genesis, installs, the admit pipeline, and blocking.
 
+use taggart_testkit::taggart_engine::SourceKind;
 use taggart_testkit::taggart_model::{Modality, Write};
 use taggart_testkit::taggart_ports::{LogPort, ProjectionPort};
 use taggart_testkit::{claim, Harness, OWNER};
@@ -195,4 +196,45 @@ fn a_zero_confidence_write_is_a_retraction() {
     assert!(out.is_committed(), "{out:?}");
     assert!(!h.engine.is_live(&norm));
     assert!(!h.engine.is_live(&violation[0].id), "the norm's verdicts are withdrawn");
+}
+
+#[test]
+fn types_follow_the_store() {
+    let mut h = Harness::code();
+    let is_producer = |h: &Harness| h.engine.sources().iter().any(|s| s.name == "producer:x" && s.kind == SourceKind::Producer);
+    assert!(h.engine.types("producer:x").is_empty());
+    h.declare("Notifier MUST IS Type\nproducer:x MUST IS Notifier");
+    let types = h.engine.types("producer:x");
+    assert!(types.iter().any(|t| t == "Notifier") && !types.iter().any(|t| t == "Producer"), "{types:?}");
+    assert!(!is_producer(&h));
+
+    h.declare("Notifier MUST EXTENDS Producer");
+    let types = h.engine.types("producer:x");
+    assert!(types.iter().any(|t| t == "Producer"), "a new supertype is seen: {types:?}");
+    assert!(is_producer(&h), "{:#?}", h.engine.sources());
+
+    let out = h.say_one(OWNER, "producer:x MUST IS Notifier @ 0%");
+    assert!(out.is_committed(), "{out:?}");
+    assert!(h.engine.types("producer:x").is_empty(), "a retracted type is gone");
+    assert!(!is_producer(&h));
+}
+
+#[test]
+fn relation_info_follows_the_store() {
+    let mut h = Harness::code();
+    assert_eq!(h.engine.relation_info("X-REL"), None);
+    h.declare("X-REL MUST IS Relation");
+    let info = h.engine.relation_info("X-REL").expect("declared");
+    assert!(info.declared && !info.functional && !info.deprecated, "{info:?}");
+
+    h.declare("X-REL MUST HAS property: functional");
+    assert!(h.engine.relation_info("X-REL").is_some_and(|i| i.functional), "a new property is seen");
+
+    let out = h.install("dialect/next", "dialect/next MUST IS Dialect\ndialect/next MUST DEPRECATES X-REL");
+    assert!(out.iter().all(|o| o.is_committed()), "{out:#?}");
+    assert!(h.engine.relation_info("X-REL").is_some_and(|i| i.deprecated), "a deprecation is seen");
+
+    let out = h.say_one(OWNER, "X-REL MUST HAS property: functional @ 0%");
+    assert!(out.is_committed(), "{out:?}");
+    assert!(h.engine.relation_info("X-REL").is_some_and(|i| !i.functional), "a retracted property is gone");
 }

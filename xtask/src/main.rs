@@ -20,11 +20,22 @@
 //! - `gen-tree-sitter [--no-test]`: emit tree-sitter grammars from the pest
 //!   grammars, write the shared golden corpus as tree-sitter tests, then run
 //!   `tree-sitter generate` and `tree-sitter test`.
+//! - `gen-textmate [--check]`: write the VS Code extension's TextMate
+//!   grammars (`editors/vscode/syntaxes/`) from the pest grammars and the
+//!   suite and session vocabularies; with `--check`, fail if they are stale.
+//! - `vscode`: build `taggart-ls` in release, bundle it into the extension,
+//!   and package the extension as a `.vsix` (this needs `npm`).
 //! - `bless`: rewrite the golden parse trees from the pest parsers.
-//! - `test [--sqlite]`: all of the above checks, then `cargo test` for the
-//!   workspace. With `--sqlite`, the testkit's tests instead, with every
-//!   harness on the SQLite backend.
+//! - `test [--sqlite]`: all of the above checks, then the testkit's `attest`
+//!   test, which runs every root law's conformance suite and records the
+//!   passes in `target/law-cache`, then `cargo test` for the workspace, whose
+//!   boots take those passes. Both runs set `TAGGART_PREBUILT`, so a test
+//!   that boots a daemon takes the laws and sources built above rather than
+//!   building them again. With `--sqlite`, the testkit's tests instead of the
+//!   workspace's, with every harness on the SQLite backend.
 
+mod pest_tokens;
+mod textmate;
 mod treesitter;
 
 use std::fs;
@@ -33,28 +44,51 @@ use std::process::Command;
 
 use anyhow::{bail, Context, Result};
 
+/// The test in `taggart-testkit/tests/attest.rs` that runs every root law's
+/// suite and records the passes; `test` runs it first, and not again.
+const ATTEST: &str = "every_root_law_passes_its_suite";
+
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = |f: &str| args.iter().any(|a| a == f);
     match args.first().map(String::as_str) {
         Some("build-laws") => build_laws(),
         Some("gen-tree-sitter") => gen_tree_sitter(!flag("--no-test")),
+        Some("gen-textmate") => textmate::generate(&syntaxes(), flag("--check")),
+        Some("vscode") => vscode(),
         Some("bless") => bless(),
         Some("test") => {
             build_laws()?;
             gen_tree_sitter(true)?;
-            let mut test = Command::new(env!("CARGO"));
+            textmate::generate(&syntaxes(), true)?;
+            grammar_snapshots(false)?;
+            let mut packages: Vec<&str> = Vec::new();
             if flag("--sqlite") {
-                test.args(["test", "-p", "taggart-testkit", "--features", "taggart-testkit/sqlite"]);
+                packages.extend(["-p", "taggart-testkit", "--features", "taggart-testkit/sqlite"]);
             } else {
-                test.args(["test", "--workspace"]);
+                packages.push("--workspace");
                 for (_, krate, _) in taggart_lawbuild::PACKAGES {
-                    test.args(["--exclude", krate]);
+                    packages.extend(["--exclude", krate]);
                 }
             }
-            run(test.current_dir(root()))
+            let test = |args: &[&str]| {
+                let mut cmd = Command::new(env!("CARGO"));
+                cmd.arg("test").args(&packages).args(args);
+                cmd.env(taggart_lawbuild::PREBUILT_ENV, "1").current_dir(root());
+                cmd
+            };
+            // One build for both runs, so the passes are recorded by the build
+            // that takes them, and the attest binary is the only one started.
+            let attest = test_executable(test(&["--no-run", "--message-format=json-render-diagnostics"]), "attest")?;
+            run(Command::new(attest)
+                .args(["--exact", ATTEST])
+                .env(taggart_lawbuild::PREBUILT_ENV, "1")
+                .current_dir(root().join("crates/taggart-testkit")))?;
+            run(&mut test(&["--", "--skip", ATTEST]))
         }
-        _ => bail!("usage: cargo xtask <build-laws | gen-tree-sitter [--no-test] | bless | test [--sqlite]>"),
+        _ => bail!(
+            "usage: cargo xtask <build-laws | gen-tree-sitter [--no-test] | gen-textmate [--check] | vscode | bless | test [--sqlite]>"
+        ),
     }
 }
 
@@ -96,8 +130,45 @@ fn build_laws() -> Result<()> {
     Ok(())
 }
 
+fn syntaxes() -> PathBuf {
+    root().join("editors/vscode/syntaxes")
+}
+
+/// Builds `taggart-ls` in release, copies it into the extension's `server/`,
+/// and packages the extension with vsce.
+fn vscode() -> Result<()> {
+    let ext = root().join("editors/vscode");
+    textmate::generate(&syntaxes(), false)?;
+    run(Command::new(env!("CARGO")).args(["build", "--release", "-p", "taggart-ls"]).current_dir(root()))?;
+    let server = ext.join("server");
+    fs::create_dir_all(&server)?;
+    let bin = format!("taggart-ls{}", std::env::consts::EXE_SUFFIX);
+    fs::copy(root().join("target/release").join(&bin), server.join(&bin))?;
+    run(Command::new("npm").arg("ci").current_dir(&ext))?;
+    run(Command::new("npm").args(["run", "compile"]).current_dir(&ext))?;
+    run(Command::new("npx").args(["--no-install", "vsce", "package", "--skip-license", "--out", "taggart.vsix"]).current_dir(&ext))?;
+    println!("packaged {}", ext.join("taggart.vsix").display());
+    Ok(())
+}
+
 pub fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
+}
+
+/// Runs `build`, a `cargo test --no-run` with JSON messages, and returns the
+/// executable of its integration test `name`.
+fn test_executable(mut build: Command, name: &str) -> Result<PathBuf> {
+    let out = build.stderr(std::process::Stdio::inherit()).output().with_context(|| format!("running {build:?}"))?;
+    if !out.status.success() {
+        bail!("{build:?} failed with {}", out.status);
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|m| m["reason"] == "compiler-artifact" && m["target"]["name"] == name)
+        .filter(|m| m["target"]["kind"].as_array().is_some_and(|k| k.iter().any(|k| k == "test")))
+        .find_map(|m| m["executable"].as_str().map(PathBuf::from))
+        .with_context(|| format!("{build:?} built no test `{name}`"))
 }
 
 pub fn run(cmd: &mut Command) -> Result<()> {
@@ -221,5 +292,25 @@ fn bless() -> Result<()> {
     run(Command::new(env!("CARGO"))
         .args(["test", "-p", "taggart-syntax", "--test", "corpus"])
         .env("TAGGART_BLESS", "1")
-        .current_dir(root()))
+        .current_dir(root()))?;
+    run(Command::new(env!("CARGO"))
+        .args(["test", "-p", "taggart-ls", "--test", "golden"])
+        .env("TAGGART_BLESS", "1")
+        .current_dir(root()))?;
+    grammar_snapshots(true)
+}
+
+/// The extension's TextMate snapshot tests, when its node modules are installed.
+fn grammar_snapshots(update: bool) -> Result<()> {
+    let ext = root().join("editors/vscode");
+    if !ext.join("node_modules").exists() {
+        println!("editors/vscode: node_modules missing, grammar snapshots skipped (npm ci there to run them)");
+        return Ok(());
+    }
+    let mut snap = Command::new("npx");
+    snap.args(["--no-install", "vscode-tmgrammar-snap", "test/fixtures/*.{tg,tgr,suite}"]);
+    if update {
+        snap.arg("--updateSnapshot");
+    }
+    run(snap.current_dir(&ext))
 }

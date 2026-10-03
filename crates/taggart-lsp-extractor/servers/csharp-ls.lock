@@ -1,0 +1,3 @@
+# csharp-ls 0.28.0, the NuGet package: extractor:lsp-csharp bundles its
+# tools/<tfm>/any/ and runs it on the host's dotnet.
+csharp-ls.0.28.0.nupkg 8f815e4f22674106a8244beba07e4b4b062e31528e404aa8489312effb8c0e0c https://api.nuget.org/v3-flatcontainer/csharp-ls/0.28.0/csharp-ls.0.28.0.nupkg

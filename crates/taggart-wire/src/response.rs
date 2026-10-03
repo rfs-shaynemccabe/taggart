@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use taggart_model::io::{Belief, Projection, RevPoint};
 use taggart_model::query::FreshnessInfo;
-use taggart_model::{Claim, ClaimId, Modality, Term, Verdict, Write};
+use taggart_model::{Claim, ClaimId, Modality, Span, Term, Verdict, Write};
 
 use crate::error::Error;
 use crate::request::{Class, Content};
@@ -99,6 +99,16 @@ pub enum Reply {
     Freshness { freshness: FreshnessInfo, contract: Option<Contract> },
     Stale(Paged<FreshnessInfo>),
     Head { seq: u64 },
+    Checked(Vec<Checked>),
+}
+
+/// What writing one claim would get, found without writing it. The
+/// outcome's `proposal` is 0, and its `claim` is what would commit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Checked {
+    /// Where the claim is in the text checked.
+    pub span: Span,
+    pub outcome: Outcome,
 }
 
 /// How the daemon was booted, from `taggartd`'s flags.
@@ -570,6 +580,7 @@ pub fn examples() -> Vec<Response> {
         Reply::Freshness { freshness: FreshnessInfo::default(), contract: None },
         Reply::Stale(Paged::all(vec![FreshnessInfo::default()])),
         Reply::Head { seq: 5 },
+        Reply::Checked(vec![Checked { span: Span { start: 0, end: 25, line: 1, col: 1 }, outcome: outcome.clone() }]),
     ];
     let mut out: Vec<Response> = replies.into_iter().enumerate().map(|(i, r)| Response::ok(i as u64, r)).collect();
     out[2].notes = vec![Note { kind: NoteKind::Warning, text: "w".into() }, Note { kind: NoteKind::Echo, text: "e".into() }];

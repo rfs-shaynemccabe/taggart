@@ -1,7 +1,7 @@
 ; Extractors and producers run as the artifacts they pin: a `file://`
 ; specifier resolves against --root, and the directory's canonical pack
-; must hash to the pinned sha256. dialect/code's own extractors pin
-; directories that do not exist, so they are disabled.
+; must hash to the pinned sha256. dialect/code's own extractors pin the
+; built language-server artifacts under target/sources.
 :install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
 cap:x MUST IS Capability
 :install dialect/text sources/text.tg

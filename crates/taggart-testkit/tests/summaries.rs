@@ -10,7 +10,7 @@ use taggart_testkit::inference::{inputs, MockInference};
 use taggart_testkit::taggart_engine::SubmitOutcome;
 use taggart_testkit::taggart_model::Modality::Empirical;
 use taggart_testkit::taggart_runner::Sources;
-use taggart_testkit::{built_source, fixture, fixtures_dir, sources, Harness};
+use taggart_testkit::{fixture, fixtures_dir, sources, Harness};
 
 fn token() {
     static SET: Once = Once::new();
@@ -22,14 +22,13 @@ fn install(h: &mut Harness, label: &str, text: &str) {
     assert!(refused.is_empty(), "{label}: {refused:#?}");
 }
 
-/// Both kernels and dialect/summaries, `extractor:lsp` re-pinned to the built
-/// artifact, `producer:inference` pointed at `mock`, and the sources synced.
+/// Both kernels and dialect/summaries, `producer:inference` pointed at
+/// `mock`, and the sources synced.
 fn harness(mock: &MockInference, name: &str) -> (Harness, Sources) {
     token();
     let mut h = Harness::dialect();
     h.install_kernel("kernel/cluster");
     h.install_kernel("kernel/generative");
-    install(&mut h, "dialect/lsp", &format!("extractor:lsp MUST HAS implementation: `{}`", built_source("lsp-process").specifier()));
     install(&mut h, "dialect/summaries", &fixture("dialect-summaries.tg"));
     install(&mut h, "dialect/mock", &format!("producer:inference MUST HAS config: `{}`", mock.config()));
     let mut s = sources(name);
@@ -74,18 +73,18 @@ fn a_tree_is_summarized_folded_into_domains_and_analyzed() {
     settle(&mut h);
 
     for m in MODULES {
-        for node in [format!("Summary[mod:src/{m}]"), format!("Findings[mod:src/{m}]")] {
+        for node in [format!("Summary[mod:app:shop/src/{m}.ts]"), format!("Findings[mod:app:shop/src/{m}.ts]")] {
             let f = h.engine.freshness(&node).unwrap_or_else(|| panic!("{node} is not derived"));
             assert_eq!(f.state, "fresh", "{f:?}\n{:#?}", h.engine.warnings());
             assert_eq!(f.refreshed.map(|r| r.source), Some("producer:inference".to_string()));
         }
     }
-    for k in ["cluster:src/auth/token", "cluster:src/billing/invoice"] {
+    for k in ["cluster:app:shop/src/auth/token.ts", "cluster:app:shop/src/billing/invoice.ts"] {
         let f = h.engine.freshness(&format!("Domain[{k}]")).expect("a domain per cohesive cluster");
         assert_eq!((f.state.as_str(), f.inputs.len()), ("fresh", 3), "{f:?}");
         assert!(f.verification_due, "rule/domain-identification pins its inputs");
     }
-    assert!(h.holds("mod:src/billing/invoice", Empirical, "USES", "pattern:repository"), "a finding: {:#?}", h.engine.warnings());
+    assert!(h.holds("mod:app:shop/src/billing/invoice.ts", Empirical, "USES", "pattern:repository"), "a finding: {:#?}", h.engine.warnings());
 
     let requests = mock.requests();
     assert_eq!(requests.len(), 6 + 6 + 2, "a summary and findings per module, and a domain per cluster");
@@ -105,12 +104,12 @@ fn a_tree_is_summarized_folded_into_domains_and_analyzed() {
     snapshot(&mut h, "r2", &["r1"], &tree);
     extract(&mut h, &mut s, &["extractor:lsp"]);
     let stale: Vec<String> = h.engine.stale_nodes().into_iter().map(|f| f.node).collect();
-    assert_eq!(stale, ["Findings[mod:src/billing/tax]", "Summary[mod:src/billing/tax]"], "only what reads the edited file");
+    assert_eq!(stale, ["Findings[mod:app:shop/src/billing/tax.ts]", "Summary[mod:app:shop/src/billing/tax.ts]"], "only what reads the edited file");
     settle(&mut h);
 
     let again: Vec<Vec<String>> = mock.requests()[requests.len()..].iter().map(|r| inputs(r).into_iter().map(|(n, _)| n).collect()).collect();
     assert_eq!(again.len(), 3, "{again:?}");
-    assert!(again.iter().any(|i| i.len() == 3 && i.contains(&"Summary[mod:src/billing/tax]".to_string())), "the domain folds the new summary: {again:?}");
+    assert!(again.iter().any(|i| i.len() == 3 && i.contains(&"Summary[mod:app:shop/src/billing/tax.ts]".to_string())), "the domain folds the new summary: {again:?}");
     assert!(h.engine.stale_nodes().is_empty(), "{:?}", h.engine.stale_nodes());
 }
 

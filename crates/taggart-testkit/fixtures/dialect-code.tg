@@ -8,6 +8,10 @@ Module MUST IS Type
 Class MUST IS Type
 Interface MUST IS Type
 Capability MUST IS Type
+Document MUST IS Type
+  HAS gloss: "A data or configuration file, such as a package.json"
+Package MUST IS Type
+  HAS gloss: "Something a tree names but does not hold: an npm package, a NetSuite module"
 HiddenDependency MUST IS Type
   EXTENDS Finding
 
@@ -15,27 +19,49 @@ IMPLEMENTS MUST IS Relation
   HAS gloss: "S fulfils the contract of interface O"
   RANGE Interface
 REQUIRES MUST IS Relation
-  HAS gloss: "Module S needs capability O"
-  DOMAIN Module
-  RANGE Capability
+  HAS gloss: "Module or document S needs capability or package O"
+  DOMAIN Module, Document
+  RANGE Capability, Package
 PROVIDES MUST IS Relation
-  HAS gloss: "Module S offers capability O"
-  DOMAIN Module
-  RANGE Capability
+  HAS gloss: "Module or document S offers capability or package O"
+  DOMAIN Module, Document
+  RANGE Capability, Package
 DEPENDS-ON MUST IS Relation
-  HAS gloss: "Module S needs something module O provides"
-  DOMAIN Module
-  RANGE Module
+  HAS gloss: "S needs something O provides"
+  DOMAIN Module, Document
+  RANGE Module, Document
+LINKS-TO MUST IS Relation
+  HAS gloss: "Document S names document O: a schema, a base it extends, a project it references"
+  DOMAIN Document
+  RANGE Document
 NEEDS MUST ALIAS REQUIRES
 
+; The compilation a C# claim was read in: a .csproj of the tree, or the
+; catch-all extractor:lsp-csharp compiles every other file in.
+project MUST IS ContextKey
+  HAS role: provenance
+
+; The language-server extractors, pinned to the built artifacts: the
+; taggart-lsp process and the server each one runs, which the pack covers
+; too. TypeScript's native tsc reads TypeScript and JavaScript, the pinned
+; rust-analyzer release Rust, the pinned csharp-ls package C# (on the host's
+; dotnet), and taggart-json-ls JSON.
 extractor:lsp MUST IS Extractor
-  HAS implementation: `file://./extractors/lsp@sha256:2222222222222222222222222222222222222222222222222222222222222222`
+  HAS implementation: `file://target/sources/lsp-process@sha256:{{lsp-process}}`
   HAS anchor: artifact
   EMITS IS, REQUIRES, PROVIDES, IMPLEMENTS
-extractor:other MUST IS Extractor
-  HAS implementation: `file://./extractors/other@sha256:3333333333333333333333333333333333333333333333333333333333333333`
+extractor:lsp-rust MUST IS Extractor
+  HAS implementation: `file://target/sources/lsp-rust-process@sha256:{{lsp-rust-process}}`
   HAS anchor: artifact
-  EMITS DEPENDS-ON
+  EMITS IS, REQUIRES, PROVIDES, IMPLEMENTS
+extractor:lsp-csharp MUST IS Extractor
+  HAS implementation: `file://target/sources/lsp-csharp-process@sha256:{{lsp-csharp-process}}`
+  HAS anchor: artifact
+  EMITS IS, REQUIRES, PROVIDES, IMPLEMENTS
+extractor:lsp-json MUST IS Extractor
+  HAS implementation: `file://target/sources/lsp-json-process@sha256:{{lsp-json-process}}`
+  HAS anchor: artifact
+  EMITS IS, REQUIRES, PROVIDES, LINKS-TO
 agent:bob MUST IS Agent
 agent:eve MUST IS Agent
 
@@ -43,6 +69,18 @@ IS MUST ASSERTED-BY extractor:lsp @modality:observed
 REQUIRES MUST ASSERTED-BY extractor:lsp @modality:observed
 PROVIDES MUST ASSERTED-BY extractor:lsp @modality:observed
 IMPLEMENTS MUST ASSERTED-BY extractor:lsp @modality:observed
+IS MUST ASSERTED-BY extractor:lsp-rust @modality:observed
+REQUIRES MUST ASSERTED-BY extractor:lsp-rust @modality:observed
+PROVIDES MUST ASSERTED-BY extractor:lsp-rust @modality:observed
+IMPLEMENTS MUST ASSERTED-BY extractor:lsp-rust @modality:observed
+IS MUST ASSERTED-BY extractor:lsp-csharp @modality:observed
+REQUIRES MUST ASSERTED-BY extractor:lsp-csharp @modality:observed
+PROVIDES MUST ASSERTED-BY extractor:lsp-csharp @modality:observed
+IMPLEMENTS MUST ASSERTED-BY extractor:lsp-csharp @modality:observed
+IS MUST ASSERTED-BY extractor:lsp-json @modality:observed
+REQUIRES MUST ASSERTED-BY extractor:lsp-json @modality:observed
+PROVIDES MUST ASSERTED-BY extractor:lsp-json @modality:observed
+LINKS-TO MUST ASSERTED-BY extractor:lsp-json @modality:observed
 REQUIRES MUST ASSERTED-BY Agent @modality:empirical
 
 rule/satisfaction MUST IS Rule

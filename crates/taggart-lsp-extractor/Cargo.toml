@@ -1,6 +1,6 @@
 [package]
 name = "taggart-lsp-extractor"
-description = "extractor:lsp: a process source that reads a TypeScript source tree through a language server and reports its modules, classes, interfaces, and the capabilities they provide and require."
+description = "extractor:lsp and its siblings: process sources that read a TypeScript/JavaScript, Rust, C# or JSON source tree through a language server and report its modules, classes, interfaces, documents, and the capabilities and packages they provide and require."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,9 +10,15 @@ publish.workspace = true
 name = "taggart-lsp"
 path = "src/main.rs"
 
+[[bin]]
+name = "taggart-json-ls"
+path = "src/bin/taggart-json-ls.rs"
+
 [dependencies]
 taggart-source-sdk = { workspace = true }
+lsp-server = "0.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 tar = "0.4"
+toml = "1"

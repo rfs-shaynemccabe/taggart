@@ -13,7 +13,7 @@
 //! - label propagation over that graph, visiting files by path, each taking
 //!   the label with the heaviest edges, ties to the earliest path;
 //! - each label with two or more members is a cluster, named
-//!   `cluster:<medoid path>`: the member most similar to the others.
+//!   `cluster:<tree>/<medoid path>`: the member most similar to the others.
 //!
 //! It reports, in kernel/cluster, all empirical:
 //!
@@ -29,7 +29,7 @@ use std::io::Read;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::Deserialize;
-use taggart_lsp_extractor::{id_part, module_of};
+use taggart_lsp_extractor::{module_of, Language, Names};
 use taggart_ports::{cosine, EmbedPort};
 use taggart_source_sdk::Revision;
 
@@ -174,12 +174,13 @@ fn score(x: f32) -> String {
     format!("{:.2}", x.clamp(-1.0, 1.0))
 }
 
-/// The clustering as claim text, one claim per line.
-pub fn claims(files: &[File], c: &Clustering) -> String {
-    let node = |i: usize| format!("mod:{}", id_part(&files[i].module));
+/// The clustering as claim text, one claim per line, naming the files as
+/// `names` does.
+pub fn claims(files: &[File], names: &Names, c: &Clustering) -> String {
+    let node = |i: usize| names.module(&files[i].module);
     let mut lines = Vec::new();
     for k in &c.clusters {
-        let id = format!("cluster:{}", id_part(&files[k.medoid].module));
+        let id = names.cluster(&files[k.medoid].module);
         lines.push(format!("{id} LIKELY IS Cluster"));
         lines.push(format!("{id} LIKELY HAS cohesion: {}", score(k.cohesion)));
         for &m in &k.members {
@@ -202,7 +203,7 @@ pub fn extract(input: &Revision, embedder: &(dyn EmbedPort + Sync), params: &Par
     }
     let files = files(&input.content)?;
     let vectors = embed_all(embedder, &files)?;
-    Ok(claims(&files, &cluster(&vectors, params.top_k)))
+    Ok(claims(&files, &Names::new(&input.node, Language::TypeScript), &cluster(&vectors, params.top_k)))
 }
 
 /// Embeds the files across the machine's cores, each file on one thread,
@@ -272,20 +273,20 @@ mod tests {
     #[test]
     fn claims_use_extractor_lsp_module_ids() {
         let files = vec![
-            File { module: "src/a b".into(), text: String::new() },
-            File { module: "src/c".into(), text: String::new() },
+            File { module: "src/a b.ts".into(), text: String::new() },
+            File { module: "src/c.rs".into(), text: String::new() },
         ];
         let c = Clustering {
             edges: vec![(0, 1, 0.876)],
             clusters: vec![Cluster { medoid: 1, members: vec![1, 0], cohesion: 0.876 }],
         };
         assert_eq!(
-            claims(&files, &c),
-            "cluster:src/c LIKELY IS Cluster\n\
-             cluster:src/c LIKELY HAS cohesion: 0.88\n\
-             mod:src/c LIKELY IN cluster:src/c\n\
-             mod:src/a_b LIKELY IN cluster:src/c\n\
-             mod:src/a_b LIKELY SIMILAR-TO mod:src/c @score:0.88"
+            claims(&files, &Names::new("app:shop", Language::TypeScript), &c),
+            "cluster:app:shop/src/c.rs LIKELY IS Cluster\n\
+             cluster:app:shop/src/c.rs LIKELY HAS cohesion: 0.88\n\
+             mod:app:shop/src/c.rs LIKELY IN cluster:app:shop/src/c.rs\n\
+             mod:app:shop/src/a_b.ts LIKELY IN cluster:app:shop/src/c.rs\n\
+             mod:app:shop/src/a_b.ts LIKELY SIMILAR-TO mod:app:shop/src/c.rs @score:0.88"
         );
     }
 

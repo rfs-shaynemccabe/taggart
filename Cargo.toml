@@ -25,6 +25,8 @@ members = [
     "crates/taggart-embed",
     "crates/taggart-cluster-extractor",
     "crates/taggart-inference-producer",
+    "crates/taggart-ls",
+    "crates/taggart-mcp",
     "xtask",
 ]
 # Law packages build only for wasm32-unknown-unknown, and the test sources
@@ -49,6 +51,8 @@ default-members = [
     "crates/taggart-embed",
     "crates/taggart-cluster-extractor",
     "crates/taggart-inference-producer",
+    "crates/taggart-ls",
+    "crates/taggart-mcp",
     "xtask",
 ]
 
@@ -108,6 +112,15 @@ opt-level = 2
 
 [profile.dev.package.wasmtime-environ]
 opt-level = 2
+
+# Every law call instantiates its component; unoptimized that dominates
+# tests that call laws.
+[profile.dev.package.wasmtime]
+opt-level = 2
+
+# Tests hash every law package and source tree they load.
+[profile.dev.package.sha2]
+opt-level = 3
 
 # The embedding model runs in tests (the engine's embedder, the cluster
 # extractor's unit tests); unoptimized it is very slow.

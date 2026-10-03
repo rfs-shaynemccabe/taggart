@@ -1,15 +1,14 @@
 ; extractor:lsp reads a TypeScript source tree through TypeScript's own
-; language server. dialect/code declares it with a placeholder pin, so it
-; starts disabled; installing a newer pin for it re-pins it to the built
-; artifact.
+; language server. dialect/code pins it, and its siblings for Rust, C# and
+; JSON, to the built artifacts, which bundle the servers they run.
 :install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
-:install dialect/lsp sources/lsp.tg
 :sources
 
 ; :snapshot records a directory as one revision: its canonical pack. The
 ; extractor unpacks it outside the workspace, opens each file in the server,
 ; and reports modules, classes and interfaces, what each module exports
-; (PROVIDES) and what it uses from other modules (REQUIRES).
+; (PROVIDES) and what it uses from other modules (REQUIRES). Every name is
+; qualified by the tree, and every claim cites its lines as @src.
 :snapshot app:shop ../../taggart-testkit/fixtures/ts-shop
 :extract extractor:lsp app:shop
 
@@ -17,4 +16,20 @@
 ; resolves it to the module that declares it, and rule/satisfaction derives
 ; the dependency.
 :? ?a DEPENDS-ON ?b
-:why mod:src/checkout/service DEPENDS-ON mod:src/billing/ledger
+:why mod:app:shop/src/checkout/service.ts DEPENDS-ON mod:app:shop/src/billing/ledger.ts
+
+; extractor:lsp-rust reads a Cargo workspace through rust-analyzer, over a
+; rust-project.json it writes from the manifests, so nothing runs cargo.
+; A trait is an interface, and an impl block implements it for its type.
+:snapshot app:rs ../../taggart-testkit/fixtures/rs-shop
+:extract extractor:lsp-rust app:rs
+:? ?c IMPLEMENTS ?i
+:? mod:app:rs/crates/checkout/src/main.rs DEPENDS-ON ?b
+
+; extractor:lsp-json reads manifests and configs: each package.json provides
+; its package and requires its dependencies, so the monorepo's packages
+; depend on each other; a tsconfig links to what it extends and references.
+:snapshot app:mono ../../taggart-testkit/fixtures/json-mono
+:extract extractor:lsp-json app:mono
+:? ?a DEPENDS-ON doc:app:mono/packages/core/package.json
+:? ?a LINKS-TO ?b

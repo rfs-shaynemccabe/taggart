@@ -9,6 +9,7 @@
 //! while the outer `cargo test` holds the main one.
 
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
@@ -145,6 +146,50 @@ pub fn prebuilt() -> Result<(Vec<BuiltLaws>, Vec<BuiltSource>)> {
     let pairs: Vec<(String, String)> = serde_json::from_str(&text).with_context(|| list.display().to_string())?;
     let sources = pairs.into_iter().map(|(name, fingerprint)| BuiltSource { dir: sources_dir().join(&name), name, fingerprint }).collect();
     Ok((laws, sources))
+}
+
+/// Set by `cargo xtask test`, which builds and publishes the laws and the
+/// test sources before any test runs.
+pub const PREBUILT_ENV: &str = "TAGGART_PREBUILT";
+
+/// The laws and sources a test boots a `prebuilt` daemon on: [`prebuilt`]
+/// when [`PREBUILT_ENV`] is set, else built and published now, so a test run
+/// on its own sees the workspace as it is.
+pub fn built_for_tests() -> Result<(Vec<BuiltLaws>, Vec<BuiltSource>)> {
+    let laws = laws_for_tests()?;
+    let sources = sources_for_tests()?;
+    registry_for_tests(&laws)?;
+    Ok((laws, sources))
+}
+
+fn prebuilt_for_tests() -> bool {
+    std::env::var_os(PREBUILT_ENV).is_some()
+}
+
+/// The laws, as [`built_for_tests`] has them, without the sources.
+pub fn laws_for_tests() -> Result<Vec<BuiltLaws>> {
+    if prebuilt_for_tests() {
+        return Ok(prebuilt()?.0);
+    }
+    build_all()
+}
+
+/// The test sources, as [`built_for_tests`] has them, without building the
+/// laws.
+pub fn sources_for_tests() -> Result<Vec<BuiltSource>> {
+    if prebuilt_for_tests() {
+        return Ok(prebuilt()?.1);
+    }
+    build_sources()
+}
+
+/// The registry `laws` are published in: [`registry_dir`] when
+/// [`PREBUILT_ENV`] is set, else published now.
+pub fn registry_for_tests(laws: &[BuiltLaws]) -> Result<PathBuf> {
+    if prebuilt_for_tests() {
+        return Ok(registry_dir());
+    }
+    publish_laws(laws)
 }
 
 fn build_uncached(name: &str) -> Result<BuiltLaws> {
@@ -389,8 +434,10 @@ fn cargo_build(args: &[&str], target_dir: &Path) -> Result<()> {
 }
 
 /// Builds each test source as a host binary (the `process` kind) and a
-/// `wasm32-wasip2` component (the `wasi` kind), `extractor:lsp` as a process
-/// with its language server ([`build_lsp`]), `extractor:cluster` as a
+/// `wasm32-wasip2` component (the `wasi` kind), `extractor:lsp` and its
+/// siblings as processes with their language servers ([`build_lsp`],
+/// [`build_lsp_rust`], [`build_lsp_csharp`], [`build_lsp_json`]),
+/// `extractor:cluster` as a
 /// process with its model ([`build_cluster`]), and `producer:inference`
 /// ([`build_inference`]). Each is assembled under
 /// `target/sources/<name>-<kind>/` with its `taggart.json`, and packed for its
@@ -431,6 +478,9 @@ pub fn build_sources() -> Result<Vec<BuiltSource>> {
         out.extend([process, wasi]);
     }
     out.push(build_lsp(&host_dir.join("release"))?);
+    out.push(build_lsp_rust(&host_dir.join("release"))?);
+    out.push(build_lsp_csharp(&host_dir.join("release"))?);
+    out.push(build_lsp_json(&host_dir.join("release"))?);
     out.push(build_cluster(&host_dir.join("release"))?);
     out.push(build_inference(&host_dir.join("release"))?);
     let list: Vec<(&str, &str)> = out.iter().map(|s| (s.name.as_str(), s.fingerprint.as_str())).collect();
@@ -513,18 +563,129 @@ fn build_lsp(bin_dir: &Path) -> Result<BuiltSource> {
         .filter_map(|e| e.ok().map(|e| e.path()))
         .find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("typescript-")))
         .with_context(|| format!("npm installed no native TypeScript for this platform under {}", natives.display()))?;
-    let exe = bin_dir.join(format!("taggart-lsp{}", std::env::consts::EXE_SUFFIX));
     assemble("lsp-process", |dir| {
-        fs::create_dir_all(dir.join("bin"))?;
-        let dest = dir.join("bin").join(exe.file_name().unwrap());
-        fs::copy(&exe, &dest).with_context(|| exe.display().to_string())?;
-        taggart_runner::pack::set_executable(&dest, true)?;
+        let lsp = copy_bin(bin_dir, "taggart-lsp", dir)?;
         taggart_runner::pack::copy_dir(&native.join("lib"), &dir.join("tsc"))?;
         let tsc = format!("tsc/tsc{}", std::env::consts::EXE_SUFFIX);
-        let command = vec![format!("bin/{}", dest.file_name().unwrap().to_string_lossy()), tsc, "--lsp".into(), "--stdio".into()];
-        let mut m = Manifest::default();
-        m.entries.insert("default".into(), Entry::Process { command });
-        Ok(m)
+        Ok(process(vec![lsp, "--language".into(), "ts".into(), tsc, "--lsp".into(), "--stdio".into()]))
+    })
+}
+
+/// Copies the binary `name` from `bin_dir` into the artifact's `bin/`, and
+/// returns its path there.
+fn copy_bin(bin_dir: &Path, name: &str, dir: &Path) -> Result<String> {
+    let exe = bin_dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    fs::create_dir_all(dir.join("bin"))?;
+    let dest = dir.join("bin").join(exe.file_name().unwrap());
+    fs::copy(&exe, &dest).with_context(|| exe.display().to_string())?;
+    taggart_runner::pack::set_executable(&dest, true)?;
+    Ok(format!("bin/{}", dest.file_name().unwrap().to_string_lossy()))
+}
+
+fn process(command: Vec<String>) -> Manifest {
+    let mut m = Manifest::default();
+    m.entries.insert("default".into(), Entry::Process { command });
+    m
+}
+
+/// Where the pinned language servers' locks live.
+pub fn lsp_servers_dir() -> PathBuf {
+    workspace_root().join("crates/taggart-lsp-extractor/servers")
+}
+
+/// The first file `lock` (in [`lsp_servers_dir`]) pins that `pick` accepts,
+/// fetched once into `target/lsp-servers` and checked against its sha256.
+fn fetch_server(lock: &str, pick: impl Fn(&str) -> bool) -> Result<(String, PathBuf)> {
+    let text = fs::read_to_string(lsp_servers_dir().join(lock)).with_context(|| format!("reading {lock}"))?;
+    let pin = taggart_embed::parse_lock(&text).into_iter().find(|p| pick(&p.name)).with_context(|| format!("{lock} pins nothing for this platform"))?;
+    let mut got = taggart_embed::fetch_pinned(&[pin], &workspace_root().join("target/lsp-servers"))?;
+    Ok(got.remove(0))
+}
+
+/// The build's platform as a Rust target triple, as release assets name it.
+fn host_triple() -> Option<&'static str> {
+    Some(match (std::env::consts::ARCH, std::env::consts::OS) {
+        ("aarch64", "macos") => "aarch64-apple-darwin",
+        ("x86_64", "macos") => "x86_64-apple-darwin",
+        ("aarch64", "linux") => "aarch64-unknown-linux-gnu",
+        ("x86_64", "linux") => "x86_64-unknown-linux-gnu",
+        ("aarch64", "windows") => "aarch64-pc-windows-msvc",
+        ("x86_64", "windows") => "x86_64-pc-windows-msvc",
+        _ => return None,
+    })
+}
+
+/// `extractor:lsp-rust` as `lsp-rust-process`: `taggart-lsp --language rust`
+/// and rust-analyzer under `rust-analyzer/`, the release asset
+/// `servers/rust-analyzer.lock` pins for this platform. A platform binary.
+fn build_lsp_rust(bin_dir: &Path) -> Result<BuiltSource> {
+    let triple = host_triple().context("rust-analyzer.lock pins no build for this platform")?;
+    let (name, archive) = fetch_server("rust-analyzer.lock", |n| n.starts_with(&format!("rust-analyzer-{triple}.")))?;
+    let bytes = fs::read(&archive).with_context(|| archive.display().to_string())?;
+    let exe = format!("rust-analyzer{}", std::env::consts::EXE_SUFFIX);
+    let binary = if name.ends_with(".gz") {
+        let mut out = Vec::new();
+        flate2::read::GzDecoder::new(&bytes[..]).read_to_end(&mut out).with_context(|| format!("unpacking {name}"))?;
+        out
+    } else {
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).with_context(|| format!("opening {name}"))?;
+        let mut entry = zip.by_name(&exe).with_context(|| format!("{name} holds no {exe}"))?;
+        let mut out = Vec::new();
+        entry.read_to_end(&mut out)?;
+        out
+    };
+    assemble("lsp-rust-process", |dir| {
+        let lsp = copy_bin(bin_dir, "taggart-lsp", dir)?;
+        fs::create_dir_all(dir.join("rust-analyzer"))?;
+        let dest = dir.join("rust-analyzer").join(&exe);
+        fs::write(&dest, &binary)?;
+        taggart_runner::pack::set_executable(&dest, true)?;
+        Ok(process(vec![lsp, "--language".into(), "rust".into(), format!("rust-analyzer/{exe}")]))
+    })
+}
+
+/// `extractor:lsp-csharp` as `lsp-csharp-process`: `taggart-lsp --language
+/// csharp` and csharp-ls under `csharp-ls/<tfm>/`, the `tools/<tfm>/any/`
+/// of the NuGet package `servers/csharp-ls.lock` pins, run as
+/// `dotnet csharp-ls/<tfm>/CSharpLanguageServer.dll`. The .NET SDK that
+/// runs it is the host's, outside the pin.
+fn build_lsp_csharp(bin_dir: &Path) -> Result<BuiltSource> {
+    let (name, nupkg) = fetch_server("csharp-ls.lock", |_| true)?;
+    let bytes = fs::read(&nupkg).with_context(|| nupkg.display().to_string())?;
+    assemble("lsp-csharp-process", |dir| {
+        let lsp = copy_bin(bin_dir, "taggart-lsp", dir)?;
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).with_context(|| format!("opening {name}"))?;
+        let mut server = None;
+        for i in 0..zip.len() {
+            let mut entry = zip.by_index(i)?;
+            let path = entry.name().to_string();
+            let Some(rest) = path.strip_prefix("tools/") else { continue };
+            let mut parts = rest.splitn(3, '/');
+            let (Some(tfm), Some("any"), Some(file)) = (parts.next(), parts.next(), parts.next()) else { continue };
+            if file.is_empty() || file.ends_with('/') || file.split('/').any(|p| p == "..") {
+                continue;
+            }
+            let dest = dir.join("csharp-ls").join(tfm).join(file);
+            fs::create_dir_all(dest.parent().unwrap())?;
+            let mut out = Vec::new();
+            entry.read_to_end(&mut out)?;
+            fs::write(&dest, out)?;
+            if file == "CSharpLanguageServer.dll" && server.as_ref().is_none_or(|s: &String| *s < format!("csharp-ls/{tfm}/{file}")) {
+                server = Some(format!("csharp-ls/{tfm}/{file}"));
+            }
+        }
+        let server = server.with_context(|| format!("{name} holds no tools/<tfm>/any/CSharpLanguageServer.dll"))?;
+        Ok(process(vec![lsp, "--language".into(), "csharp".into(), "dotnet".into(), server]))
+    })
+}
+
+/// `extractor:lsp-json` as `lsp-json-process`: `taggart-lsp --language json`
+/// and its own server, `taggart-json-ls`.
+fn build_lsp_json(bin_dir: &Path) -> Result<BuiltSource> {
+    assemble("lsp-json-process", |dir| {
+        let lsp = copy_bin(bin_dir, "taggart-lsp", dir)?;
+        let server = copy_bin(bin_dir, "taggart-json-ls", dir)?;
+        Ok(process(vec![lsp, "--language".into(), "json".into(), server]))
     })
 }
 

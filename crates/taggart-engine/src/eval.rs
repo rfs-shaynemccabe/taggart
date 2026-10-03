@@ -10,11 +10,11 @@
 //! Deletion is DRed: over-delete everything that transitively depends on the
 //! lost claim, rederive what still has independent support, close the rest.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use taggart_host::entry;
 use taggart_model::io::{FireInput, PremiseFact};
-use taggart_model::query::RuleGraph;
+use taggart_model::query::{RelationInfo, RuleGraph};
 use taggart_model::rule::CmpOp;
 use taggart_model::{
     Claim, ClaimId, Cond, Confidence, Derivation, Head, HeadMod, Modality, Premise, PremiseMod, RTerm, Rule, Term,
@@ -622,38 +622,86 @@ fn compare(left: &RTerm, op: CmpOp, right: &RTerm, b: &Bindings, rule: &str, key
     }
 }
 
+/// `schema::types` and `schema::relation_info` answers, all taken at the
+/// facts and projection generations in `at`.
+#[derive(Default)]
+pub(crate) struct SchemaMemo {
+    at: (u64, u64),
+    types: HashMap<String, Vec<String>>,
+    relations: HashMap<String, Option<RelationInfo>>,
+}
+
 /// The live store as declarations see it: usable claims, canonical relations.
 pub(crate) struct LiveView<'a, B: Backend> {
     engine: &'a Engine<B>,
 }
 
 impl<B: Backend> LiveView<'_, B> {
-    fn collect(&self, ids: Vec<ClaimId>, subject: Option<&str>) -> Vec<(Option<ClaimId>, Claim)> {
+    fn collect(&self, ids: Vec<ClaimId>) -> Vec<(Option<ClaimId>, Claim)> {
         ids.into_iter()
             .filter_map(|id| {
                 let s = self.engine.usable(&id)?;
-                if subject.is_some_and(|n| s.key.subject != n) {
-                    return None;
-                }
                 let mut c = s.claim;
                 c.relation = s.key.relation;
                 Some((Some(id), c))
             })
             .collect()
     }
+
+    /// `compute()`, or its answer from `memo`'s map `pick` while the facts
+    /// and projection generations are unchanged. Sound because `usable()`
+    /// reads only claim text and keys (facts) and liveness (projection).
+    fn memo<T: Clone>(&self, pick: fn(&mut SchemaMemo) -> &mut HashMap<String, T>, key: &str, compute: &dyn Fn() -> T) -> T {
+        let at = (self.engine.stores.facts.generation(), self.engine.stores.projection.generation());
+        {
+            let mut memo = self.engine.schema_memo.borrow_mut();
+            if memo.at != at {
+                *memo = SchemaMemo { at, ..SchemaMemo::default() };
+            }
+            if let Some(v) = pick(&mut memo).get(key) {
+                return v.clone();
+            }
+        }
+        let v = compute();
+        pick(&mut self.engine.schema_memo.borrow_mut()).insert(key.to_string(), v.clone());
+        v
+    }
 }
 
 impl<B: Backend> ClaimView for LiveView<'_, B> {
     fn about(&self, node: &str) -> Vec<(Option<ClaimId>, Claim)> {
-        self.collect(self.engine.stores.facts.about(node), Some(node))
+        self.collect(self.engine.stores.facts.with_subject(node))
     }
 
     fn with_relation(&self, relation: &str) -> Vec<(Option<ClaimId>, Claim)> {
-        self.collect(self.engine.stores.facts.with_relation(relation), None)
+        self.collect(self.engine.stores.facts.with_relation(relation))
+    }
+
+    fn with_object(&self, relation: &str, object: &str) -> Vec<(Option<ClaimId>, Claim)> {
+        self.engine
+            .stores
+            .facts
+            .about(object)
+            .into_iter()
+            .filter_map(|id| {
+                let s = self.engine.usable(&id).filter(|s| s.key.relation == relation)?;
+                let mut c = s.claim;
+                c.relation = s.key.relation;
+                schema::has_object(&c, object).then_some((Some(id), c))
+            })
+            .collect()
     }
 
     fn asserted(&self, id: &ClaimId) -> Option<u64> {
         self.engine.stores.facts.series(id).iter().rev().find(|a| !a.retracted).map(|a| a.seq)
+    }
+
+    fn memo_types(&self, node: &str, compute: &dyn Fn() -> Vec<String>) -> Vec<String> {
+        self.memo(|m| &mut m.types, node, compute)
+    }
+
+    fn memo_relation(&self, name: &str, compute: &dyn Fn() -> Option<RelationInfo>) -> Option<RelationInfo> {
+        self.memo(|m| &mut m.relations, name, compute)
     }
 }
 

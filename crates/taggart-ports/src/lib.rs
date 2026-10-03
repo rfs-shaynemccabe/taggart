@@ -43,6 +43,39 @@ pub enum PortError {
 
 pub type PortResult<T> = Result<T, PortError>;
 
+/// A change counter whose values are unique within the process: a new or
+/// cloned port starts at one no other port has had, so equal values mean the
+/// same port, unchanged.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Generation(u64);
+
+impl Generation {
+    fn fresh() -> u64 {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn get(&self) -> u64 {
+        self.0
+    }
+
+    pub fn bump(&mut self) {
+        self.0 = Generation::fresh();
+    }
+}
+
+impl Default for Generation {
+    fn default() -> Generation {
+        Generation(Generation::fresh())
+    }
+}
+
+impl Clone for Generation {
+    fn clone(&self) -> Generation {
+        Generation::default()
+    }
+}
+
 /// The append-only, commit-ordered log: revisions, refs, genesis, proposals,
 /// verdicts, commits, blocks, and releases (D1, D4, D11).
 pub trait LogPort {
@@ -82,6 +115,8 @@ pub trait FactPort {
     fn claims(&self) -> Vec<ClaimId>;
     /// Claims whose key relation is `relation`, in first-seen order.
     fn with_relation(&self, relation: &str) -> Vec<ClaimId>;
+    /// Claims whose key subject is `node`, in first-seen order.
+    fn with_subject(&self, node: &str) -> Vec<ClaimId>;
     /// Claims whose subject or node object is `node`, in first-seen order.
     fn about(&self, node: &str) -> Vec<ClaimId>;
     /// Appends to a claim's belief series.
@@ -97,6 +132,8 @@ pub trait FactPort {
     fn labeled(&self, label: &str) -> Vec<ClaimId>;
     /// Support links of one kind made by `via` (a rule, a law, a source).
     fn supports_via(&self, kind: SupportKind, via: &str) -> Vec<Support>;
+    /// Changes whenever a claim is added or its stored text changes.
+    fn generation(&self) -> u64;
 }
 
 /// Views at the head: liveness intervals and the continuity map (D1).
@@ -112,6 +149,8 @@ pub trait ProjectionPort {
     fn set_continuity(&mut self, old: &ClaimId, new: &ClaimId);
     /// Follows the continuity map to the current id; cycles stop at the start.
     fn current_id(&self, id: &ClaimId) -> ClaimId;
+    /// Changes whenever a claim opens or closes, or continuity changes.
+    fn generation(&self) -> u64;
 }
 
 /// Vectors keyed by model version. A stub until clustering needs it.

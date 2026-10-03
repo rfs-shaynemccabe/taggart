@@ -34,7 +34,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 
-use taggart_model::query::LineageInfo;
+use taggart_model::query::{LineageInfo, RelationInfo};
 
 use taggart_host::{entry, Call, Entry, Host, Package, QueryProvider};
 use taggart_model::io::{Cell, DeclKind, Declaration, KeyInput, KeyOutput};
@@ -47,7 +47,7 @@ pub use confront::Triple;
 pub use eval::RecordedCall;
 pub use pattern::Row;
 pub use pin::{law_pins, DirSource, LawPinDecl, LawSource, MemorySource, Pin};
-pub use pipeline::SubmitOutcome;
+pub use pipeline::{Check, SubmitOutcome};
 pub use generative::{RefreshContract, RefreshInput, VocabularyEntry};
 pub use react::{Delivery, Produced, Producer, ProducerOutput};
 pub use replay::Replayed;
@@ -166,6 +166,9 @@ pub struct Engine<B: Backend = Memory> {
     pub(crate) warnings: Vec<String>,
     /// `lineage(node, rev)` answers, valid while the log head is the recorded seq.
     pub(crate) lineage_memo: RefCell<HashMap<(String, String), (taggart_ports::Seq, LineageInfo)>>,
+    /// `schema::types` and `schema::relation_info` answers at the live view,
+    /// valid while the facts and projection generations are the recorded ones.
+    pub(crate) schema_memo: RefCell<eval::SchemaMemo>,
     /// The claims of the install in progress, keyed or not.
     pub(crate) batch: Option<Vec<Claim>>,
     /// Nodes whose declaration the install in progress refused: law and why.
@@ -354,6 +357,7 @@ impl<B: Backend> Engine<B> {
             now: 0,
             warnings: Vec::new(),
             lineage_memo: RefCell::default(),
+            schema_memo: RefCell::default(),
             batch: None,
             refused_nodes: BTreeMap::new(),
             demoted_nodes: BTreeMap::new(),
@@ -659,6 +663,17 @@ impl<B: Backend> Engine<B> {
         &self.kernel
     }
 
+    /// Every type `node` is an instance of at the head, with supertypes and
+    /// `Thing`, sorted.
+    pub fn types(&self, node: &str) -> Vec<String> {
+        schema::types(&self.view(), node)
+    }
+
+    /// What the store declares about relation `name` at the head.
+    pub fn relation_info(&self, name: &str) -> Option<RelationInfo> {
+        schema::relation_info(&self.view(), name)
+    }
+
     /// Declaration problems found while activating laws and rules.
     pub fn warnings(&self) -> &[String] {
         &self.warnings
@@ -778,6 +793,7 @@ impl<B: Backend> Engine<B> {
             now: self.now,
             warnings: self.warnings.clone(),
             lineage_memo: RefCell::default(),
+            schema_memo: RefCell::default(),
             batch: None,
             refused_nodes: BTreeMap::new(),
             demoted_nodes: BTreeMap::new(),

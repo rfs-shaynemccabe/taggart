@@ -1,17 +1,19 @@
 > :install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
-installed dialect/code: 46 of 46 claims committed
-warning: health: extractor:lsp is disabled: fetching failed: <root>/./extractors/lsp is not a directory
-warning: health: extractor:other is disabled: fetching failed: <root>/./extractors/other is not a directory
+installed dialect/code: 91 of 91 claims committed
 > cap:x MUST IS Capability
 %1 committed cap:x MUST IS Capability [471ba444]
 > :install dialect/text sources/text.tg
 installed dialect/text: 11 of 11 claims committed
 > :sources
-%1 extractor:lsp (extractor) file://./extractors/lsp@sha256:{{hash}}
-   disabled: fetching failed: <root>/./extractors/lsp is not a directory
-%2 extractor:other (extractor) file://./extractors/other@sha256:{{hash}}
-   disabled: fetching failed: <root>/./extractors/other is not a directory
-%3 extractor:text (extractor) file://target/sources/claim-text-process@sha256:{{claim-text-process}}
+%1 extractor:lsp (extractor) file://target/sources/lsp-process@sha256:{{lsp-process}}
+   verified {{lsp-process}} as process, idle
+%2 extractor:lsp-csharp (extractor) file://target/sources/lsp-csharp-process@sha256:{{lsp-csharp-process}}
+   verified {{lsp-csharp-process}} as process, idle
+%3 extractor:lsp-json (extractor) file://target/sources/lsp-json-process@sha256:{{lsp-json-process}}
+   verified {{lsp-json-process}} as process, idle
+%4 extractor:lsp-rust (extractor) file://target/sources/lsp-rust-process@sha256:{{lsp-rust-process}}
+   verified {{lsp-rust-process}} as process, idle
+%5 extractor:text (extractor) file://target/sources/claim-text-process@sha256:{{claim-text-process}}
    verified {{claim-text-process}} as process, idle
 > :observe mod:a
 >   mod:a IS Module
@@ -23,11 +25,15 @@ extractor:text on mod:a@r1:
 > :install dialect/text sources/text-wasi.tg
 installed dialect/text: 11 of 11 claims committed
 > :sources
-%1 extractor:lsp (extractor) file://./extractors/lsp@sha256:{{hash}}
-   disabled: fetching failed: <root>/./extractors/lsp is not a directory
-%2 extractor:other (extractor) file://./extractors/other@sha256:{{hash}}
-   disabled: fetching failed: <root>/./extractors/other is not a directory
-%3 extractor:text (extractor) file://target/sources/claim-text-wasi@sha256:{{claim-text-wasi}}
+%1 extractor:lsp (extractor) file://target/sources/lsp-process@sha256:{{lsp-process}}
+   verified {{lsp-process}} as process, idle
+%2 extractor:lsp-csharp (extractor) file://target/sources/lsp-csharp-process@sha256:{{lsp-csharp-process}}
+   verified {{lsp-csharp-process}} as process, idle
+%3 extractor:lsp-json (extractor) file://target/sources/lsp-json-process@sha256:{{lsp-json-process}}
+   verified {{lsp-json-process}} as process, idle
+%4 extractor:lsp-rust (extractor) file://target/sources/lsp-rust-process@sha256:{{lsp-rust-process}}
+   verified {{lsp-rust-process}} as process, idle
+%5 extractor:text (extractor) file://target/sources/claim-text-wasi@sha256:{{claim-text-wasi}}
    verified {{claim-text-wasi}} as wasi, running
 > :extract extractor:text mod:a
 extractor:text on mod:a@r1:
@@ -55,13 +61,17 @@ installed dialect/text: 11 of 11 claims committed
 > :install dialect/echo sources/echo.tg
 installed dialect/echo: 6 of 6 claims committed
 > :sources
-%1 extractor:lsp (extractor) file://./extractors/lsp@sha256:{{hash}}
-   disabled: fetching failed: <root>/./extractors/lsp is not a directory
-%2 extractor:other (extractor) file://./extractors/other@sha256:{{hash}}
-   disabled: fetching failed: <root>/./extractors/other is not a directory
-%3 extractor:text (extractor) file://target/sources/claim-text-process@sha256:{{claim-text-process}}
+%1 extractor:lsp (extractor) file://target/sources/lsp-process@sha256:{{lsp-process}}
+   verified {{lsp-process}} as process, idle
+%2 extractor:lsp-csharp (extractor) file://target/sources/lsp-csharp-process@sha256:{{lsp-csharp-process}}
+   verified {{lsp-csharp-process}} as process, idle
+%3 extractor:lsp-json (extractor) file://target/sources/lsp-json-process@sha256:{{lsp-json-process}}
+   verified {{lsp-json-process}} as process, idle
+%4 extractor:lsp-rust (extractor) file://target/sources/lsp-rust-process@sha256:{{lsp-rust-process}}
+   verified {{lsp-rust-process}} as process, idle
+%5 extractor:text (extractor) file://target/sources/claim-text-process@sha256:{{claim-text-process}}
    verified {{claim-text-process}} as process, idle
-%4 producer:echo (producer) file://target/sources/echo-wasi@sha256:{{echo-wasi}}
+%6 producer:echo (producer) file://target/sources/echo-wasi@sha256:{{echo-wasi}}
    verified {{echo-wasi}} as wasi, running
 > :observe mod:b
 >   mod:b IS Module

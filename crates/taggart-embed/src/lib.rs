@@ -31,7 +31,12 @@ pub struct Pinned {
 
 /// The files `model.lock` pins.
 pub fn pinned() -> Vec<Pinned> {
-    LOCK.lines()
+    parse_lock(LOCK)
+}
+
+/// A lock's files: one `name sha256 url` per line, `#` comments.
+pub fn parse_lock(text: &str) -> Vec<Pinned> {
+    text.lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .filter_map(|l| {
@@ -53,13 +58,19 @@ pub fn cache_dir() -> PathBuf {
 /// Each pinned file in `dir` as `<sha256>`, downloading what is missing.
 /// Returns `(name, path)` in lock order.
 pub fn fetch(dir: &Path) -> Result<Vec<(String, PathBuf)>> {
+    fetch_pinned(&pinned(), dir)
+}
+
+/// Each of `pins` in `dir` as `<sha256>`, downloading what is missing and
+/// refusing bytes that do not match. Returns `(name, path)` in order.
+pub fn fetch_pinned(pins: &[Pinned], dir: &Path) -> Result<Vec<(String, PathBuf)>> {
     fs::create_dir_all(dir).with_context(|| dir.display().to_string())?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
         .build()
         .into();
     let mut out = Vec::new();
-    for p in pinned() {
+    for p in pins {
         let path = dir.join(&p.sha256);
         if !path.is_file() {
             let tmp = dir.join(format!(".{}-{}", p.sha256, std::process::id()));
@@ -67,7 +78,7 @@ pub fn fetch(dir: &Path) -> Result<Vec<(String, PathBuf)>> {
             agent
                 .get(&p.url)
                 .call()
-                .with_context(|| format!("fetching {} for the embedding model", p.url))?
+                .with_context(|| format!("fetching {}", p.url))?
                 .into_body()
                 .into_reader()
                 .read_to_end(&mut bytes)
@@ -79,7 +90,7 @@ pub fn fetch(dir: &Path) -> Result<Vec<(String, PathBuf)>> {
             fs::write(&tmp, &bytes)?;
             fs::rename(&tmp, &path).with_context(|| path.display().to_string())?;
         }
-        out.push((p.name, path));
+        out.push((p.name.clone(), path));
     }
     Ok(out)
 }

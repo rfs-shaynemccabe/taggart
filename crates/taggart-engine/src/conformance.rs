@@ -71,6 +71,7 @@
 //! Confidences are written `0.8` or `80%`.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 use taggart_host::entry;
@@ -88,14 +89,39 @@ use taggart_ports::{Backend, BlobPort, LogPort};
 use taggart_syntax::suite::{Case, Step, Suite};
 
 use crate::pin::MemorySource;
-use crate::schema;
+use crate::schema::{self, LawDef};
 use crate::{Engine, LoadedLaw};
 
-/// Suite results by (package, law, suite, kernel text), per process: a law's
-/// behaviour is a function of these alone.
-fn results() -> &'static Mutex<HashMap<[String; 4], Result<(), String>>> {
-    static RESULTS: OnceLock<Mutex<HashMap<[String; 4], Result<(), String>>>> = OnceLock::new();
+/// Suite results by [`attestation_key`], per process.
+fn results() -> &'static Mutex<HashMap<String, Result<(), String>>> {
+    static RESULTS: OnceLock<Mutex<HashMap<String, Result<(), String>>>> = OnceLock::new();
     RESULTS.get_or_init(Default::default)
+}
+
+/// Everything a pass of a law's suite depends on, as one hex digest: the
+/// engine build that runs the cases, the host that runs the law, the law's
+/// package and whole definition (its fuel and reads among them), the suite,
+/// and the root kernel each case boots from.
+fn attestation_key(build: &str, compatibility: u64, package: &str, def: &LawDef, suite: &str, kernel_text: &str) -> String {
+    let parts = [build.to_string(), format!("{compatibility:016x}"), package.to_string(), format!("{def:?}"), suite.to_string(), kernel_text.to_string()];
+    let mut joined = Vec::new();
+    for part in &parts {
+        joined.extend_from_slice(part.as_bytes());
+        joined.push(0);
+    }
+    taggart_model::sha256_hex(&joined)
+}
+
+/// Records a pass under `dir`, through a temporary file so a reader never
+/// sees half of one. Best effort: a pass that is not recorded is run again.
+fn attest(dir: &Path, key: &str, record: &serde_json::Value) {
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let tmp = dir.join(format!(".{key}.{}", std::process::id()));
+    if std::fs::write(&tmp, record.to_string()).is_ok() && std::fs::rename(&tmp, dir.join(key)).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
 }
 
 impl<B: Backend> Engine<B> {
@@ -133,9 +159,16 @@ impl<B: Backend> Engine<B> {
         self.stores.blobs.put(bytes.to_vec());
         let _ = self.stores.blobs.pin(fp, &law.def.label);
         let package = law.package.as_ref().map(|p| p.fingerprint().to_string()).unwrap_or_default();
-        let key = [package, law.def.label.clone(), fp.to_string(), taggart_model::sha256_hex(self.kernel_text.as_bytes())];
+        let build = env!("TAGGART_ENGINE_BUILD");
+        let key = attestation_key(build, self.host.compatibility(), &package, &law.def, fp, &self.kernel_text);
         if let Some(r) = results().lock().unwrap().get(&key) {
             return r.clone();
+        }
+        // Passes recorded beside the compiled-code cache are trusted as it is.
+        let dir = self.host.cache_dir().map(|d| d.join("conformance"));
+        if dir.as_ref().is_some_and(|d| d.join(&key).is_file()) {
+            results().lock().unwrap().insert(key, Ok(()));
+            return Ok(());
         }
         if self.fixture_base.is_none() {
             let source = Box::new(MemorySource::default());
@@ -144,6 +177,9 @@ impl<B: Backend> Engine<B> {
             self.fixture_base = Some(Box::new(base));
         }
         let result = self.run_suite(law, bytes);
+        if let (Ok(()), Some(dir)) = (&result, &dir) {
+            attest(dir, &key, &serde_json::json!({ "law": law.def.label, "package": package, "suite": fp, "engine_build": build }));
+        }
         results().lock().unwrap().insert(key, result.clone());
         result
     }
@@ -830,4 +866,232 @@ fn expect_projection(p: &taggart_model::io::Projection, e: &Step) -> Result<(), 
         _ => return Err(format!("`{}` is not a projection expectation", e.rest(0))),
     };
     if ok { Ok(()) } else { fail(e.rest(0), p) }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use taggart_host::Host;
+    use taggart_syntax::suite::STEP_KEYWORDS;
+
+    use super::{attestation_key, results};
+    use crate::pin::{MemorySource, Pin};
+    use crate::schema::{LawDef, Matcher};
+    use crate::{Engine, EngineError};
+
+    /// The shipped kernel's text, made distinct by `tag` so that no other
+    /// test shares its suite results, and the laws and suites it needs.
+    fn kernel(tag: &str) -> (String, MemorySource) {
+        let laws = taggart_lawbuild::build("kernel-laws").unwrap();
+        let text = format!("{}\n; {tag}\n", taggart_kernel::stamped(&[(&laws.name, &laws.fingerprint)]));
+        let source = MemorySource::default();
+        source.insert(laws.bytes().unwrap());
+        for (_, suite) in taggart_kernel::suites() {
+            source.insert(suite.as_bytes().to_vec());
+        }
+        (text, source)
+    }
+
+    /// A host whose cache is a fresh directory, seeded with the compiled
+    /// code the workspace's cache holds so the laws are not compiled again.
+    fn host_in(cache: &Path) -> Arc<Host> {
+        if let Ok(entries) = std::fs::read_dir(taggart_lawbuild::workspace_root().join("target/law-cache")) {
+            for path in entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "cwasm")) {
+                let _ = std::fs::copy(&path, cache.join(path.file_name().unwrap()));
+            }
+        }
+        Arc::new(Host::new().unwrap().with_cache_dir(cache))
+    }
+
+    fn attestations(cache: &Path) -> Vec<serde_json::Value> {
+        let Ok(entries) = std::fs::read_dir(cache.join("conformance")) else { return Vec::new() };
+        entries.map(|e| serde_json::from_slice(&std::fs::read(e.unwrap().path()).unwrap()).unwrap()).collect()
+    }
+
+    #[test]
+    fn a_pass_is_recorded_and_trusted_by_the_next_boot() {
+        let cache = tempfile::tempdir().unwrap();
+        let host = host_in(cache.path());
+        let (text, source) = kernel("a_pass_is_recorded");
+        let first: Engine = Engine::bootstrap(host.clone(), Box::new(source), "kernel@1", &text).unwrap();
+        assert!(first.fixture_base.is_some(), "the first boot runs the suites");
+        let recorded = attestations(cache.path());
+        assert_eq!(recorded.len(), taggart_kernel::suites().len(), "{recorded:#?}");
+        assert!(recorded.iter().all(|r| r["engine_build"] == env!("TAGGART_ENGINE_BUILD")));
+
+        results().lock().unwrap().clear();
+        let (_, source) = kernel("a_pass_is_recorded");
+        let second: Engine = Engine::bootstrap(host, Box::new(source), "kernel@1", &text).unwrap();
+        assert!(second.fixture_base.is_none(), "the second boot runs no suite");
+        assert_eq!(attestations(cache.path()).len(), recorded.len());
+    }
+
+    #[test]
+    fn a_failure_is_not_recorded() {
+        let cache = tempfile::tempdir().unwrap();
+        let host = host_in(cache.path());
+        let (text, source) = kernel("a_failure_is_not_recorded");
+        let suite = taggart_kernel::suites().iter().find(|(n, _)| *n == "law-lineage").unwrap().1;
+        let wrong = suite.replacen("expect cap empirical", "expect pass", 1);
+        let (pinned, failing) = (taggart_model::sha256_hex(suite.as_bytes()), taggart_model::sha256_hex(wrong.as_bytes()));
+        source.insert(wrong.into_bytes());
+        let text = text.replace(&pinned, &failing);
+        let err = Engine::<taggart_ports::memory::Memory>::bootstrap(host, Box::new(source), "kernel@1", &text).err().expect("bootstrap fails");
+        assert!(matches!(&err, EngineError::KernelLaw { law, .. } if law == "law/lineage"), "{err}");
+        assert!(attestations(cache.path()).iter().all(|r| r["suite"] != failing.as_str()));
+    }
+
+    #[test]
+    fn the_key_names_everything_a_pass_depends_on() {
+        let def = LawDef {
+            label: "law/x".into(),
+            hook: "admit".into(),
+            part: None,
+            stratum: 0,
+            pin: Ok(Pin { package: "@taggart/x".into(), version: "0.1.0".into(), export: "x".into(), fingerprint: "ab".repeat(32) }),
+            reads: vec![],
+            matches: vec![Matcher::All],
+            fuel: 1_000,
+            cells: vec![],
+            abi: None,
+            conformance: Some("cd".repeat(32)),
+            kernel: None,
+            stability: "stable".into(),
+            overrides: vec![],
+            requires: vec![],
+            supersedes: vec![],
+        };
+        let key = attestation_key;
+        let base = key("build", 1, "pkg", &def, "suite", "kernel");
+        assert_eq!(base, key("build", 1, "pkg", &def, "suite", "kernel"));
+        let more_fuel = LawDef { fuel: 2_000, ..def.clone() };
+        let other_reads = LawDef { reads: vec!["claims".into()], ..def.clone() };
+        for other in [
+            key("other build", 1, "pkg", &def, "suite", "kernel"),
+            key("build", 2, "pkg", &def, "suite", "kernel"),
+            key("build", 1, "other pkg", &def, "suite", "kernel"),
+            key("build", 1, "pkg", &more_fuel, "suite", "kernel"),
+            key("build", 1, "pkg", &other_reads, "suite", "kernel"),
+            key("build", 1, "pkg", &def, "other suite", "kernel"),
+            key("build", 1, "pkg", &def, "suite", "other kernel"),
+        ] {
+            assert_ne!(base, other);
+        }
+    }
+
+    /// The live view answers `with_object` from the store's object index: it
+    /// agrees with the scan it replaces, and `instances` with `types`.
+    #[test]
+    fn lookups_by_object_agree_with_scans_at_the_head() {
+        use std::collections::{BTreeSet, HashMap};
+
+        use taggart_model::Term;
+        use taggart_ports::memory::Memory;
+        use taggart_ports::Backend;
+
+        use crate::schema::{self, ClaimView, THING};
+
+        let cache = tempfile::tempdir().unwrap();
+        let (text, source) = kernel("lookups_by_object");
+        let host = host_in(cache.path());
+        let e = Engine::<Memory>::boot(Memory::open(), host, Box::new(source), "kernel@1", &text, HashMap::new(), false).unwrap();
+        let view = e.view();
+
+        for r in ["IS", "EXTENDS", "DEPRECATES", "INVERSE"] {
+            let all = view.with_relation(r);
+            let objects: BTreeSet<String> = all.iter().filter(|(_, c)| matches!(c.object, Term::Node(_))).map(|(_, c)| c.object_id()).collect();
+            for o in objects {
+                let scanned: Vec<_> = all.iter().filter(|(_, c)| schema::has_object(c, &o)).map(|(id, _)| id.clone()).collect();
+                let looked: Vec<_> = view.with_object(r, &o).into_iter().map(|(id, _)| id).collect();
+                assert_eq!(looked, scanned, "{r} {o}");
+            }
+        }
+
+        let subjects: BTreeSet<String> = view.with_relation("IS").into_iter().filter(|(_, c)| !c.via_has).map(|(_, c)| c.subject_id()).collect();
+        let mut tys = BTreeSet::from([THING.to_string(), "Claim".to_string()]);
+        for r in ["IS", "EXTENDS"] {
+            tys.extend(view.with_relation(r).into_iter().filter(|(_, c)| matches!(c.object, Term::Node(_))).map(|(_, c)| c.object_id()));
+        }
+        for ty in &tys {
+            let found = schema::instances(&view, ty);
+            for n in &subjects {
+                assert_eq!(found.contains(n), schema::types(&view, n).contains(ty), "{n} as {ty}");
+            }
+        }
+        assert!(schema::instances(&view, "Source").len() > 10, "the kernel's laws are sources");
+        assert!(!schema::hooks(&view, "kernel@1").unwrap().is_empty());
+    }
+
+    /// An install's batch-aware view never answers from the live view's cache.
+    #[test]
+    fn a_layered_view_does_not_answer_from_the_live_cache() {
+        use std::collections::HashMap;
+
+        use taggart_model::{Claim, Modality, Term};
+        use taggart_ports::memory::Memory;
+        use taggart_ports::Backend;
+
+        use crate::schema::{self, Layered};
+
+        let cache = tempfile::tempdir().unwrap();
+        let (text, source) = kernel("a_layered_view");
+        let host = host_in(cache.path());
+        let e = Engine::<Memory>::boot(Memory::open(), host, Box::new(source), "kernel@1", &text, HashMap::new(), false).unwrap();
+        let live = e.view();
+        assert_eq!(schema::relation_info(&live, "NEW-REL"), None);
+        assert!(schema::types(&live, "x").is_empty());
+
+        let must = |s: &str, r: &str, o: &str| Claim::new(Term::node(s), Modality::Must, r, Term::node(o));
+        let batch = [must("NEW-REL", "IS", "Relation"), must("x", "IS", "Producer")];
+        let layered = Layered(&live, &batch);
+        assert!(schema::relation_info(&layered, "NEW-REL").is_some_and(|i| i.declared));
+        assert!(schema::types(&layered, "x").iter().any(|t| t == "Producer"));
+        assert!(schema::instances(&layered, "Producer").contains("x"));
+        assert_eq!(schema::relation_info(&live, "NEW-REL"), None, "the live answer is unchanged");
+    }
+
+    /// Editors read `STEP_KEYWORDS` to know a suite's steps, so it lists
+    /// exactly the keywords this runner reads.
+    #[test]
+    fn the_step_keywords_are_the_ones_the_runner_reads() {
+        let src = include_str!("conformance.rs");
+        let src = &src[..src.find("#[cfg(test)]").expect("the tests follow the runner")];
+        let mut read = std::collections::BTreeSet::new();
+        for lead in ["steps(\"", "step(\"", "need(case, \"", "keyword == \""] {
+            for (i, _) in src.match_indices(lead) {
+                let rest = &src[i + lead.len()..];
+                read.insert(&rest[..rest.find('"').expect("a closing quote")]);
+            }
+        }
+        let listed: std::collections::BTreeSet<&str> = STEP_KEYWORDS.iter().map(|(k, _)| *k).collect();
+        assert_eq!(read, listed);
+    }
+
+    #[test]
+    fn the_flags_are_the_ones_the_runner_reads() {
+        let src = include_str!("conformance.rs");
+        let src = &src[..src.find("#[cfg(test)]").expect("the tests follow the runner")];
+        let quoted = |rest: &str| rest[..rest.find('"').expect("a closing quote")].to_string();
+        let mut read = std::collections::BTreeSet::new();
+        for (i, _) in src.match_indices("opt(") {
+            let call = &src[i + 4..];
+            let call = &call[..call.find(')').expect("a closing paren")];
+            if let Some(at) = call.find(", \"") {
+                read.insert(quoted(&call[at + 3..]));
+            }
+        }
+        for (i, _) in src.match_indices("number(\"") {
+            read.insert(quoted(&src[i + 8..]));
+        }
+        for (i, _) in src.match_indices("strip_prefix(\"") {
+            let key = quoted(&src[i + 14..]);
+            if let Some(key) = key.strip_suffix(':') {
+                read.insert(key.to_string());
+            }
+        }
+        let listed: std::collections::BTreeSet<String> = taggart_syntax::suite::FLAGS.iter().map(|f| f.to_string()).collect();
+        assert_eq!(read, listed);
+    }
 }

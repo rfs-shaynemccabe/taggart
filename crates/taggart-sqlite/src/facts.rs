@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use rusqlite::{params, OptionalExtension};
 use taggart_model::{Claim, ClaimId, ClaimKey, KeyObject};
-use taggart_ports::{Assertion, FactPort, PortError, PortResult, Seq, StoredClaim, Support, SupportId, SupportKind};
+use taggart_ports::{Assertion, FactPort, Generation, PortError, PortResult, Seq, StoredClaim, Support, SupportId, SupportKind};
 
 use crate::cache::EpochCache;
 use crate::{decode, encode, ok, Db};
@@ -15,6 +15,7 @@ struct Caches {
     supports: EpochCache<ClaimId, Vec<Support>>,
     dependents: EpochCache<ClaimId, Vec<Support>>,
     about: EpochCache<String, Vec<ClaimId>>,
+    subject: EpochCache<String, Vec<ClaimId>>,
     relation: EpochCache<String, Vec<ClaimId>>,
     labeled: EpochCache<String, Vec<ClaimId>>,
 }
@@ -26,6 +27,7 @@ impl Caches {
         self.supports.evict(epoch, window);
         self.dependents.evict(epoch, window);
         self.about.evict(epoch, window);
+        self.subject.evict(epoch, window);
         self.relation.evict(epoch, window);
         self.labeled.evict(epoch, window);
     }
@@ -36,6 +38,7 @@ impl Caches {
             + self.supports.len()
             + self.dependents.len()
             + self.about.len()
+            + self.subject.len()
             + self.relation.len()
             + self.labeled.len()
     }
@@ -45,6 +48,7 @@ pub struct SqliteFacts {
     db: Rc<Db>,
     next_ord: Cell<i64>,
     cache: RefCell<Caches>,
+    generation: Generation,
 }
 
 fn kind_name(kind: SupportKind) -> &'static str {
@@ -69,7 +73,7 @@ fn kind_of(name: &str) -> SupportKind {
 impl SqliteFacts {
     pub(crate) fn new(db: Rc<Db>) -> SqliteFacts {
         let next: i64 = ok(db.conn.query_row("SELECT coalesce(max(ord), 0) + 1 FROM claims", [], |r| r.get(0)));
-        SqliteFacts { db, next_ord: Cell::new(next), cache: RefCell::default() }
+        SqliteFacts { db, next_ord: Cell::new(next), cache: RefCell::default(), generation: Generation::default() }
     }
 
     pub(crate) fn cached(&self) -> usize {
@@ -152,11 +156,13 @@ const ABOUT: &str = "SELECT i.hex FROM (
         SELECT n, ord FROM claims WHERE subject = ?1
         UNION SELECT n, ord FROM claims WHERE object_kind = 'node' AND object = ?1
     ) c JOIN ids i ON i.n = c.n ORDER BY c.ord";
+const WITH_SUBJECT: &str = "SELECT i.hex FROM claims c JOIN ids i ON i.n = c.n WHERE c.subject = ?1 ORDER BY c.ord";
 const WITH_RELATION: &str = "SELECT i.hex FROM claims c JOIN ids i ON i.n = c.n WHERE c.relation = ?1 ORDER BY c.ord";
 const LABELED: &str = "SELECT i.hex FROM claims c JOIN ids i ON i.n = c.n WHERE c.label = ?1 ORDER BY i.hex";
 
 impl FactPort for SqliteFacts {
     fn upsert_claim(&mut self, id: &ClaimId, key: &ClaimKey, claim: &Claim, seq: Seq) -> bool {
+        self.generation.bump();
         let epoch = self.tick();
         let n = self.db.intern(&id.0);
         let old: Option<Option<String>> = ok(self
@@ -215,6 +221,7 @@ impl FactPort for SqliteFacts {
         let stored = StoredClaim { id: id.clone(), key: key.clone(), claim: claim.clone(), first_seq: seq };
         cache.claims.put(id.clone(), Some(stored), epoch);
         cache.relation.update(&key.relation, epoch, |ids| ids.push(id.clone()));
+        cache.subject.update(&key.subject, epoch, |ids| ids.push(id.clone()));
         cache.about.update(&key.subject, epoch, |ids| ids.push(id.clone()));
         if let KeyObject::Node(o) = &key.object {
             if o != &key.subject {
@@ -244,6 +251,10 @@ impl FactPort for SqliteFacts {
 
     fn with_relation(&self, relation: &str) -> Vec<ClaimId> {
         self.list(|c| &mut c.relation, relation, WITH_RELATION)
+    }
+
+    fn with_subject(&self, node: &str) -> Vec<ClaimId> {
+        self.list(|c| &mut c.subject, node, WITH_SUBJECT)
     }
 
     fn about(&self, node: &str) -> Vec<ClaimId> {
@@ -354,5 +365,9 @@ impl FactPort for SqliteFacts {
 
     fn supports_via(&self, kind: SupportKind, via: &str) -> Vec<Support> {
         self.load_supports("SELECT id FROM supports WHERE kind = ?1 AND via = ?2 ORDER BY id", &[&kind_name(kind), &via])
+    }
+
+    fn generation(&self) -> u64 {
+        self.generation.get()
     }
 }

@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use taggart_engine::{Engine, RunReport, SourceDecl, SourceKind};
-use taggart_ports::{Backend, BlobPort, LogPort};
+use taggart_ports::{Backend, BlobPort, FactPort, LogPort, ProjectionPort};
 
 use crate::adapter::{self, RunnerProducer};
 use crate::exec::{self, Limits, Revision, SourceRunner};
@@ -50,15 +50,25 @@ pub struct Sources {
     pub limits: Limits,
     wasi: Arc<WasiHost>,
     slots: BTreeMap<String, Slot>,
+    /// The facts and projection generations the last sync read.
+    synced: Option<(u64, u64)>,
+    /// The last sync disabled a prompt, whose file may since have appeared.
+    prompts_pending: bool,
 }
 
 impl Sources {
     pub fn new(resolver: Resolver, wasi: Arc<WasiHost>) -> Sources {
-        Sources { resolver, limits: Limits::default(), wasi, slots: BTreeMap::new() }
+        Sources { resolver, limits: Limits::default(), wasi, slots: BTreeMap::new(), synced: None, prompts_pending: false }
     }
 
-    /// Brings running sources in line with what the store declares.
+    /// Brings running sources in line with what the store declares. Does
+    /// nothing if the store has not changed since the last sync.
     pub fn sync<B: Backend>(&mut self, engine: &mut Engine<B>) {
+        let at = (engine.stores().facts.generation(), engine.stores().projection.generation());
+        if self.synced == Some(at) && !self.prompts_pending {
+            return;
+        }
+        self.synced = Some(at);
         let declared = engine.sources();
         let resolver = match engine.registry() {
             Some(base) => Resolver { fetcher: crate::Fetcher { registry: Registry::new(base), ..self.resolver.fetcher.clone() }, ..self.resolver.clone() },
@@ -84,9 +94,11 @@ impl Sources {
     /// does not match its pin stays out, with a `health:` warning, and the
     /// recipes that name it offer no contract.
     fn sync_prompts<B: Backend>(&mut self, engine: &mut Engine<B>) {
+        self.prompts_pending = false;
         for (prompt, spec) in engine.prompts() {
             let Some((path, hex)) = spec.strip_prefix("file://").and_then(|s| s.rsplit_once("@sha256:")) else {
                 engine.raise_health(&format!("prompt {prompt} is disabled: `{spec}` is not file://PATH@sha256:HEX"));
+                self.prompts_pending = true;
                 continue;
             };
             let hex = hex.to_ascii_lowercase();
@@ -101,9 +113,13 @@ impl Sources {
                         engine.put_prompt(&bytes);
                     } else {
                         engine.raise_health(&format!("prompt {prompt} is disabled: {path} is sha256:{got}, not the pinned sha256:{hex}"));
+                        self.prompts_pending = true;
                     }
                 }
-                Err(e) => engine.raise_health(&format!("prompt {prompt} is disabled: {}: {e}", file.display())),
+                Err(e) => {
+                    engine.raise_health(&format!("prompt {prompt} is disabled: {}: {e}", file.display()));
+                    self.prompts_pending = true;
+                }
             }
         }
     }

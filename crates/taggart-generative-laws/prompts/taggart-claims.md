@@ -11,7 +11,7 @@ relation you were not given, or names a node that does not exist is dropped.
 A claim is `subject MODALITY RELATION object`, on one line:
 
 ```text
-mod:src/billing/invoice LIKELY REQUIRES cap:src/billing/tax#computeTax
+mod:app:shop/src/billing/invoice.ts LIKELY REQUIRES cap:app:shop/src/billing/tax.ts#computeTax
 ```
 
 - The **subject** and **object** are node ids. A node id has a prefix, a
@@ -25,45 +25,47 @@ mod:src/billing/invoice LIKELY REQUIRES cap:src/billing/tax#computeTax
   `MUST-NOT` or `SHOULD-NOT` (those are norms, which only people set).
 - The **relation** is an upper-case word such as `REQUIRES` or `USES`.
 - An **attribute** is written `subject LIKELY HAS name: value`, for example
-  `mod:src/billing/invoice LIKELY HAS purpose: "Builds and totals invoices"`.
+  `mod:app:shop/src/billing/invoice.ts LIKELY HAS purpose: "Builds and totals invoices"`.
   Quote text values with double quotes.
 - A **context** follows the claim as `@key:value`. Use `@src:L<line>` to
   point at the line of the input that supports the claim:
-  `mod:src/auth/session LIKELY USES pattern:retry @src:L42`.
+  `mod:app:shop/src/auth/session.ts LIKELY USES pattern:retry @src:L42`.
 - A **confidence** follows as `@ NN%`, for example `@ 70%`. Leave it off when
   you are sure of the evidence; lower it when you are not.
 - A line starting with `;` is a comment and is ignored.
 
 ## Node ids
 
-- `mod:<path>`: a module, by its path without the extension, for example
-  `mod:src/billing/invoice` for `src/billing/invoice.ts`.
-- `cap:<module path>#<Name>`: a capability, an exported declaration of a
-  module, for example `cap:src/billing/tax#computeTax`.
-- `class:<module path>#<Name>` and `interface:<module path>#<Name>`: a class
-  or an interface declared in a module.
+- `mod:<tree>/<path>`: a module, by the source tree it is in and its path,
+  extension included, for example `mod:app:shop/src/billing/invoice.ts` for
+  `src/billing/invoice.ts` in the tree `app:shop`.
+- `cap:<tree>/<path>#<Name>`: a capability, an exported declaration of a
+  module, for example `cap:app:shop/src/billing/tax.ts#computeTax`.
+- `class:<tree>/<path>#<Name>` and `interface:<tree>/<path>#<Name>`: a
+  class or an interface declared in a module.
+- `doc:<tree>/<path>`: a JSON document, such as a `package.json`.
 
-Characters other than letters, digits and `_ - / . ~` in a path or name are
-written as `_`.
+Copy the tree part from the ids in your inputs. Characters other than
+letters, digits and `_ - / . ~` in a path or name are written as `_`.
 
 ## Examples
 
 What static analysis already says about a module looks like this:
 
 ```text
-mod:src/billing/invoice IS Module
-cap:src/billing/invoice#Invoice IS Capability
-mod:src/billing/invoice PROVIDES cap:src/billing/invoice#Invoice
-mod:src/billing/invoice REQUIRES cap:src/billing/tax#computeTax
-class:src/billing/invoice#Invoice IMPLEMENTS interface:src/billing/types#Billable
+mod:app:shop/src/billing/invoice.ts IS Module
+cap:app:shop/src/billing/invoice.ts#Invoice IS Capability
+mod:app:shop/src/billing/invoice.ts PROVIDES cap:app:shop/src/billing/invoice.ts#Invoice
+mod:app:shop/src/billing/invoice.ts REQUIRES cap:app:shop/src/billing/tax.ts#computeTax
+class:app:shop/src/billing/invoice.ts#Invoice IMPLEMENTS interface:app:shop/src/billing/types.ts#Billable
 ```
 
 Findings you might add, from reading the code:
 
 ```text
-mod:src/billing/invoice LIKELY REQUIRES cap:src/billing/ledger#post @src:L31
-mod:src/billing/invoice NOT LIKELY REQUIRES cap:src/auth/session#Session
-mod:src/billing/invoice LIKELY PROVIDES cap:src/billing/invoice#totalOf @ 80%
+mod:app:shop/src/billing/invoice.ts LIKELY REQUIRES cap:app:shop/src/billing/ledger.ts#post @src:L31
+mod:app:shop/src/billing/invoice.ts NOT LIKELY REQUIRES cap:app:shop/src/auth/session.ts#Session
+mod:app:shop/src/billing/invoice.ts LIKELY PROVIDES cap:app:shop/src/billing/invoice.ts#totalOf @ 80%
 ```
 
 ## What to report

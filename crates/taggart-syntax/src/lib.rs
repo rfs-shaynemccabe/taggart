@@ -5,9 +5,13 @@
 //! AST and the model, prints canonical text, and renders diagnostics.
 
 pub mod ast;
+#[cfg(feature = "editor")]
+pub mod editor;
 mod error;
 mod lower;
 pub mod print;
+#[cfg(feature = "session")]
+pub mod session;
 pub mod sexpr;
 pub mod suite;
 
@@ -37,6 +41,14 @@ pub const RULE_GRAMMAR: &str = include_str!("grammar/rule.pest");
 /// Parses claim text into blocks, keeping the surface structure.
 pub fn parse_document(src: &str) -> Result<ast::Document, SyntaxError> {
     lower::document(src)
+}
+
+/// Parses claim text, carrying on past errors: the blocks that parse, and an
+/// error for each block that does not.
+#[cfg(feature = "editor")]
+pub fn parse_document_recovering(src: &str) -> (ast::Document, Vec<SyntaxError>) {
+    let parsed = editor::parse(src);
+    (parsed.document, parsed.errors)
 }
 
 /// Parses claim text and expands sugar: one model claim per statement.

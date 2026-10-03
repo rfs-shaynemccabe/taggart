@@ -83,9 +83,25 @@ impl SubmitOutcome {
     }
 }
 
+/// What [`Engine::check`] found a write would get.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Check {
+    /// As `submit` would answer it, with proposal 0.
+    pub outcome: SubmitOutcome,
+    /// The caps and demotions it would get, by law.
+    pub judged: Vec<(String, Verdict)>,
+}
+
 enum Admission {
     Admit { write: Write, key: KeyOutput, capped: bool },
     Stop(SubmitOutcome),
+}
+
+enum Admitted {
+    Admit { write: Write, key: KeyOutput, capped: bool },
+    /// `by_law` when an admit law's own verdict, which is logged with the rest.
+    Refused { law: String, why: Vec<String>, by_law: bool },
+    Held { write: Write, law: String, queue: String, why: Vec<String> },
 }
 
 impl<B: Backend> Engine<B> {
@@ -404,24 +420,40 @@ impl<B: Backend> Engine<B> {
         SubmitOutcome::Held { proposal, law, queue, why }
     }
 
+    fn admit(&mut self, proposal: ProposalId, write: Write, key: KeyOutput) -> Admission {
+        let (admitted, verdicts) = self.admission(write, key);
+        for (law, verdict) in verdicts {
+            let _ = self.stores.log.append(LogRecord::Verdict { proposal, law, verdict });
+        }
+        Admission::Stop(match admitted {
+            Admitted::Admit { write, key, capped } => return Admission::Admit { write, key, capped },
+            Admitted::Refused { law, why, by_law: true } => SubmitOutcome::Rejected { proposal, law, why },
+            Admitted::Refused { law, why, by_law: false } => self.rejected(proposal, &law, why),
+            Admitted::Held { write, law, queue, why } => self.hold(proposal, write, law, queue, why),
+        })
+    }
+
     /// Runs the admit laws a stratum at a time, so each stratum sees the
     /// tags the ones before it added. A reject or hold stops the write;
     /// demotions add tags; a cap lowers the modality, re-keys, and admits
-    /// again from the first stratum.
-    fn admit(&mut self, proposal: ProposalId, mut write: Write, mut key: KeyOutput) -> Admission {
+    /// again from the first stratum. Logs nothing: the laws' verdicts come
+    /// back in the order they were given.
+    fn admission(&self, mut write: Write, mut key: KeyOutput) -> (Admitted, Vec<(String, Verdict)>) {
         let mut capped = false;
+        let mut given = Vec::new();
         let strata: BTreeSet<i64> =
             self.laws.values().filter(|l| l.def.hook == entry::Admit::HOOK).map(|l| l.def.stratum).collect();
         'caps: for _ in 0..=MAX_CAPS {
             for &stratum in &strata {
                 let input = AdmitInput { write: self.write_view(&write, &key, capped) };
-                let verdicts = self.verdicts_in::<entry::Admit>(proposal, &write, &input, Some(stratum));
+                let verdicts = self.judged_in::<entry::Admit>(&write, &input, Some(stratum));
+                given.extend(verdicts.iter().cloned());
                 if let Some((law, Verdict::Reject { why })) = verdicts.iter().find(|(_, v)| matches!(v, Verdict::Reject { .. })) {
-                    return Admission::Stop(SubmitOutcome::Rejected { proposal, law: law.clone(), why: why.clone() });
+                    return (Admitted::Refused { law: law.clone(), why: why.clone(), by_law: true }, given);
                 }
                 if let Some((law, Verdict::Hold { queue, why })) = verdicts.iter().find(|(_, v)| matches!(v, Verdict::Hold { .. })) {
                     let (law, queue, why) = (law.clone(), queue.clone(), why.clone());
-                    return Admission::Stop(self.hold(proposal, write, law, queue, why));
+                    return (Admitted::Held { write, law, queue, why }, given);
                 }
                 for (_, v) in &verdicts {
                     if let Verdict::Demote { tag, .. } = v {
@@ -436,15 +468,76 @@ impl<B: Backend> Engine<B> {
                     write.claim.modality = modality;
                     key = match self.key(&write.claim) {
                         Ok(k) => k,
-                        Err(e) => return Admission::Stop(self.rejected(proposal, "law/claim-key", vec![e])),
+                        Err(e) => return (Admitted::Refused { law: "law/claim-key".into(), why: vec![e], by_law: false }, given),
                     };
                     capped = true;
                     continue 'caps;
                 }
             }
-            return Admission::Admit { write, key, capped };
+            return (Admitted::Admit { write, key, capped }, given);
         }
-        Admission::Stop(self.rejected(proposal, "core", vec!["the write was capped too many times".into()]))
+        let why = vec!["the write was capped too many times".into()];
+        (Admitted::Refused { law: "core".into(), why, by_law: false }, given)
+    }
+
+    /// What the laws would make of a write, found without proposing it:
+    /// nothing is logged, held or committed, and nothing settles. A law
+    /// declaration's artifact is not vendored, and a node is not checked
+    /// against its types' shapes, since both happen only in an install.
+    pub fn check(&self, mut write: Write) -> Check {
+        let proposal = ProposalId(0);
+        let refused = |law: &str, why: Vec<String>| Check {
+            outcome: SubmitOutcome::Rejected { proposal, law: law.into(), why },
+            judged: Vec::new(),
+        };
+        if write.claim.confidence == Some(0) {
+            write.retract = true;
+        }
+        let key = match self.key(&write.claim) {
+            Ok(k) => k,
+            Err(e) => return refused("law/claim-key", vec![e]),
+        };
+        if let Some(why) = self.root_check(&write, &key.key.relation) {
+            return refused("law/root", why);
+        }
+        if let Some(law) = self.blocking_law(&write, &key.id) {
+            return Check { outcome: SubmitOutcome::Blocked { proposal, law }, judged: Vec::new() };
+        }
+        let mut judged = Vec::new();
+        let declares = !write.retract && write.claim.modality == Modality::Must && !write.claim.negated;
+        if declares {
+            match self.single_declaration(&write, &key) {
+                Err((law, why)) => return refused(&law, why),
+                Ok(None) => {}
+                Ok(Some(decl)) => {
+                    let mut worst = (Verdict::Pass, String::new());
+                    for (law, v) in self.judged_in::<entry::Register>(&write, &decl, None) {
+                        if v.severity() > worst.0.severity() {
+                            worst = (v, law);
+                        }
+                    }
+                    match worst {
+                        (Verdict::Reject { why }, law) => return refused(&law, why),
+                        (Verdict::Hold { queue, why }, law) => {
+                            return Check { outcome: SubmitOutcome::Held { proposal, law, queue, why }, judged }
+                        }
+                        (Verdict::Demote { tag, why }, law) => {
+                            write.claim.add_tag(&tag);
+                            judged.push((law, Verdict::Demote { tag, why }));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let (admitted, verdicts) = self.admission(write, key);
+        judged.extend(verdicts.into_iter().filter(|(_, v)| matches!(v, Verdict::Cap { .. } | Verdict::Demote { .. })));
+        let outcome = match admitted {
+            Admitted::Admit { write, key, .. } => SubmitOutcome::Committed { proposal, id: key.id, claim: write.claim },
+            Admitted::Refused { law, why, .. } => SubmitOutcome::Rejected { proposal, law, why },
+            Admitted::Held { law, queue, why, .. } => SubmitOutcome::Held { proposal, law, queue, why },
+        };
+        Check { outcome, judged }
     }
 
     /// The single most severe verdict of a hook's laws, with the law that gave it.
@@ -472,6 +565,15 @@ impl<B: Backend> Engine<B> {
         input: &E::Input,
         stratum: Option<i64>,
     ) -> Vec<(String, Verdict)> {
+        let out = self.judged_in::<E>(write, input, stratum);
+        for (law, verdict) in &out {
+            let _ = self.stores.log.append(LogRecord::Verdict { proposal, law: law.clone(), verdict: verdict.clone() });
+        }
+        out
+    }
+
+    /// The verdicts of the laws that apply, unlogged, up to the first reject.
+    fn judged_in<E: Verdicts>(&self, write: &Write, input: &E::Input, stratum: Option<i64>) -> Vec<(String, Verdict)> {
         let subject = write.claim.subject_id();
         let mut laws: Vec<&LoadedLaw> = self
             .laws
@@ -491,9 +593,6 @@ impl<B: Backend> Engine<B> {
             if stop {
                 break;
             }
-        }
-        for (law, verdict) in &out {
-            let _ = self.stores.log.append(LogRecord::Verdict { proposal, law: law.clone(), verdict: verdict.clone() });
         }
         out
     }

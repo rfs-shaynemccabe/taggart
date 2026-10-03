@@ -18,14 +18,12 @@ fn root() -> PathBuf {
     taggart_lawbuild::workspace_root()
 }
 
-/// Builds and publishes the law packages and sources once; each store
-/// then boots `prebuilt` on them.
+/// Builds and publishes the law packages and sources once, unless
+/// `cargo xtask test` already has; each store then boots `prebuilt` on them.
 fn built() {
     static BUILT: OnceLock<()> = OnceLock::new();
     BUILT.get_or_init(|| {
-        let laws = taggart_lawbuild::build_all().expect("building law packages");
-        taggart_lawbuild::build_sources().expect("building sources");
-        taggart_lawbuild::publish_laws(&laws).expect("publishing laws");
+        taggart_lawbuild::built_for_tests().expect("building the laws and sources");
     });
 }
 
@@ -221,6 +219,40 @@ fn claim_text_that_names_two_claims_lists_them() {
         Ok(Reply::Found(f)) => assert_eq!(f.id, direct),
         other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn check_says_what_writes_would_get_and_writes_nothing() {
+    let mut c = connect(Class::Operator);
+    dialects(&mut c);
+    committed(&mut c, "cap:y MUST IS Capability");
+    observe(&mut c, "mod:a", "mod:a IS Module");
+    let before = head(&mut c);
+    let text = "mod:a MUST REQUIRES cap:y\nmod:a LIKELY REQUIRES cap:y\ncap:y REQUIRES mod:a\nmod:a REQIRES cap:y\n";
+    let checked = match ok(&mut c, Request::Check { text: text.into(), principal: Some("agent:eve".into()), stamp: false }) {
+        Reply::Checked(v) => v,
+        r => panic!("check: {r:?}"),
+    };
+    let lines: Vec<(u32, Status, Option<&str>)> =
+        checked.iter().map(|k| (k.span.line, k.outcome.status, k.outcome.law.as_deref())).collect();
+    assert_eq!(
+        lines,
+        [
+            (1, Status::CommittedWithChanges, None),
+            (2, Status::Committed, None),
+            (3, Status::Refused, Some("law/admits")),
+            (4, Status::Refused, Some("law/admits")),
+        ]
+    );
+    assert!(checked[0].outcome.changes[0].contains("law/normative-write"), "{:?}", checked[0].outcome);
+    assert!(checked[3].outcome.hints[0].contains("did you mean REQUIRES"), "{:?}", checked[3].outcome);
+    assert_eq!(head(&mut c), before, "a check writes nothing");
+    match ok(&mut c, Request::Held { page: Page::default() }) {
+        Reply::Held(page) => assert_eq!(page.total, 0),
+        r => panic!("held: {r:?}"),
+    }
+    let e = fails(&mut c, Request::Check { text: "mod:a MUST".into(), principal: None, stamp: false });
+    assert_eq!(e.code, ErrorCode::BadRequest);
 }
 
 #[test]

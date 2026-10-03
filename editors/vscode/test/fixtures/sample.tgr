@@ -1,0 +1,17 @@
+; A session: commands, claim text, and a braced block.
+:install dialect/code ../dialect-code.tg
+cap:x MUST IS Capability
+
+:observe mod:a
+  mod:a IS Module
+  mod:a REQUIRES cap:x
+
+:find mod:a DEPENDS-ON ?b
+:why %1
+:as agent:eve
+:{
+mod:a MUST REQUIRES cap:y
+mod:b MUST REQUIRES cap:y
+:}
+:q
+:frobnicate

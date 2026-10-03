@@ -8,7 +8,8 @@ publish.workspace = true
 [dependencies]
 anyhow = "1"
 pest_meta = "2.9"
-taggart-syntax = { workspace = true, features = ["diagnostics"] }
+serde_json = "1"
+taggart-syntax = { workspace = true, features = ["diagnostics", "session"] }
 taggart-lawbuild = { workspace = true }
 taggart-kernel = { workspace = true }
 taggart-model = { workspace = true }

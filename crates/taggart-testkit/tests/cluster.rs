@@ -9,16 +9,12 @@ use taggart_testkit::taggart_engine::{Row, SubmitOutcome};
 use taggart_testkit::taggart_model::Modality::{Empirical, Must, Observed};
 use taggart_testkit::taggart_ports::FactPort;
 use taggart_testkit::taggart_runner::Sources;
-use taggart_testkit::{built_source, fixtures_dir, sources, Harness};
+use taggart_testkit::{fixtures_dir, sources, Harness};
 
-/// dialect/code and kernel/cluster, with `extractor:lsp` re-pinned to the
-/// built artifact.
+/// dialect/code and kernel/cluster.
 fn harness() -> Harness {
     let mut h = Harness::dialect();
     h.install_kernel("kernel/cluster");
-    let repin = format!("extractor:lsp MUST HAS implementation: `{}`", built_source("lsp-process").specifier());
-    let refused: Vec<SubmitOutcome> = h.install("dialect/lsp", &repin).into_iter().filter(|o| !o.is_committed()).collect();
-    assert!(refused.is_empty(), "{refused:#?}");
     h
 }
 
@@ -69,14 +65,14 @@ fn two_domains_become_two_clusters() {
     assert_eq!(found.len(), 2, "{found:?}");
     for (k, members) in &found {
         assert_eq!(members.len(), 3, "{found:?}");
-        let domain = k.split('/').nth(1).unwrap();
-        assert!(members.iter().all(|m| m.split('/').nth(1) == Some(domain)), "{found:?}");
+        let domain = k.split('/').nth(2).unwrap();
+        assert!(members.iter().all(|m| m.split('/').nth(2) == Some(domain)), "{found:?}");
         assert!(members.contains(&k.replacen("cluster:", "mod:", 1)), "a cluster is named by its medoid: {found:?}");
         assert_eq!(column(&h, &format!("{k} LIKELY HAS cohesion: ?c"), "c").len(), 1, "{k}");
     }
-    assert!(h.holds("mod:src/billing/tax", Observed, "IS", "Module"), "extractor:lsp read the same tree");
+    assert!(h.holds("mod:app:shop/src/billing/tax.ts", Observed, "IS", "Module"), "extractor:lsp read the same tree");
     assert!(!column(&h, "?a LIKELY SIMILAR-TO ?b", "a").is_empty());
-    assert!(h.get("mod:src/billing/tax", Observed, "IN", &found[0].0).is_none(), "cluster claims are never observed");
+    assert!(h.get("mod:app:shop/src/billing/tax.ts", Observed, "IN", &found[0].0).is_none(), "cluster claims are never observed");
 }
 
 /// dialect/code and kernel/cluster, with modules `mod:a` to `mod:f`, for the
