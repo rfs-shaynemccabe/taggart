@@ -6,9 +6,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::ffi::OsString;
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use taggart_engine::{Engine, ReadView, RunReport, SubmitOutcome};
+use taggart_engine::ops::OpStatus;
+use taggart_engine::{Engine, EngineError, ReadView, RunReport, SubmitOutcome};
 use taggart_host::Host;
 use taggart_lawbuild::{BuiltLaws, BuiltSource};
 use taggart_model::{Claim, ClaimId, Modality, Term, Verdict, Write, STORE_SCOPE, SYSTEM_PRINCIPAL};
@@ -21,6 +22,7 @@ use taggart_wire::{
 };
 
 use crate::convert;
+use crate::paging::{self, Cursor};
 use crate::echo::{Echo, EchoLog};
 
 /// How the daemon boots: `taggartd`'s flags, which the REPL shares.
@@ -40,6 +42,8 @@ pub struct Options {
     pub refresh_concurrency: Option<usize>,
     /// The store's file, reopened if it exists; in memory when `None`.
     pub store: Option<PathBuf>,
+    /// Upgrade a store that runs another kernel to the shipped one.
+    pub upgrade_kernel: bool,
 }
 
 impl Options {
@@ -53,6 +57,7 @@ impl Options {
             prebuilt: false,
             refresh_concurrency: None,
             store: None,
+            upgrade_kernel: false,
         }
     }
 
@@ -68,6 +73,7 @@ impl Options {
             "--embed" => self.embed = true,
             "--prebuilt" => self.prebuilt = true,
             "--store" => self.store = Some(base.join(value(arg)?)),
+            "--upgrade-kernel" => self.upgrade_kernel = true,
             "--refresh-concurrency" => {
                 let n = value(arg)?;
                 let n = n.parse::<usize>().ok().filter(|n| *n > 0).ok_or_else(|| format!("--refresh-concurrency takes a positive number, not {n}"))?;
@@ -98,6 +104,9 @@ impl Options {
         }
         if let Some(s) = &self.store {
             f.extend(["--store".into(), s.clone().into()]);
+        }
+        if self.upgrade_kernel {
+            f.push("--upgrade-kernel".into());
         }
         f
     }
@@ -137,18 +146,77 @@ impl From<String> for BootError {
     }
 }
 
-/// One connection's session: who it writes as, and what it may call.
+/// One connection's session: who it writes as, what it may call, and the
+/// chunks it has put.
 #[derive(Clone, Debug)]
 pub struct ConnState {
     pub principal: String,
     hello_principal: String,
     pub tier: Class,
     pub ready: bool,
+    chunks: HashMap<String, Vec<u8>>,
 }
 
 impl Default for ConnState {
     fn default() -> ConnState {
-        ConnState { principal: String::new(), hello_principal: String::new(), tier: Class::Read, ready: false }
+        ConnState { principal: String::new(), hello_principal: String::new(), tier: Class::Read, ready: false, chunks: HashMap::new() }
+    }
+}
+
+/// The most bytes one connection's chunks hold at once.
+pub const MAX_CHUNKED: usize = 1 << 30;
+
+/// What a connection's requests are answered as, wherever they go.
+#[derive(Clone, Debug)]
+pub(crate) struct ConnInfo {
+    pub principal: String,
+    pub tier: Class,
+    pub ready: bool,
+}
+
+impl ConnState {
+    /// The session a reader answers a connection's read in.
+    pub(crate) fn reading(info: &ConnInfo) -> ConnState {
+        ConnState { principal: info.principal.clone(), tier: info.tier, ready: info.ready, ..ConnState::default() }
+    }
+
+    pub(crate) fn info(&self) -> ConnInfo {
+        ConnInfo { principal: self.principal.clone(), tier: self.tier, ready: self.ready }
+    }
+
+    fn put_chunk(&mut self, bytes: Vec<u8>) -> Result<(String, u64), Error> {
+        let sha = taggart_model::sha256_hex(&bytes);
+        let size = bytes.len() as u64;
+        let held: usize = self.chunks.values().map(Vec::len).sum();
+        if !self.chunks.contains_key(&sha) && held + bytes.len() > MAX_CHUNKED {
+            return Err(Error::bad_request(format!("this connection already holds {held} bytes of chunks, and holds at most {MAX_CHUNKED}"))
+                .hint("record the content the chunks so far make up, which releases them, then put the rest"));
+        }
+        self.chunks.insert(sha.clone(), bytes);
+        Ok((sha, size))
+    }
+
+    /// The bytes of `content`, its chunks joined in order.
+    fn bytes(&self, content: &wire::Content) -> Result<Vec<u8>, Error> {
+        let wire::Content::Chunks(shas) = content else { return content.bytes().map_err(Error::bad_request) };
+        let mut out = Vec::new();
+        for sha in shas {
+            let chunk = self.chunks.get(sha).ok_or_else(|| {
+                Error::not_found(format!("this connection holds no chunk {sha}"))
+                    .hint("put it with `put_chunk`; chunks last only as long as the connection they were put on")
+            })?;
+            out.extend_from_slice(chunk);
+        }
+        Ok(out)
+    }
+
+    /// Lets go of the chunks `content` names, once it is recorded.
+    fn release(&mut self, content: &wire::Content) {
+        if let wire::Content::Chunks(shas) = content {
+            for sha in shas {
+                self.chunks.remove(sha);
+            }
+        }
     }
 }
 
@@ -227,12 +295,21 @@ fn open_in(
         return Err(format!("vendoring {}: {}", taggart_kernel::LABEL, vendored.why()));
     }
     let reopened = stores.log.head() > 0;
-    let mut engine = Engine::open(stores, host.clone(), Box::new(laws.source()), taggart_kernel::LABEL, &kernel).map_err(|e| {
-        if reopened {
-            format!("reopening the store failed: {e}")
-        } else {
-            format!("bootstrap failed: {e}")
-        }
+    let source = Box::new(laws.source());
+    let opened = if options.upgrade_kernel {
+        Engine::open_upgrading(stores, host.clone(), source, taggart_kernel::LABEL, &kernel).map(|(engine, upgrade)| {
+            if let Some(u) = upgrade {
+                println!("taggartd: {u}");
+            }
+            engine
+        })
+    } else {
+        Engine::open(stores, host.clone(), source, taggart_kernel::LABEL, &kernel)
+    };
+    let mut engine = opened.map_err(|e| match e {
+        EngineError::KernelChanged { .. } => format!("reopening the store failed: {e}; --upgrade-kernel upgrades it"),
+        _ if reopened => format!("reopening the store failed: {e}"),
+        _ => format!("bootstrap failed: {e}"),
     })?;
     if let Some(e) = embedder {
         engine.set_embedder(e.clone());
@@ -287,29 +364,9 @@ fn distance(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
-/// A cursor: the offset of the next item, and the log position the first
-/// page was read at.
-fn cursor(page: &Page) -> Result<Option<(usize, Seq)>, Error> {
-    let Some(c) = &page.cursor else { return Ok(None) };
-    let bad = || Error::bad_request(format!("`{c}` is not a cursor")).hint("pass a `next_cursor` from the page before, unchanged");
-    let (offset, at) = c.split_once('@').ok_or_else(bad)?;
-    Ok(Some((offset.parse().map_err(|_| bad())?, at.parse().map_err(|_| bad())?)))
-}
+mod ops;
 
-/// The page of `items` that `page` asks for; later cursors carry `at`.
-fn paginate<T>(items: Vec<T>, page: &Page, at: Seq) -> Result<Paged<T>, Error> {
-    let offset = cursor(page)?.map_or(0, |c| c.0);
-    let total = items.len();
-    let rest = items.into_iter().skip(offset);
-    Ok(match page.limit {
-        None => Paged { items: rest.collect(), total, next_cursor: None },
-        Some(limit) => {
-            let limit = limit.max(1);
-            let next_cursor = (offset + limit < total).then(|| format!("{}@{at}", offset + limit));
-            Paged { items: rest.take(limit).collect(), total, next_cursor }
-        }
-    })
-}
+pub(crate) use ops::Activity;
 
 pub struct Service {
     built: Vec<BuiltLaws>,
@@ -335,7 +392,26 @@ pub struct Service {
     pub shutdown: bool,
     /// The view the current read answered in, when it took one.
     answered: Option<wire::EffectiveView>,
+    /// A reader beside the writer: it answers reads only, and leaves the
+    /// sources to the writer.
+    reader: bool,
+    /// The operations the writer is running.
+    ops: ops::Ops,
     _lock: Option<File>,
+}
+
+/// What a reader boots from: the writer's configuration, which crosses
+/// threads where its engine cannot.
+#[derive(Clone)]
+pub(crate) struct Seed {
+    built: Vec<BuiltLaws>,
+    built_sources: Vec<BuiltSource>,
+    host: Arc<Host>,
+    wasi: Arc<WasiHost>,
+    laws: LawResolver,
+    resolver: Resolver,
+    options: Options,
+    embedder: Option<Embedder>,
 }
 
 impl Service {
@@ -383,18 +459,103 @@ impl Service {
             remembered_order: VecDeque::new(),
             shutdown: false,
             answered: None,
+            reader: false,
+            ops: ops::Ops::default(),
             _lock: lock,
         };
         service.sources.sync(&mut service.engine);
+        service.resume_ops();
         Ok(service)
+    }
+
+    /// What a reader of this store boots from; `None` for a store in memory,
+    /// which only its writer can read.
+    pub(crate) fn seed(&self) -> Option<Seed> {
+        self.options.store.as_ref()?;
+        Some(Seed {
+            built: self.built.clone(),
+            built_sources: self.built_sources.clone(),
+            host: self.host.clone(),
+            wasi: self.wasi.clone(),
+            laws: self.laws.clone(),
+            resolver: self.sources.resolver.clone(),
+            options: self.options.clone(),
+            embedder: self.embedder.clone(),
+        })
+    }
+
+    /// A reader over the store `seed`'s writer holds, and the head of the
+    /// snapshot it opened at. Its read transaction stays open until
+    /// [`Service::end_read`].
+    pub(crate) fn boot_reader(seed: Seed) -> Result<(Service, Seq), String> {
+        let path = seed.options.store.clone().ok_or("a store in memory has no readers")?;
+        let stores = Sqlite::open_reader(&path, SqliteOptions::default())?;
+        let at = Sqlite::begin_read(&stores);
+        let kernel = stamp(taggart_kernel::kernel_text(), &seed.built, &[]);
+        let source = Box::new(seed.laws.source());
+        let mut engine = Engine::open_reader(stores, seed.host.clone(), source, taggart_kernel::LABEL, &kernel)
+            .map_err(|e| format!("opening a reader: {e}"))?;
+        if let Some(e) = &seed.embedder {
+            engine.set_embedder(e.clone());
+        }
+        let service = Service {
+            sources: sources(seed.resolver, seed.wasi.clone(), &seed.options),
+            built: seed.built,
+            built_sources: seed.built_sources,
+            host: seed.host,
+            wasi: seed.wasi,
+            laws: seed.laws,
+            options: seed.options,
+            engine,
+            embedder: seed.embedder,
+            revisions: BTreeMap::new(),
+            echoes: BTreeMap::new(),
+            connections: 0,
+            max_tier: Class::Operator,
+            remembered: HashMap::new(),
+            remembered_order: VecDeque::new(),
+            shutdown: false,
+            answered: None,
+            reader: true,
+            ops: ops::Ops::default(),
+            _lock: None,
+        };
+        Ok((service, at))
+    }
+
+    /// Commits what the last command wrote, which publishes it to readers.
+    pub(crate) fn commit(&mut self) {
+        self.engine.sync();
+    }
+
+    /// Calls `hook` after each commit; see [`Sqlite::on_commit`].
+    pub(crate) fn on_commit(&self, hook: taggart_sqlite::CommitHook) {
+        Sqlite::on_commit(self.engine.stores(), hook);
+    }
+
+    /// A reader's next snapshot: the latest commit. Returns its head.
+    pub(crate) fn begin_read(&self) -> Seq {
+        Sqlite::begin_read(self.engine.stores())
+    }
+
+    pub(crate) fn end_read(&self) {
+        Sqlite::end_read(self.engine.stores());
+    }
+
+    /// Brings a reader to the snapshot [`Service::begin_read`] began, given
+    /// the claims written since it last caught up (`None`: any may have been).
+    pub(crate) fn catch_up(&mut self, touched: Option<&[ClaimId]>) -> Result<(), String> {
+        self.engine.catch_up(|stores| Sqlite::refresh(stores, touched), touched).map_err(|e| e.to_string())
     }
 
     pub fn options(&self) -> &Options {
         &self.options
     }
 
-    /// Commits what the store has not yet.
+    /// Lets go of the operations' workers and commits what the store has
+    /// not yet. Running operations carry on at the next boot.
     pub fn close(&mut self) {
+        self.stop_ops();
         self.engine.sync();
     }
 
@@ -410,7 +571,7 @@ impl Service {
         }
     }
 
-    fn head(&self) -> Seq {
+    pub(crate) fn head(&self) -> Seq {
         self.engine.stores().log.head()
     }
 
@@ -454,7 +615,9 @@ impl Service {
         let view = (class == Class::Read)
             .then(|| self.answered.take().unwrap_or(wire::EffectiveView { branch: None, as_of: None, head: self.head() }));
         let synced = self.engine.warnings().len();
-        self.sources.sync(&mut self.engine);
+        if !self.reader {
+            self.sources.sync(&mut self.engine);
+        }
         let response = match result {
             Ok(reply) => {
                 let mut r = Response::ok(id, reply);
@@ -604,18 +767,16 @@ impl Service {
                          from it; content computed from the old basis will not make the node fresh",
                     ));
                 }
-                let bytes = content.bytes().map_err(Error::bad_request)?;
+                let bytes = conn.bytes(&content)?;
                 let outcomes = self.engine.refresh(&principal, &node, &basis, &bytes).map_err(|e| Error::engine(e.to_string()))?;
+                conn.release(&content);
                 Reply::Outcomes(self.outcomes(started, outcomes.into_iter().map(|o| (o, None)).collect(), Vec::new()))
             }
             Request::Settle { session, scope } => {
                 let o = self.engine.settle_scope(&session, &scope).map_err(|e| Error::engine(e.to_string()))?;
                 Reply::Outcomes(self.outcomes(started, vec![(o, None)], Vec::new()))
             }
-            Request::RunJobs => {
-                let outcomes = self.engine.run_jobs();
-                Reply::Outcomes(self.outcomes(started, outcomes.into_iter().map(|o| (o, None)).collect(), Vec::new()))
-            }
+            Request::RunJobs => self.start_run_jobs(conn, started)?,
             Request::Install { label, text, stamp } => {
                 let text = self.stamped(&text, stamp);
                 let laws = match self.engine.registry() {
@@ -641,30 +802,29 @@ impl Service {
                 self.engine.set_ref(&name, &pairs).map_err(|e| Error::engine(e.to_string()))?;
                 Reply::Done
             }
-            Request::Retain => {
-                let swept = self.engine.retain();
-                Reply::Swept(wire::Swept { kept: swept.kept, evicted: swept.evicted })
-            }
-            Request::Replay => {
-                let replayed = self.engine.replay().map_err(|e| Error::engine(format!("replay failed: {e}")))?;
-                let mismatches = replayed.mismatches(&self.engine);
-                Reply::Replayed(wire::ReplayReport { unreplayable: replayed.unreplayable.clone(), mismatches })
+            Request::Retain => self.start_retain(conn)?,
+            Request::Replay => self.start_replay(conn)?,
+            Request::Operations { page } => self.operations(&page)?,
+            Request::Operation { id } => self.operation(id)?,
+            Request::Pause { id } => self.control(conn, id, OpStatus::Paused)?,
+            Request::Resume { id } => self.control(conn, id, OpStatus::Running)?,
+            Request::Cancel { id } => self.control(conn, id, OpStatus::Cancelled)?,
+            Request::PutChunk { content } => {
+                let (sha256, size) = conn.put_chunk(conn.bytes(&content)?)?;
+                Reply::Chunk { sha256, size }
             }
             Request::RecordRevision { node, rev, content, stamp } => {
-                let mut bytes = content.bytes().map_err(Error::bad_request)?;
+                let mut bytes = conn.bytes(&content)?;
                 if stamp {
                     if let Ok(text) = std::str::from_utf8(&bytes) {
                         bytes = self.stamp(text).into_bytes();
                     }
                 }
                 let rev = self.record(&node, rev, &bytes)?;
+                conn.release(&content);
                 Reply::Recorded(wire::Recorded { node, rev })
             }
-            Request::Extract { extractor, node } => {
-                let head = self.engine.stores().log.head_revision(&node).ok_or_else(|| Error::not_found(format!("{node} has no revision")))?;
-                let report = self.sources.extract(&mut self.engine, &extractor, &node, None).map_err(Error::engine)?;
-                self.report(started, extractor, node, head.revision.rev, report, None)?
-            }
+            Request::Extract { extractor, node } => self.start_extract(conn, extractor, node, started)?,
             Request::Emit { extractor, node } => {
                 let head = self.engine.stores().log.head_revision(&node).ok_or_else(|| Error::not_found(format!("{node} has no revision")))?;
                 let rev = head.revision.rev.clone();
@@ -689,27 +849,28 @@ impl Service {
                 Reply::Detached { detached }
             }
             Request::Find { view, subject, relation, object, page } => {
-                let (rv, at) = self.read_view(&view, &page)?;
-                let found = self.engine.find_in(&rv, &subject, &relation, &object);
-                let items = found.iter().map(convert::resolved).collect();
-                Reply::Claims(paginate(items, &page, at)?)
+                let before = paging::cursor(&page, "find")?;
+                let (rv, at) = self.read_view(&view, before.as_ref().map(|c| c.as_of));
+                let after = before.as_ref().map(Cursor::number).transpose()?.flatten();
+                let (found, more) = self.engine.find_after_in(&rv, &subject, &relation, &object, true, after, paging::limit(&page));
+                let items = found.iter().map(|(k, r)| (*k, convert::resolved(r))).collect();
+                Reply::Claims(paging::keyed("find", at, before.as_ref(), items, more))
             }
             Request::Get { view, subject, modality, relation, object } => {
                 let m = Modality::from_name(&modality).or_else(|| Modality::from_keyword(&modality)).ok_or_else(|| {
                     Error::bad_request(format!("`{modality}` is not a modality"))
                         .hint("use a keyword such as MUST, SHOULD, MAY, LIKELY, or a name such as observed")
                 })?;
-                let rv = self.read_view(&view, &Page::default())?.0;
+                let rv = self.read_view(&view, None).0;
                 Reply::Claim(self.engine.get_in(&rv, &subject, m, &relation, &object).as_ref().map(convert::resolved))
             }
             Request::About { view, node, page } => {
-                let (rv, at) = self.read_view(&view, &page)?;
-                let items = (self.engine.stores().facts.about(&node).into_iter())
-                    .filter_map(|id| self.engine.resolve_in(&rv, &id, true))
-                    .filter(|r| r.belief.live && r.projection.visible)
-                    .map(|r| convert::resolved(&r))
-                    .collect();
-                Reply::Claims(paginate(items, &page, at)?)
+                let before = paging::cursor(&page, "about")?;
+                let (rv, at) = self.read_view(&view, before.as_ref().map(|c| c.as_of));
+                let after = before.as_ref().map(Cursor::number).transpose()?.flatten();
+                let (found, more) = self.engine.about_after_in(&rv, &node, after, paging::limit(&page));
+                let items = found.iter().map(|(k, r)| (*k, convert::resolved(r))).collect();
+                Reply::Claims(paging::keyed("about", at, before.as_ref(), items, more))
             }
             Request::Why { claim, stamp } => {
                 let id = self.lookup(&claim, stamp)?;
@@ -732,32 +893,39 @@ impl Service {
                     explanation: w.explanation.clone(),
                     laws: w.laws.iter().map(|l| wire::LawUse { law: l.law.clone(), fingerprint: l.fingerprint.clone() }).collect(),
                     texts,
+                    stamps: w.stamps.iter().cloned().collect(),
                 })
             }
-            Request::Query { pattern, stamp, page } => {
-                let rows = self.engine.query(&self.stamped(&pattern, stamp)).map_err(Error::bad_request)?;
-                let rows = rows.into_iter().map(|r| wire::QueryRow { bindings: r.bindings, claims: r.claims }).collect();
-                Reply::Matches(self.listing(rows, &page)?)
-            }
+            Request::Query { pattern, stamp, page } => Reply::Matches(self.query_page(&self.stamped(&pattern, stamp), &page)?),
             Request::Lookup { view, claim, stamp } => {
-                let rv = self.read_view(&view, &Page::default())?.0;
+                let rv = self.read_view(&view, None).0;
                 let id = self.lookup_in(&rv, &claim, stamp)?;
                 let stored = self.engine.stores().facts.claim(&id).ok_or_else(|| Error::not_found(format!("no claim {}", id.0)))?;
                 Reply::Found(wire::Found { text: taggart_syntax::print::claim(&stored.claim), claim: stored.claim, id })
             }
-            Request::Rules { page } => Reply::Lines(self.listing(self.engine.rules(), &page)?),
+            Request::Rules { page } => Reply::Lines(paging::listing("rules", self.head(), &page, self.engine.rules(), |_, l| l.clone())?),
             Request::Laws => Reply::Laws(self.engine.laws().into_iter().map(convert::law_status).collect()),
-            Request::Warnings { page } => Reply::Lines(self.listing(self.engine.warnings().to_vec(), &page)?),
-            Request::Held { page } => Reply::Held(self.listing(self.engine.held().iter().map(convert::held).collect(), &page)?),
+            Request::Warnings { page } => Reply::Lines(paging::listing("warnings", self.head(), &page, self.engine.warnings().to_vec(), |i, _| i.to_string())?),
+            Request::Held { page } => {
+                let held = self.engine.held().iter().map(convert::held).collect();
+                Reply::Held(paging::listing("held", self.head(), &page, held, |_, h| h.proposal.to_string())?)
+            }
             Request::Blocked => Reply::Blocked(
                 self.engine.blocked().into_iter().map(|(p, law)| wire::BlockedProposal { proposal: p.0, law }).collect(),
             ),
             Request::ReviewQueue { queue, page } => {
-                Reply::Held(self.listing(self.engine.review_queue(&queue).into_iter().map(convert::held).collect(), &page)?)
+                let held = self.engine.review_queue(&queue).into_iter().map(convert::held).collect();
+                Reply::Held(paging::listing("review_queue", self.head(), &page, held, |_, h| h.proposal.to_string())?)
             }
-            Request::Closure { page } => Reply::Lines(self.listing(self.engine.closure_findings().to_vec(), &page)?),
+            Request::Closure { page } => {
+                Reply::Lines(paging::listing("closure", self.head(), &page, self.engine.closure_findings().to_vec(), |i, _| i.to_string())?)
+            }
+            Request::Taint { source, page } => Reply::Claims(self.taint_page(&source, &page)?),
             Request::Degraded => Reply::Lines(Paged::all(self.engine.degraded())),
-            Request::Calls { page } => Reply::Calls(self.listing(self.engine.calls().iter().map(convert::call).collect(), &page)?),
+            Request::Calls { page } => {
+                let calls = self.engine.calls().iter().map(convert::call).collect();
+                Reply::Calls(paging::listing("calls", self.head(), &page, calls, |i, _| i.to_string())?)
+            }
             Request::Sources => Reply::Sources(self.sources.status().iter().map(convert::source).collect()),
             Request::Root { label: None } => {
                 let root = self.engine.root();
@@ -792,23 +960,39 @@ impl Service {
                 Reply::Pin(wire::PinInfo { accepted_by: pinning, pin: pin.to_string() })
             }
             Request::Log { tail, page } => {
-                let at = cursor(&page)?.map_or_else(|| self.head(), |c| c.1);
-                let records: Vec<_> = self.engine.stores().log.since(0).into_iter().filter(|(seq, _)| *seq <= at).collect();
-                let skip = tail.map_or(0, |t| records.len().saturating_sub(t));
+                let before = paging::cursor(&page, "log")?;
+                let at = before.as_ref().map_or_else(|| self.head(), |c| c.as_of);
+                let offset = before.as_ref().map(Cursor::number).transpose()?.flatten().unwrap_or(0) as usize;
+                // Sequence numbers run from 1 to the head without gaps, so a
+                // page is read by its bounds rather than by reading the log.
+                let first = tail.map_or(0, |t| at.saturating_sub(t as Seq));
+                let total = (at - first) as usize;
+                let limit = paging::limit(&page);
+                let from = first + offset.min(total) as Seq;
+                let upto = (from + limit as Seq).min(at);
                 let text_of = |id: &ClaimId| self.text_of(id);
-                let entries = records.into_iter().skip(skip).map(|(seq, r)| convert::log_entry(seq, r, &text_of)).collect();
-                Reply::Log(paginate(entries, &page, at)?)
+                let items = self.engine.stores().log.between(from, upto).into_iter().map(|(seq, r)| convert::log_entry(seq, r, &text_of)).collect();
+                let next_cursor = (offset + limit < total).then(|| {
+                    let served = offset + limit;
+                    Cursor { op: "log".into(), as_of: at, key: Some(served.to_string()), served, scan: None }.encode()
+                });
+                Reply::Log(Paged { items, total, next_cursor, complete: true })
             }
             Request::Deliveries { producer, page } => {
                 let items = self.engine.pending_deliveries(&producer).iter().map(convert::delivery).collect();
-                Reply::Deliveries(self.listing(items, &page)?)
+                Reply::Deliveries(paging::listing("deliveries", self.head(), &page, items, |_, d| d.seq.to_string())?)
             }
             Request::Freshness { node } => {
                 let freshness = self.engine.freshness(&node).ok_or_else(|| Error::not_found(format!("{node} is not derived by any recipe")))?;
                 let contract = self.engine.contract(&principal, &node).map(convert::contract);
                 Reply::Freshness { freshness, contract }
             }
-            Request::Stale { page } => Reply::Stale(self.listing(self.engine.stale_nodes(), &page)?),
+            Request::Stale { page } => {
+                let before = paging::cursor(&page, "stale")?;
+                let (found, more) = self.engine.stale_after(before.as_ref().and_then(|c| c.key.as_deref()), paging::limit(&page));
+                let items = found.into_iter().map(|f| (f.node.clone(), f)).collect();
+                Reply::Stale(paging::keyed("stale", self.head(), before.as_ref(), items, more))
+            }
             Request::Head => Reply::Head { seq: self.head() },
             Request::Check { text, principal: whom, stamp } => {
                 let parsed = self.parse_spanned(&self.stamped(&text, stamp))?;
@@ -836,6 +1020,8 @@ impl Service {
                 .hint("reset only when this is the store's one client")
                 .retryable());
         }
+        self.stop_ops();
+        self.ops = ops::Ops::default();
         if let Some(path) = self.options.store.clone() {
             let scratch = open_in(Sqlite::open(), &self.built, &self.laws, &self.host, &self.options, self.embedder.as_ref()).map_err(Error::engine)?;
             drop(std::mem::replace(&mut self.engine, scratch));
@@ -850,29 +1036,77 @@ impl Service {
         Ok(())
     }
 
-    /// A listing whose order depends on the head: a cursor from before the
-    /// store moved is stale.
-    fn listing<T>(&self, items: Vec<T>, page: &Page) -> Result<Paged<T>, Error> {
-        let head = self.head();
-        if let Some((_, at)) = cursor(page)? {
-            if at != head {
-                return Err(Error::new(ErrorCode::Stale, format!("the store moved on since the first page (from {at} to {head})"))
-                    .hint("read again from the first page")
-                    .retryable());
-            }
-        }
-        paginate(items, page, head)
+    /// A page of a query's rows. The rows are found once, on the first
+    /// page, and kept for the pages after it.
+    fn query_page(&self, pattern: &str, page: &Page) -> Result<Paged<wire::QueryRow>, Error> {
+        let before = paging::cursor(page, "query")?;
+        let scan = paging::resume(before.as_ref(), "query", pattern, self.head(), || {
+            let rows = self.engine.query(pattern).map_err(Error::bad_request)?;
+            Ok(paging::Body::Rows(rows.into_iter().map(|r| wire::QueryRow { bindings: r.bindings, claims: r.claims }).collect()))
+        })?;
+        let paging::Body::Rows(rows) = &scan.body else { unreachable!("a query scan holds rows") };
+        let start = before.as_ref().map(Cursor::number).transpose()?.flatten().unwrap_or(0) as usize;
+        let start = start.min(rows.len());
+        let end = (start + paging::limit(page)).min(rows.len());
+        let next_cursor = (end < rows.len()).then(|| {
+            let id = before.as_ref().and_then(|c| c.scan.clone()).filter(|id| paging::kept(id).is_some()).unwrap_or_else(|| paging::keep(scan.clone()));
+            Cursor { op: "query".into(), as_of: scan.as_of, key: Some(end.to_string()), served: end, scan: Some(id) }.encode()
+        });
+        Ok(Paged { items: rows[start..end].to_vec(), total: rows.len(), next_cursor, complete: true })
     }
 
-    /// The engine's view for `view`; a later page reads as of where the
-    /// first page did. Returns the view and the position later pages read at.
-    /// Records the view as the one the read answered in.
-    fn read_view(&mut self, view: &View, page: &Page) -> Result<(ReadView, Seq), Error> {
-        let pinned = cursor(page)?.map(|c| c.1);
+    /// A page of a taint closure. The walk goes only as far as the page
+    /// needs, and is kept for the pages after it; until it ends, `total`
+    /// counts what it has found.
+    fn taint_page(&self, selector: &str, page: &Page) -> Result<Paged<wire::Resolved>, Error> {
+        let before = paging::cursor(page, "taint")?;
+        let scan = paging::resume(before.as_ref(), "taint", selector, self.head(), || {
+            Ok(paging::Body::Taint(Mutex::new(self.engine.taint_walk(selector))))
+        })?;
+        let paging::Body::Taint(walk) = &scan.body else { unreachable!("a taint scan holds a walk") };
+        let mut walk = walk.lock().unwrap();
+        let view = match &before {
+            Some(c) => ReadView::as_of(c.as_of),
+            None => ReadView::default(),
+        };
+        let want = paging::limit(page);
+        let mut at = before.as_ref().map(Cursor::number).transpose()?.flatten().unwrap_or(0) as usize;
+        let mut items = Vec::new();
+        let mut more = false;
+        loop {
+            if at >= walk.found.len() {
+                self.engine.taint_more(&mut walk, at + want.max(64));
+                if at >= walk.found.len() {
+                    break;
+                }
+            }
+            if let Some(r) = self.engine.resolve_in(&view, &walk.found[at], true) {
+                if items.len() == want {
+                    more = true;
+                    break;
+                }
+                items.push(convert::resolved(&r));
+            }
+            at += 1;
+        }
+        let served = before.as_ref().map_or(0, |c| c.served) + items.len();
+        let next_cursor = more.then(|| {
+            let id = before.as_ref().and_then(|c| c.scan.clone()).filter(|id| paging::kept(id).is_some()).unwrap_or_else(|| paging::keep(scan.clone()));
+            Cursor { op: "taint".into(), as_of: scan.as_of, key: Some(at.to_string()), served, scan: Some(id) }.encode()
+        });
+        let complete = walk.done();
+        let total = if complete { served + walk.found.len().saturating_sub(at) } else { served + usize::from(more) };
+        Ok(Paged { items, total, next_cursor, complete })
+    }
+
+    /// The engine's view for `view`; a later page reads as of `pinned`,
+    /// where the first page did. Returns the view and the position later
+    /// pages read at. Records the view as the one the read answered in.
+    fn read_view(&mut self, view: &View, pinned: Option<Seq>) -> (ReadView, Seq) {
         let as_of = view.as_of.or(pinned);
         let rv = ReadView { branch: view.branch.clone(), as_of };
         self.answered = Some(wire::EffectiveView { branch: rv.branch.clone(), as_of: rv.as_of, head: self.head() });
-        Ok((rv, as_of.unwrap_or_else(|| self.head())))
+        (rv, as_of.unwrap_or_else(|| self.head()))
     }
 
     fn claim_text(&self, id: &ClaimId) -> Option<String> {

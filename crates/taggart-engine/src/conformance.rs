@@ -19,7 +19,8 @@
 //!   `anchored` (at the subject's revision `r1`), `anchor:NODE@REV`,
 //!   `derived`, `because:C,C` (claim labels or ids, in order), `tag:T`,
 //!   `capped`, `retract`, `lineage`, `no-lineage` and `deterministic`.
-//!   `expect pass | reject [text] | hold [queue] | cap M | demote TAG`.
+//!   `expect pass | reject [text] | hold [queue] | cap M | demote TAG [text]`,
+//!   where a reason's `text` is contained in it, or `= text` is all of it.
 //! - `register` may declare instead: `law LABEL [hook:H] [foreign-hook]
 //!   [stability:S] [unvendored] [override:LAW@SCOPE] [cell:REL] [writer:X]
 //!   [kernel:K]`; `node NODE [kernel:K]`, with what the install says about
@@ -156,8 +157,10 @@ impl<B: Backend> Engine<B> {
         if actual != fp {
             return Err(format!("the suite is sha256:{actual}, not the pinned sha256:{fp}"));
         }
-        self.stores.blobs.put(bytes.to_vec());
-        let _ = self.stores.blobs.pin(fp, &law.def.label);
+        if !self.read_only {
+            self.stores.blobs.put(bytes.to_vec());
+            let _ = self.stores.blobs.pin(fp, &law.def.label);
+        }
         let package = law.package.as_ref().map(|p| p.fingerprint().to_string()).unwrap_or_default();
         let build = env!("TAGGART_ENGINE_BUILD");
         let key = attestation_key(build, self.host.compatibility(), &package, &law.def, fp, &self.kernel_text);
@@ -719,14 +722,23 @@ fn fail<T>(expected: impl std::fmt::Display, got: impl std::fmt::Debug) -> Resul
     Err(format!("expected {expected}, got {got:?}"))
 }
 
+/// Whether a verdict's reasons say `text`: any of them containing it, or,
+/// written `= text`, one of them being exactly it.
+fn says(why: &[String], text: &str) -> bool {
+    match text.strip_prefix("= ") {
+        Some(exact) => why.iter().any(|w| w == exact),
+        None => text.is_empty() || why.iter().any(|w| w.contains(text)),
+    }
+}
+
 fn expect_verdict(v: &Verdict, e: &Step) -> Result<(), String> {
     let text = e.rest(1);
     let ok = match (e.arg(0), v) {
         (Some("pass"), Verdict::Pass) => true,
-        (Some("reject"), Verdict::Reject { why }) => text.is_empty() || why.iter().any(|w| w.contains(&text)),
+        (Some("reject"), Verdict::Reject { why }) => says(why, &text),
         (Some("hold"), Verdict::Hold { queue, .. }) => text.is_empty() || *queue == text,
         (Some("cap"), Verdict::Cap { modality: m, .. }) => modality(e.arg(1))? == *m,
-        (Some("demote"), Verdict::Demote { tag, .. }) => *tag == text,
+        (Some("demote"), Verdict::Demote { tag, why }) => e.arg(1) == Some(tag.as_str()) && says(why, &e.rest(2)),
         (Some("pass" | "reject" | "hold" | "cap" | "demote"), _) => false,
         (other, _) => return Err(format!("`{}` is not a verdict", other.unwrap_or_default())),
     };
@@ -1050,6 +1062,122 @@ mod tests {
         assert!(schema::types(&layered, "x").iter().any(|t| t == "Producer"));
         assert!(schema::instances(&layered, "Producer").contains("x"));
         assert_eq!(schema::relation_info(&live, "NEW-REL"), None, "the live answer is unchanged");
+    }
+
+    /// Laws are cached per law, and any change to a claim one was read from
+    /// (added, opened, rewritten, closed) is seen; so is a fork's.
+    #[test]
+    fn cached_laws_follow_the_claims_they_were_read_from() {
+        use std::collections::HashMap;
+
+        use taggart_model::{Claim, Modality, Term};
+        use taggart_ports::memory::Memory;
+        use taggart_ports::{Backend, FactPort, ProjectionPort};
+
+        use crate::schema::{self, Layered};
+
+        let cache = tempfile::tempdir().unwrap();
+        let (text, source) = kernel("cached_laws");
+        let host = host_in(cache.path());
+        let mut e = Engine::<Memory>::boot(Memory::open(), host, Box::new(source), "kernel@1", &text, HashMap::new(), false).unwrap();
+        let cached = |e: &Engine<Memory>| format!("{:?}", schema::laws(&e.view()));
+        let uncached = |e: &Engine<Memory>| format!("{:?}", schema::laws(&Layered(&e.view(), &[])));
+        let using_foo = |e: &Engine<Memory>, label: &str| {
+            schema::laws(&e.view()).unwrap().iter().any(|l| l.label == label && l.matches.contains(&Matcher::Using("FOO".into())))
+        };
+        let check = |e: &Engine<Memory>, why: &str| assert_eq!(cached(e), uncached(e), "{why}");
+        check(&e, "at boot");
+        check(&e, "from the cache");
+
+        let label = schema::laws(&e.view()).unwrap().into_iter().find(|l| l.matches == vec![Matcher::All]).expect("a law matching all").label;
+        let mut claim = Claim::new(Term::node(&label), Modality::Must, "matches", Term::Text("writes using FOO".into()));
+        claim.via_has = true;
+        let key = e.key(&claim).unwrap();
+        e.stores.facts.upsert_claim(&key.id, &key.key, &claim, 1_000);
+        check(&e, "a claim not yet live");
+        assert!(!using_foo(&e, &label));
+        e.stores.projection.open(&key.id, 1_000).unwrap();
+        check(&e, "opened");
+        assert!(using_foo(&e, &label), "a claim that opens is seen");
+        let mut suggested = claim.clone();
+        suggested.add_tag("suggested");
+        e.stores.facts.upsert_claim(&key.id, &key.key, &suggested, 1_001);
+        check(&e, "rewritten");
+        assert!(!using_foo(&e, &label), "a claim rewritten as a suggestion is not usable");
+        e.stores.facts.upsert_claim(&key.id, &key.key, &claim, 1_002);
+        assert!(using_foo(&e, &label));
+        let fork = e.fork();
+        check(&fork, "a fork");
+        assert!(using_foo(&fork, &label));
+        e.stores.projection.close(&key.id, 1_003).unwrap();
+        check(&e, "closed");
+        assert!(!using_foo(&e, &label), "a claim that closes is gone");
+        assert!(using_foo(&fork, &label), "and the fork is its own store");
+    }
+
+    /// Relation answers are kept across writes, and any change to a claim one
+    /// was read from is seen: about the relation, about what it aliases, or
+    /// naming it as object.
+    #[test]
+    fn cached_relations_follow_the_claims_they_were_read_from() {
+        use std::collections::HashMap;
+
+        use taggart_model::{Claim, Modality, Term};
+        use taggart_ports::memory::Memory;
+        use taggart_ports::{Backend, FactPort, ProjectionPort};
+
+        use crate::schema::{self, Layered};
+
+        let cache = tempfile::tempdir().unwrap();
+        let (text, source) = kernel("cached_relations");
+        let host = host_in(cache.path());
+        let mut e = Engine::<Memory>::boot(Memory::open(), host, Box::new(source), "kernel@1", &text, HashMap::new(), false).unwrap();
+        let info = |e: &Engine<Memory>, r: &str| schema::relation_info(&e.view(), r);
+        let check = |e: &Engine<Memory>, why: &str| {
+            for r in ["NEW-REL", "OLD-REL"] {
+                let uncached = schema::relation_info(&Layered(&e.view(), &[]), r);
+                assert_eq!(format!("{:?}", info(e, r)), format!("{uncached:?}"), "{r}: {why}");
+            }
+        };
+        let mut seq = 1_000;
+        let mut add = |e: &mut Engine<Memory>, claim: Claim| {
+            let key = e.key(&claim).unwrap();
+            e.stores.facts.upsert_claim(&key.id, &key.key, &claim, seq);
+            e.stores.projection.open(&key.id, seq).unwrap();
+            seq += 1;
+            key.id
+        };
+        let must = |s: &str, r: &str, o: &str| Claim::new(Term::node(s), Modality::Must, r, Term::node(o));
+        check(&e, "at boot");
+
+        add(&mut e, must("NEW-REL", "IS", "Relation"));
+        check(&e, "declared");
+        add(&mut e, must("OLD-REL", "ALIAS", "NEW-REL"));
+        check(&e, "aliased");
+        assert_eq!(info(&e, "OLD-REL").map(|i| i.canonical), Some("NEW-REL".into()));
+        check(&e, "from the cache");
+
+        let mut transitive = Claim::new(Term::node("NEW-REL"), Modality::Must, "property", Term::Text("transitive".into()));
+        transitive.via_has = true;
+        let property = add(&mut e, transitive);
+        check(&e, "the alias target changed");
+        assert!(info(&e, "OLD-REL").is_some_and(|i| i.transitive), "seen through the alias");
+
+        let deprecates = add(&mut e, must("NEWER-REL", "DEPRECATES", "NEW-REL"));
+        check(&e, "named as object");
+        assert!(info(&e, "NEW-REL").is_some_and(|i| i.deprecated));
+        e.stores.projection.close(&deprecates, seq).unwrap();
+        check(&e, "closed as object");
+        assert!(info(&e, "NEW-REL").is_some_and(|i| !i.deprecated));
+        e.stores.projection.open(&deprecates, seq + 1).unwrap();
+        assert!(info(&e, "NEW-REL").is_some_and(|i| i.deprecated));
+
+        let fork = e.fork();
+        e.stores.projection.close(&property, seq).unwrap();
+        check(&e, "closed");
+        assert!(info(&e, "OLD-REL").is_some_and(|i| !i.transitive), "a claim that closes is gone");
+        check(&fork, "a fork");
+        assert!(info(&fork, "OLD-REL").is_some_and(|i| i.transitive), "and the fork is its own store");
     }
 
     /// Editors read `STEP_KEYWORDS` to know a suite's steps, so it lists

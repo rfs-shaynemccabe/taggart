@@ -37,6 +37,13 @@ impl<B: Backend> Engine<B> {
     /// the laws already loaded. Blobs come along: revision content that was
     /// not evicted, and the law artifacts and suites.
     pub fn replay(&self) -> Result<Replayed, EngineError> {
+        self.replay_until(&mut |_, _| true)
+    }
+
+    /// [`Engine::replay`], asking `go_on` before each record, with its
+    /// position and the log's length, whether to go on; it stops with an
+    /// error when told not to.
+    pub fn replay_until(&self, go_on: &mut dyn FnMut(u64, u64) -> bool) -> Result<Replayed, EngineError> {
         let mut e = self.detached(Memory::open());
         for law in self.laws.values() {
             let pinned = law.def.pin.as_ref().ok().map(|p| p.fingerprint.clone());
@@ -56,7 +63,11 @@ impl<B: Backend> Engine<B> {
         let mut unreplayable = Vec::new();
         let log = self.stores.log.since(0);
         let roots = self.verify_roots(log.iter().map(|(_, r)| r));
+        let length = log.len() as u64;
         for (seq, record) in log {
+            if !go_on(seq, length) {
+                return Err(EngineError::Law(format!("replay stopped at record {seq} of {length}")));
+            }
             if let LogRecord::Revision(r) = &record {
                 let check = ReplayInput {
                     node: r.node.clone(),

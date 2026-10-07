@@ -1,0 +1,8 @@
+<customrecordtype scriptid="customrecord_pick_event">
+  <recordname>Pick Event</recordname>
+  <customrecordcustomfields>
+    <customrecordcustomfield scriptid="custrecord_pick_event_data">
+      <fieldtype>CLOBTEXT</fieldtype>
+    </customrecordcustomfield>
+  </customrecordcustomfields>
+</customrecordtype>

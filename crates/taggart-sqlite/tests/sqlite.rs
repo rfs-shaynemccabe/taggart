@@ -1,8 +1,8 @@
 use taggart_model::io::RevPoint;
 use taggart_model::{Claim, ClaimId, ClaimKey, KeyObject, Modality, Term, Write};
 use taggart_ports::{
-    conformance, Assertion, Backend, BlobPort, FactPort, IndexPort, LogPort, LogRecord, ProjectionPort, ProposalId, QueuePort,
-    Revision, StatePort, Stores, SupportKind,
+    conformance, Assertion, Backend, BlobPort, FactPort, IndexPort, LogPort, LogRecord, PortError, ProjectionPort, ProposalId,
+    QueuePort, Revision, StatePort, Stores, SupportKind,
 };
 use taggart_sqlite::{Sqlite, SqliteOptions};
 
@@ -133,6 +133,52 @@ fn an_abandoned_store_is_as_it_was_at_the_last_sync() {
     assert_eq!(s.facts.claims(), vec![id("1")], "what was written after the sync is gone");
     assert_eq!(s.log.head(), 0);
     assert!(s.state.load("meta").is_empty());
+}
+
+/// A version 2 store, whose `blobs` table was `WITHOUT ROWID`, opens at
+/// version 3 with its blobs, evictions, and pins.
+#[test]
+fn a_version_2_store_keeps_its_blobs() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.db");
+    let mut s = open(&path);
+    let kept = s.blobs.put(b"bytes".to_vec());
+    s.blobs.pin(&kept, "commit:1").unwrap();
+    let evicted = s.blobs.put(b"gone".to_vec());
+    s.blobs.evict(&evicted).unwrap();
+    Sqlite::sync(&mut s).unwrap();
+    drop(s);
+    let table = |path: &std::path::Path| -> (i64, String) {
+        let conn = rusqlite::Connection::open(path).unwrap();
+        let version = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        (version, conn.query_row("SELECT sql FROM sqlite_master WHERE name = 'blobs'", [], |r| r.get(0)).unwrap())
+    };
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             BEGIN;
+             CREATE TABLE blobs_v2 (hash TEXT PRIMARY KEY, size INTEGER NOT NULL, bytes BLOB) WITHOUT ROWID;
+             INSERT INTO blobs_v2 SELECT hash, size, bytes FROM blobs;
+             DROP TABLE blobs;
+             ALTER TABLE blobs_v2 RENAME TO blobs;
+             PRAGMA user_version = 2;
+             COMMIT;",
+        )
+        .unwrap();
+    assert!(table(&path).1.contains("WITHOUT ROWID"));
+
+    let mut s = open(&path);
+    let (version, sql) = table(&path);
+    assert_eq!(version, 3);
+    assert!(!sql.contains("WITHOUT ROWID"), "{sql}");
+    assert_eq!(s.blobs.get(&kept), Some(b"bytes".to_vec()));
+    assert!(matches!(s.blobs.evict(&kept), Err(PortError::Pinned { .. })), "its pins are kept");
+    assert!(!s.blobs.has(&evicted), "an evicted blob stays evicted");
+    assert!(s.blobs.pin(&evicted, "commit:2").is_ok(), "and keeps its row");
+    assert!(matches!(s.blobs.pin("nope", "commit:2"), Err(PortError::UnknownBlob(_))));
+    drop(s);
+    assert_eq!(open(&path).blobs.get(&kept), Some(b"bytes".to_vec()), "and it opens again");
 }
 
 #[test]

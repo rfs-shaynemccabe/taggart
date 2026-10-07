@@ -14,6 +14,10 @@ name = "claim-text"
 path = "src/bin/claim-text.rs"
 
 [[bin]]
+name = "batch-text"
+path = "src/bin/batch-text.rs"
+
+[[bin]]
 name = "echo"
 path = "src/bin/echo.rs"
 
@@ -23,4 +27,5 @@ taggart-source-sdk = { workspace = true }
 # One WASI component per build: which source the cdylib exports.
 [features]
 wasi-claim-text = ["taggart-source-sdk/extractor"]
+wasi-batch-text = ["taggart-source-sdk/batched-extractor"]
 wasi-echo = ["taggart-source-sdk/producer"]

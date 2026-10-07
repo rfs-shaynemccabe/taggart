@@ -123,6 +123,18 @@ prompt MUST IS Attribute
   DOMAIN Recipe
   RANGE Prompt
   HAS property: functional
+; A curried recipe declares only these two, and takes the rest of its
+; contract from the recipe it curries (README 5.5).
+curries MUST IS Attribute
+  HAS gloss: "For a recipe: the two-input recipe it partially applies, which it is over one input fewer"
+  DOMAIN Recipe
+  RANGE Recipe
+  HAS property: functional
+binds MUST IS Attribute
+  HAS gloss: "For a curried recipe: the node its base recipe's first input is bound to, read first in every contract"
+  DOMAIN Recipe
+  RANGE Thing
+  HAS property: functional
 text MUST IS Attribute
   HAS gloss: "For a prompt: its pinned text, as `file://PATH@sha256:HEX`"
   DOMAIN Prompt
@@ -196,7 +208,7 @@ grammar/signature MUST IS Law
   HAS conformance: `sha256:{{suite:signature}}`
 
 law/recipe-contract MUST IS Law
-  HAS gloss: "A recipe bounds its refreshes: a mode, a signature, an output, fold and level limits, and a prompt for analyze; a rule calls only declared recipes"
+  HAS gloss: "A recipe bounds its refreshes: a mode, a signature, an output, fold and level limits, and a prompt for analyze; a curried recipe binds one input of a two-input recipe and widens nothing; a rule calls only declared recipes"
   HAS hook: register
   HAS stratum: 3
   HAS verdicts: pass, reject

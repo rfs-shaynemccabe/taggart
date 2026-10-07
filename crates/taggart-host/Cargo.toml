@@ -9,7 +9,7 @@ publish.workspace = true
 [dependencies]
 taggart-model = { workspace = true }
 serde = "1"
-wasmtime = { version = "49", default-features = false, features = ["component-model", "cranelift", "runtime", "std", "parallel-compilation", "cache"] }
+wasmtime = { version = "49", default-features = false, features = ["component-model", "cranelift", "runtime", "std", "parallel-compilation", "cache", "pooling-allocator"] }
 anyhow = "1"
 thiserror = "2"
 sha2 = "0.11"

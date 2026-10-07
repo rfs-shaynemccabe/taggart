@@ -130,6 +130,22 @@ fn running_out_of_fuel_fails_the_call_only() {
     assert_eq!(next.result, Ok(Verdict::Pass), "the package still works afterwards");
 }
 
+/// Instances come from a pool, so slots are reused, many more times than
+/// the pool has slots; none keeps what an earlier call left in it.
+#[test]
+fn every_call_sees_a_fresh_instance() {
+    let p = package();
+    let trap = ParseInput { part: "claim".into(), text: "a USES b".into() };
+    for n in 0..300 {
+        if n % 50 == 0 {
+            let out = p.evaluate::<Parse>(host(), Call::new("law/test-trap"), &trap, &mut NoQueries);
+            assert!(matches!(out.result, Err(LawError::Trap(_))));
+        }
+        let out = p.evaluate::<Admit>(host(), Call::new("law/test-stateful"), &admit_input(&[]), &mut NoQueries);
+        assert_eq!(out.result, Ok(Verdict::reject("call 1")), "call {n}");
+    }
+}
+
 #[test]
 fn a_trap_fails_the_call() {
     let p = package();
@@ -165,6 +181,32 @@ fn queries_are_limited_to_declared_shapes_and_recorded() {
 
     let out = p.evaluate::<Key>(host(), Call::new("law/test-query"), &input, &mut provider);
     assert_eq!(out.result, Err(LawError::UndeclaredQuery("relation".into())), "no reads declared, none allowed");
+}
+
+/// The computing hooks share an instance between calls, yet each call asks
+/// its own provider, records only its own reads, and gets its own fuel; a
+/// call that fails leaves no instance behind for the next.
+#[test]
+fn computing_hooks_keep_an_instance_between_calls() {
+    let p = package();
+    let reads = vec![shape::RELATION.to_string()];
+    let input = key_input(Term::node("a"), "NEEDS", Term::node("b"));
+    let call = || Call::new("law/test-query").reads(&reads);
+    let first = p.evaluate::<Key>(host(), call(), &input, &mut Relations(Vec::new())).fuel_used;
+    for n in 0..300 {
+        let mut provider = Relations(Vec::new());
+        let out = p.evaluate::<Key>(host(), call(), &input, &mut provider);
+        assert_eq!(out.result.unwrap().key.relation, "REQUIRES", "call {n}");
+        assert_eq!(provider.0, vec!["NEEDS".to_string()], "call {n} asks its own provider");
+        assert_eq!(out.reads, vec![Read { shape: "relation".into(), bindings: vec!["NEEDS".into()] }], "call {n}");
+        assert!(out.fuel_used > 0 && out.fuel_used < first * 2, "call {n} is metered on its own: {} after {first}", out.fuel_used);
+        if n % 50 == 0 {
+            let out = p.evaluate::<Key>(host(), Call::new("law/test-sneaky").reads(&reads), &input, &mut provider);
+            assert_eq!(out.result, Err(LawError::UndeclaredQuery("owner".into())), "call {n}");
+            let out = p.evaluate::<Key>(host(), call().fuel(first / 2), &input, &mut Relations(Vec::new()));
+            assert_eq!(out.result, Err(LawError::OutOfFuel), "call {n} has only its own budget");
+        }
+    }
 }
 
 #[test]

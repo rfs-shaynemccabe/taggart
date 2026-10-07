@@ -1,0 +1,9 @@
+<mapreducescript scriptid="customscript_fulfil_mr">
+  <name>Fulfil</name>
+  <scriptfile>[/SuiteScripts/Functions/fulfil_mr.js]</scriptfile>
+  <scriptdeployments>
+    <scriptdeployment scriptid="customdeploy_fulfil_mr">
+      <status>NOTSCHEDULED</status>
+    </scriptdeployment>
+  </scriptdeployments>
+</mapreducescript>

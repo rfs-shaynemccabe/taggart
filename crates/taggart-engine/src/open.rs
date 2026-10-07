@@ -18,8 +18,8 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use taggart_host::{entry, Host};
 use taggart_model::io::{ParseInput, ParseOutput};
-use taggart_model::{codec, sha256_hex, ClaimId};
-use taggart_ports::{Backend, FactPort, LogPort, LogRecord, QueuePort, StatePort, Stores};
+use taggart_model::{codec, sha256_hex, Claim, ClaimId, Rule};
+use taggart_ports::{Backend, FactPort, LogKind, LogPort, LogRecord, QueuePort, StatePort, Stores};
 
 use crate::confront::Triple;
 use crate::root::Root;
@@ -150,8 +150,8 @@ impl<B: Backend> Engine<B> {
     }
 
     /// Opens a store: bootstraps it if it is empty, and otherwise reopens it
-    /// where it was last synced. The kernel must be the one the store was
-    /// bootstrapped from. Reopening writes nothing to the log.
+    /// where it was last synced. The kernel must be the one the store runs.
+    /// Reopening writes nothing to the log.
     pub fn open(
         stores: Stores<B>,
         host: Arc<Host>,
@@ -162,22 +162,137 @@ impl<B: Backend> Engine<B> {
         if stores.log.head() == 0 {
             return Self::bootstrap_in(stores, host, source, kernel, text);
         }
+        let had = Self::stamped(&stores)?;
         let want = (kernel.to_string(), sha256_hex(text.as_bytes()));
-        match stores.state.get(META, KERNEL) {
-            Some(bytes) => {
-                let had: (String, String) = decode(META, KERNEL, &bytes)?;
-                if had != want {
-                    return Err(EngineError::Kernel(format!(
-                        "the store was bootstrapped from {} (kernel text sha256:{}), not {} (sha256:{})",
-                        had.0, had.1, want.0, want.1
-                    )));
+        if had != want {
+            return Err(EngineError::KernelChanged { had, want });
+        }
+        Self::reopen(stores, host, source, kernel, text)
+    }
+
+    /// Opens a store to read beside the process that writes it: its laws,
+    /// hooks, rules and working state as the writer last synced them. A
+    /// reader writes nothing and settles nothing; [`Engine::catch_up`]
+    /// brings it to the writer's later commits.
+    pub fn open_reader(
+        stores: Stores<B>,
+        host: Arc<Host>,
+        source: Box<dyn LawSource>,
+        kernel: &str,
+        text: &str,
+    ) -> Result<Self, EngineError> {
+        let had = Self::stamped(&stores)?;
+        let want = (kernel.to_string(), sha256_hex(text.as_bytes()));
+        if had != want {
+            return Err(EngineError::KernelChanged { had, want });
+        }
+        let mut e = Self::reopening(stores, host, source, kernel, text)?;
+        e.read_only = true;
+        e.activate();
+        e.compile_rules()?;
+        e.activate();
+        e.restore_reading()?;
+        e.settled();
+        e.seed_generative();
+        let claims = Self::kernel_claims(&e.kernel, &e.kernel_text)?;
+        e.closure = e.check_closure(&claims);
+        Ok(e)
+    }
+
+    /// Catches a reader up with what its writer committed since: `refresh`
+    /// moves its stores to the new snapshot, and `touched` names the claims
+    /// that changed (`None`: any may have). Their explanations are read
+    /// again, a changed rule declaration is compiled, and a normative
+    /// change activates laws, hooks and rules as the writer did.
+    pub fn catch_up(&mut self, refresh: impl FnOnce(&mut Stores<B>), touched: Option<&[ClaimId]>) -> Result<(), EngineError> {
+        refresh(&mut self.stores);
+        let Some(touched) = touched else {
+            self.explanations.clear();
+            for (key, v) in self.stores.state.load(EXPLANATIONS) {
+                self.explanations.insert(ClaimId(key.clone()), decode(EXPLANATIONS, &key, &v)?);
+            }
+            *self.law_memo.borrow_mut() = Default::default();
+            *self.schema_memo.borrow_mut() = Default::default();
+            *self.extract_memo.borrow_mut() = None;
+            self.restructure();
+            self.compile_rules()?;
+            self.activate();
+            self.settled();
+            return Ok(());
+        };
+        if touched.is_empty() {
+            return Ok(());
+        }
+        let mut activate = false;
+        for id in touched {
+            match self.stores.state.get(EXPLANATIONS, id.as_str()) {
+                Some(v) => {
+                    self.explanations.insert(id.clone(), decode(EXPLANATIONS, id.as_str(), &v)?);
+                }
+                None => {
+                    self.explanations.remove(id);
                 }
             }
-            None => return Err(EngineError::Kernel("the store records no kernel, so it cannot be reopened".into())),
+            let Some(s) = self.stores.facts.claim(id) else { continue };
+            activate |= s.key.modality.is_normative();
+            if s.key.relation == "rule" && s.claim.via_has {
+                if let Some(rule) = self.rule_of(&s.claim)? {
+                    self.pending_rules.insert(s.claim.subject_id(), rule);
+                }
+            }
         }
+        *self.extract_memo.borrow_mut() = None;
+        self.restructure();
+        if activate {
+            self.activate();
+        }
+        self.settled();
+        Ok(())
+    }
+
+    /// Forgets the work a settle would do next, which a reader never runs.
+    fn settled(&mut self) {
+        self.reeval.clear();
+        self.unless_delta.clear();
+        self.delta.clear();
+        self.changed.clear();
+        self.touched.clear();
+        self.continuing.clear();
+        self.activation_pending = false;
+    }
+
+    /// The kernel the store runs: its label and the sha256 of its text.
+    pub(crate) fn stamped(stores: &Stores<B>) -> Result<(String, String), EngineError> {
+        match stores.state.get(META, KERNEL) {
+            Some(bytes) => decode(META, KERNEL, &bytes),
+            None => Err(EngineError::Kernel("the store records no kernel, so it cannot be reopened".into())),
+        }
+    }
+
+    /// Reopens a store that holds a log, with `kernel` as its root kernel.
+    pub(crate) fn reopen(
+        stores: Stores<B>,
+        host: Arc<Host>,
+        source: Box<dyn LawSource>,
+        kernel: &str,
+        text: &str,
+    ) -> Result<Self, EngineError> {
+        let mut e = Self::reopening(stores, host, source, kernel, text)?;
+        e.resume()?;
+        Ok(e)
+    }
+
+    /// An engine over a store that holds a log, with its law roots read
+    /// and verified and nothing activated.
+    pub(crate) fn reopening(
+        stores: Stores<B>,
+        host: Arc<Host>,
+        source: Box<dyn LawSource>,
+        kernel: &str,
+        text: &str,
+    ) -> Result<Self, EngineError> {
         let mut e = Self::empty(stores, host, source, kernel, text, HashMap::new(), true);
-        let laws: Vec<LogRecord> =
-            e.stores.log.since(0).into_iter().map(|(_, r)| r).filter(|r| matches!(r, LogRecord::Laws { .. })).collect();
+        let laws: Vec<LogRecord> = e.stores.log.of_kind(LogKind::Laws).into_iter().map(|(_, r)| r).collect();
         e.roots = laws
             .iter()
             .filter_map(|r| match r {
@@ -189,7 +304,13 @@ impl<B: Backend> Engine<B> {
         if !differs.is_empty() {
             return Err(EngineError::Law(differs.join("; ")));
         }
-        e.retrying = e
+        Ok(e)
+    }
+
+    /// Brings a [`Engine::reopening`] engine back to where the store was
+    /// last synced.
+    pub(crate) fn resume(&mut self) -> Result<(), EngineError> {
+        self.retrying = self
             .stores
             .queue
             .pending()
@@ -197,21 +318,16 @@ impl<B: Backend> Engine<B> {
             .filter(|j| j.kind == "law-retry")
             .map(|j| String::from_utf8_lossy(&j.payload).into_owned())
             .collect();
-        e.activate();
-        e.compile_rules()?;
-        e.activate();
-        e.restore()?;
-        e.reeval.clear();
-        e.delta.clear();
-        e.changed.clear();
-        e.touched.clear();
-        e.continuing.clear();
-        e.activation_pending = false;
-        e.seed_generative();
-        let claims = Self::kernel_claims(kernel, text)?;
-        e.closure = e.check_closure(&claims);
-        e.settle();
-        Ok(e)
+        self.activate();
+        self.compile_rules()?;
+        self.activate();
+        self.restore()?;
+        self.settled();
+        self.seed_generative();
+        let claims = Self::kernel_claims(&self.kernel, &self.kernel_text)?;
+        self.closure = self.check_closure(&claims);
+        self.settle();
+        Ok(())
     }
 
     /// Parses each stored rule declaration into `pending_rules`, oldest
@@ -224,15 +340,23 @@ impl<B: Backend> Engine<B> {
             if !c.via_has {
                 continue;
             }
-            let text = schema::text(&c.object);
-            let parsed: ParseOutput = self
-                .computing::<entry::Parse>(Some("rule-text"), &ParseInput { part: "rule-text".into(), text })
-                .map_err(EngineError::Law)?;
-            if let ParseOutput::Rule(rule) = parsed {
+            if let Some(rule) = self.rule_of(&c)? {
                 self.pending_rules.insert(c.subject_id(), rule);
             }
         }
         Ok(())
+    }
+
+    /// The rule a `HAS rule:` declaration states, if its text is a rule.
+    pub(crate) fn rule_of(&self, c: &Claim) -> Result<Option<Rule>, EngineError> {
+        let text = schema::text(&c.object);
+        let parsed: ParseOutput = self
+            .computing::<entry::Parse>(Some("rule-text"), &ParseInput { part: "rule-text".into(), text })
+            .map_err(EngineError::Law)?;
+        Ok(match parsed {
+            ParseOutput::Rule(rule) => Some(rule),
+            _ => None,
+        })
     }
 
     /// Reads the working state the last sync wrote.
@@ -253,14 +377,20 @@ impl<B: Backend> Engine<B> {
             let Some([subject, relation, object]) = split::<3>(&key) else { continue };
             self.confronts.insert(Triple { subject, relation, object }, decode(CONFRONTS, &key, &v)?);
         }
-        for (key, v) in self.stores.state.load(EXPLANATIONS) {
-            self.explanations.insert(ClaimId(key.clone()), decode(EXPLANATIONS, &key, &v)?);
-        }
         for (key, v) in self.stores.state.load(CONTINUED) {
             self.continued.insert(key.clone(), decode(CONTINUED, &key, &v)?);
         }
         for (key, _) in self.stores.state.load(CONTINUES_FROM) {
             self.continues_from.insert(key);
+        }
+        self.restore_reading()
+    }
+
+    /// The working state reads use: explanations and the snapshot. Firings,
+    /// depths, runs, confronts and continuity copies only steer writes.
+    fn restore_reading(&mut self) -> Result<(), EngineError> {
+        for (key, v) in self.stores.state.load(EXPLANATIONS) {
+            self.explanations.insert(ClaimId(key.clone()), decode(EXPLANATIONS, &key, &v)?);
         }
         for (key, v) in self.stores.state.load(META) {
             let Some(name) = SNAPSHOT.into_iter().find(|k| *k == key) else { continue };

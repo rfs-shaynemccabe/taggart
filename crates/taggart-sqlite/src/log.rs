@@ -5,7 +5,7 @@ use std::rc::Rc;
 use rusqlite::{params, OptionalExtension};
 use taggart_model::io::RevPoint;
 use taggart_model::ClaimId;
-use taggart_ports::{LogPort, LogRecord, PortError, PortResult, Revision, RevisionInfo, Seq};
+use taggart_ports::{LogKind, LogPort, LogRecord, PortError, PortResult, ProposalId, Revision, RevisionInfo, Seq};
 
 use crate::cache::EpochCache;
 use crate::{decode, encode, ok, Db};
@@ -24,16 +24,34 @@ pub struct SqliteLog {
     cache: RefCell<Caches>,
 }
 
+fn read_head(db: &Db) -> Seq {
+    ok(db.conn.query_row("SELECT coalesce(max(seq), 0) FROM log", [], |r| r.get(0)))
+}
+
+fn read_genesis(db: &Db) -> Option<ClaimId> {
+    let genesis: Option<Vec<u8>> = ok(db.conn.query_row("SELECT record FROM log WHERE kind = 'genesis'", [], |r| r.get(0)).optional());
+    genesis.and_then(|b| match decode(&b) {
+        LogRecord::Genesis { claim, .. } => Some(claim),
+        _ => None,
+    })
+}
+
 impl SqliteLog {
     pub(crate) fn new(db: Rc<Db>) -> SqliteLog {
-        let head: Seq = ok(db.conn.query_row("SELECT coalesce(max(seq), 0) FROM log", [], |r| r.get(0)));
-        let genesis: Option<Vec<u8>> =
-            ok(db.conn.query_row("SELECT record FROM log WHERE kind = 'genesis'", [], |r| r.get(0)).optional());
-        let genesis = genesis.and_then(|b| match decode(&b) {
-            LogRecord::Genesis { claim, .. } => Some(claim),
-            _ => None,
-        });
+        let (head, genesis) = (read_head(&db), read_genesis(&db));
         SqliteLog { db, head: Cell::new(head), genesis: RefCell::new(genesis), cache: RefCell::default() }
+    }
+
+    /// Reads the head and genesis again, and forgets the heads and the
+    /// revisions found missing: a reader's writer may have moved them.
+    pub(crate) fn refresh(&mut self) {
+        self.head.set(read_head(&self.db));
+        if self.genesis.borrow().is_none() {
+            *self.genesis.borrow_mut() = read_genesis(&self.db);
+        }
+        let mut c = self.cache.borrow_mut();
+        c.heads.clear();
+        c.revisions.retain(Option::is_some);
     }
 
     pub(crate) fn cached(&self) -> usize {
@@ -96,18 +114,11 @@ impl SqliteLog {
     }
 }
 
-fn kind(record: &LogRecord) -> (&'static str, Option<u64>) {
-    match record {
-        LogRecord::Genesis { .. } => ("genesis", None),
-        LogRecord::Revision(_) => ("revision", None),
-        LogRecord::Proposal { id, .. } => ("proposal", Some(id.0)),
-        LogRecord::Verdict { proposal, .. } => ("verdict", Some(proposal.0)),
-        LogRecord::Commit { proposal, .. } => ("commit", Some(proposal.0)),
-        LogRecord::Withdrawn(_) => ("withdrawn", None),
-        LogRecord::Blocked { proposal, .. } => ("blocked", Some(proposal.0)),
-        LogRecord::Release { .. } => ("release", None),
-        LogRecord::Ref { .. } => ("ref", None),
-        LogRecord::Laws { .. } => ("laws", None),
+impl SqliteLog {
+    fn select(&self, sql: &str, params: impl rusqlite::Params) -> Vec<(Seq, LogRecord)> {
+        let mut s = ok(self.db.conn.prepare_cached(sql));
+        let rows: Vec<(Seq, Vec<u8>)> = ok(s.query_map(params, |r| Ok((r.get(0)?, r.get(1)?))).and_then(|rows| rows.collect()));
+        rows.into_iter().map(|(seq, b)| (seq, decode(&b))).collect()
     }
 }
 
@@ -136,7 +147,7 @@ impl LogPort for SqliteLog {
             }
             _ => {}
         }
-        let (kind, proposal) = kind(&record);
+        let (kind, proposal) = (record.kind().as_str(), record.proposal().map(|p| p.0));
         ok(self
             .db
             .conn
@@ -156,9 +167,19 @@ impl LogPort for SqliteLog {
     }
 
     fn since(&self, after: Seq) -> Vec<(Seq, LogRecord)> {
-        let mut s = ok(self.db.conn.prepare_cached("SELECT seq, record FROM log WHERE seq > ?1 ORDER BY seq"));
-        let rows: Vec<(Seq, Vec<u8>)> = ok(s.query_map([after], |r| Ok((r.get(0)?, r.get(1)?))).and_then(|rows| rows.collect()));
-        rows.into_iter().map(|(seq, b)| (seq, decode(&b))).collect()
+        self.select("SELECT seq, record FROM log WHERE seq > ?1 ORDER BY seq", [after])
+    }
+
+    fn between(&self, after: Seq, upto: Seq) -> Vec<(Seq, LogRecord)> {
+        self.select("SELECT seq, record FROM log WHERE seq > ?1 AND seq <= ?2 ORDER BY seq", [after, upto])
+    }
+
+    fn of_kind(&self, kind: LogKind) -> Vec<(Seq, LogRecord)> {
+        self.select("SELECT seq, record FROM log WHERE kind = ?1 ORDER BY seq", [kind.as_str()])
+    }
+
+    fn for_proposal(&self, proposal: ProposalId) -> Vec<(Seq, LogRecord)> {
+        self.select("SELECT seq, record FROM log WHERE proposal = ?1 ORDER BY seq", [proposal.0])
     }
 
     fn head(&self) -> Seq {

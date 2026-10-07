@@ -4,8 +4,9 @@
 //! A revision's content is the tree as a ustar archive (the canonical pack,
 //! as `:snapshot` records it). The extractor unpacks it into a scratch
 //! directory, never into the taggart workspace, starts the language server
-//! there, opens every file of its [`Language`], and asks the server what the
-//! files declare and use ([`code`], and [`json`] for JSON documents).
+//! there, has it read every file of its [`Language`] (JavaScript and
+//! TypeScript in programs: [`program`]), and asks the server what the files
+//! declare and use ([`code`], and [`json`] for JSON documents).
 //!
 //! Every node is named within its tree, so two trees recorded as different
 //! nodes never share names: a file `src/billing/ledger.ts` of `app:shop` is
@@ -23,10 +24,15 @@
 pub mod amd;
 pub mod code;
 pub mod csharp;
+pub mod glob;
 pub mod json;
+pub mod karma;
 pub mod language;
 pub mod lsp;
+pub mod program;
+pub mod rpc;
 pub mod rust;
+pub mod sdf;
 pub mod typescript;
 
 use std::collections::BTreeMap;
@@ -61,10 +67,20 @@ pub fn extract(input: &Revision, language: Language, server: &[String]) -> Resul
     unpack(&input.content, &scratch.0)?;
     let names = Names::new(&input.node, language);
     let files = source_files(&scratch.0, language)?;
-    let (revisions, revs) = file_revisions(&scratch.0, &files, &names, input)?;
+    if files.is_empty() {
+        return Ok(Output::default());
+    }
+    let (mut revisions, mut revs) = file_revisions(&scratch.0, &files, &names, input)?;
     let claims = match language {
         Language::Json => json::analyse(&scratch.0, &files, server)?.claims(&names),
-        _ => code::analyse(&scratch.0, &files, language, server)?.claims(&names),
+        _ => {
+            let findings = code::analyse(&scratch.0, &files, language, server)?;
+            let records: Vec<String> = findings.records.iter().map(|r| r.path.clone()).collect();
+            let (more, more_revs) = revisions_of(&scratch.0, &records, |p| names.document(p), input)?;
+            revisions.extend(more);
+            revs.extend(more_revs);
+            findings.claims(&names)
+        }
     };
     Ok(Output { claims: claims.render(&revs), revisions })
 }
@@ -234,12 +250,17 @@ impl Claims {
 /// content (`f` and 12 hex of its sha256), so an unchanged file keeps its
 /// revision. Each reads the tree revision it came from.
 pub fn file_revisions(root: &Path, files: &[String], names: &Names, tree: &Revision) -> Result<(Vec<Produced>, Revs), String> {
+    revisions_of(root, files, |p| names.file(p), tree)
+}
+
+/// Like [`file_revisions`], each file a revision of the node `node` names.
+fn revisions_of(root: &Path, files: &[String], node: impl Fn(&str) -> String, tree: &Revision) -> Result<(Vec<Produced>, Revs), String> {
     let mut out = Vec::new();
     let mut revs = Revs::new();
     for path in files {
         let content = std::fs::read(root.join(path)).map_err(|e| format!("{path}: {e}"))?;
         let rev = format!("f{}", Sha256::digest(&content).iter().take(6).map(|b| format!("{b:02x}")).collect::<String>());
-        let node = names.file(path);
+        let node = node(path);
         revs.insert(path.clone(), (node.clone(), rev.clone()));
         out.push(Produced { node, rev, parents: Vec::new(), content, inputs: vec![RevPoint { node: tree.node.clone(), rev: tree.rev.clone() }] });
     }

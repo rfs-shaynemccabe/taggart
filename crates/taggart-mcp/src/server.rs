@@ -1,9 +1,10 @@
 //! MCP over stdio: JSON-RPC 2.0, one message a line.
 
 use std::io::{self, BufRead, Write};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use taggart_wire::{read_frame, Class, Error, ErrorCode, Request, Response, Transport};
+use taggart_wire::{read_frame, Class, Error, ErrorCode, Note, NoteKind, OpStatus, Reply, Request, Response, Transport};
 
 use crate::tools::{self, Refusal};
 use crate::Daemon;
@@ -16,12 +17,24 @@ const NODE_LIMIT: usize = 200;
 
 const INSTRUCTIONS: &str = "Taggart is a governed store of claims (`subject MODALITY RELATION object`) about code and \
 the things around it. Each tool is one taggart/1 operation, answered as this session's principal.
+- Call `help` first: it explains claims, node names, the store's dialect, how to read and write, and what to trust.
 - Every read says the view it answered in, with the log head. `as_of` is a log sequence number from `head` or `log`, never a time.
 - References are exact: full 64-hex claim ids, a prefix of at least 4 hex digits, or claim text. An ambiguous one lists candidates; choose one and call again.
 - Retract by `id` with `expect` (the text you read), so a claim that changed since is not retracted.
 - Give writes a `request_key` to make them safe to resend.
 - Outcomes and errors say what to do next (`next`, `hint`): follow them rather than retrying blindly. A blocked write waits on a law; polling will not help.
-- Resources: taggart://node/{node} (claims about a node) and taggart://claim/{id} (why a claim holds).";
+- Resources: taggart://node/{node} (claims about a node), taggart://claim/{id} (why a claim holds) and taggart://guide (what `help` says).";
+
+const GUIDE_URI: &str = "taggart://guide";
+
+/// How long `extract`, `run_jobs` and `wait` wait for an operation:
+/// `$TAGGART_MCP_WAIT_MS`, else 25 s.
+fn wait_budget() -> Duration {
+    Duration::from_millis(std::env::var("TAGGART_MCP_WAIT_MS").ok().and_then(|s| s.parse().ok()).unwrap_or(25_000))
+}
+
+/// What a tool call reports progress through.
+type Notify<'a> = &'a mut dyn FnMut(&Value);
 
 /// What a server talks to: the store's daemon, or a stand-in in tests.
 pub trait Session {
@@ -102,7 +115,17 @@ impl<S: Session> Server<S> {
     pub fn run(&mut self, input: impl BufRead, mut output: impl Write) -> io::Result<()> {
         let mut input = input;
         while let Some(line) = read_frame(&mut input)? {
-            if let Some(reply) = self.line(&line) {
+            let mut failed = None;
+            let reply = self.line_with(&line, &mut |n: &Value| {
+                let sent = writeln!(output, "{n}").and_then(|_| output.flush());
+                if let Err(e) = sent {
+                    failed.get_or_insert(e);
+                }
+            });
+            if let Some(e) = failed {
+                return Err(e);
+            }
+            if let Some(reply) = reply {
                 output.write_all(reply.as_bytes())?;
                 output.write_all(b"\n")?;
                 output.flush()?;
@@ -113,11 +136,16 @@ impl<S: Session> Server<S> {
 
     /// The answer to one line, if it needs one.
     pub fn line(&mut self, line: &str) -> Option<String> {
+        self.line_with(line, &mut |_| {})
+    }
+
+    /// The answer to one line, sending the notifications it makes on the way.
+    pub fn line_with(&mut self, line: &str, notify: Notify<'_>) -> Option<String> {
         if line.trim().is_empty() {
             return None;
         }
         let reply = match serde_json::from_str::<Value>(line) {
-            Ok(message) => self.handle(message),
+            Ok(message) => self.handle_with(message, notify),
             Err(e) => Some(rpc_error(Value::Null, -32700, format!("parse error: {e}"), None)),
         };
         reply.map(|r| r.to_string())
@@ -125,9 +153,13 @@ impl<S: Session> Server<S> {
 
     /// The answer to one message or batch, if it needs one.
     pub fn handle(&mut self, message: Value) -> Option<Value> {
+        self.handle_with(message, &mut |_| {})
+    }
+
+    fn handle_with(&mut self, message: Value, notify: Notify<'_>) -> Option<Value> {
         let message = match message {
             Value::Array(batch) => {
-                let replies: Vec<Value> = batch.into_iter().filter_map(|m| self.handle(m)).collect();
+                let replies: Vec<Value> = batch.into_iter().filter_map(|m| self.handle_with(m, notify)).collect();
                 return (!replies.is_empty()).then_some(Value::Array(replies));
             }
             Value::Object(m) => m,
@@ -147,8 +179,8 @@ impl<S: Session> Server<S> {
             "initialize" => Ok(self.initialize(&params)),
             "ping" => Ok(json!({})),
             "tools/list" => Ok(json!({ "tools": tools::listed(self.session.tier()).iter().map(|t| t.definition()).collect::<Vec<_>>() })),
-            "tools/call" => self.call_tool(&params),
-            "resources/list" => Ok(json!({ "resources": [] })),
+            "tools/call" => self.call_tool(&params, notify),
+            "resources/list" => Ok(resources()),
             "resources/templates/list" => Ok(templates()),
             "resources/read" => self.read_resource(&params),
             other => Err((-32601, format!("method not found: {other}"), None)),
@@ -189,21 +221,87 @@ impl<S: Session> Server<S> {
         (response, note)
     }
 
-    fn call_tool(&mut self, params: &Value) -> Result<Value, (i64, String, Option<Value>)> {
+    fn call_tool(&mut self, params: &Value, notify: Notify<'_>) -> Result<Value, (i64, String, Option<Value>)> {
         let name = params.get("name").and_then(Value::as_str).ok_or((-32602, "tools/call needs a tool `name`".to_string(), None))?;
+        if name == tools::help().name {
+            return Ok(tools::guide());
+        }
         let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
+        let token = params.pointer("/_meta/progressToken").cloned();
+        if name == tools::wait().name {
+            let Some(id) = arguments.get("id").and_then(Value::as_u64) else {
+                return Ok(tools::error(Error::bad_request("`wait` needs the operation's `id`").hint("`started` and `operations` give it")));
+            };
+            let budget = arguments.get("timeout_ms").and_then(Value::as_u64).map_or_else(wait_budget, Duration::from_millis);
+            let (response, note) = self.wait(id, budget, token.as_ref(), notify);
+            return Ok(tools::result(response, note.as_deref()));
+        }
         let request = match tools::request(name, arguments, self.session.tier()) {
             Ok(r) => r,
             Err(Refusal::Error(e)) => return Ok(tools::error(e)),
             Err(Refusal::Unknown(n)) => return Err((-32602, format!("unknown tool: {n}"), None)),
         };
         let (response, note) = self.send(request);
+        if let Some(Reply::Started(op)) = &response.result {
+            let (id, budget) = (op.id, wait_budget());
+            let (response, note) = self.wait(id, budget, token.as_ref(), notify);
+            return Ok(tools::result(response, note.as_deref()));
+        }
         Ok(tools::result(response, note.as_deref()))
+    }
+
+    /// Polls operation `id` for up to `budget`: its answer once it finished,
+    /// else `operation`, with a note saying to wait again. Reports progress
+    /// on `token` as it changes.
+    fn wait(&mut self, id: u64, budget: Duration, token: Option<&Value>, notify: Notify<'_>) -> (Response, Option<String>) {
+        let until = Instant::now() + budget;
+        let mut pause = Duration::from_millis(2);
+        let mut told = None;
+        loop {
+            let (response, note) = self.send(Request::Operation { id });
+            let op = match &response.result {
+                Some(Reply::Operation(op)) => op.clone(),
+                _ => return (response, note),
+            };
+            if op.status.finished() {
+                let mut done = match (op.status, op.result, op.error) {
+                    (OpStatus::Done, Some(reply), _) => Response::ok(response.id, *reply),
+                    (_, _, Some(e)) => Response::err(response.id, e),
+                    (status, ..) => Response::err(response.id, Error::new(ErrorCode::Engine, format!("operation {id} was {}", status.name()))),
+                };
+                done.notes = op.notes;
+                done.notes.extend(response.notes);
+                return (done, note);
+            }
+            if let Some(token) = token {
+                let at = (op.progress.done, op.progress.text.clone());
+                if told.as_ref() != Some(&at) {
+                    let mut p = json!({ "progressToken": token, "progress": op.progress.done, "message": op.progress.text });
+                    if let Some(t) = op.progress.total {
+                        p["total"] = json!(t);
+                    }
+                    notify(&json!({ "jsonrpc": "2.0", "method": "notifications/progress", "params": p }));
+                    told = Some(at);
+                }
+            }
+            if Instant::now() >= until || op.status == OpStatus::Paused {
+                let mut response = response;
+                let why = if op.status == OpStatus::Paused { "is paused" } else { "is still running" };
+                let text = format!("operation {id} {why}; call `wait` with its id to wait again, or `operation` to look in on it");
+                response.notes.push(Note { kind: NoteKind::Warning, text });
+                return (response, note);
+            }
+            std::thread::sleep(pause.min(until.saturating_duration_since(Instant::now())));
+            pause = (pause * 2).min(Duration::from_millis(250));
+        }
     }
 
     fn read_resource(&mut self, params: &Value) -> Result<Value, (i64, String, Option<Value>)> {
         let uri = params.get("uri").and_then(Value::as_str).ok_or((-32602, "resources/read needs a `uri`".to_string(), None))?;
-        let unknown = || (-32602, format!("unknown resource {uri}: read taggart://node/{{node}} or taggart://claim/{{id or hex prefix}}"), None);
+        if uri == GUIDE_URI {
+            return Ok(json!({ "contents": [{ "uri": uri, "mimeType": "text/markdown", "text": tools::GUIDE }] }));
+        }
+        let unknown = || (-32602, format!("unknown resource {uri}: read taggart://node/{{node}}, taggart://claim/{{id or hex prefix}} or {GUIDE_URI}"), None);
         let (op, arguments) = resource_call(uri).ok_or_else(unknown)?;
         let request = match tools::request(op, arguments, Class::Read) {
             Ok(r) => r,
@@ -222,6 +320,18 @@ impl<S: Session> Server<S> {
             }
         }
     }
+}
+
+fn resources() -> Value {
+    json!({
+        "resources": [{
+            "uri": GUIDE_URI,
+            "name": "guide",
+            "title": "Using Taggart",
+            "description": "How Taggart works and how an agent uses this server; what the `help` tool returns",
+            "mimeType": "text/markdown",
+        }],
+    })
 }
 
 fn templates() -> Value {
@@ -339,6 +449,25 @@ mod tests {
         let r = ask(&mut s, "tools/call", json!({ "name": "nope" }));
         assert_eq!(r["error"]["code"], -32602);
         assert_eq!(s.session.sent, [Request::Head], "refused calls never reach the daemon");
+    }
+
+    #[test]
+    fn help_is_answered_by_the_shim() {
+        let mut s = server(Class::Read);
+        let list = ask(&mut s, "tools/list", json!({}));
+        let help = &list["result"]["tools"][0];
+        assert_eq!(help["name"], "help");
+        assert_eq!(help["annotations"]["readOnlyHint"], true);
+        let r = ask(&mut s, "tools/call", json!({ "name": "help", "arguments": {} }));
+        assert_eq!(r["result"]["isError"], false);
+        assert_eq!(r["result"]["content"][0]["text"], tools::GUIDE);
+        assert!(tools::GUIDE.starts_with("# Using Taggart"));
+
+        let r = ask(&mut s, "resources/list", json!({}));
+        assert_eq!(r["result"]["resources"][0]["uri"], GUIDE_URI);
+        let r = ask(&mut s, "resources/read", json!({ "uri": GUIDE_URI }));
+        assert_eq!(r["result"]["contents"][0]["text"], tools::GUIDE);
+        assert!(s.session.sent.is_empty(), "help needs no daemon");
     }
 
     #[test]

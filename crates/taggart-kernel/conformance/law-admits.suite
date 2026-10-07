@@ -12,6 +12,7 @@ suite law/admits
     agent:eve MUST IS Agent
     PROVIDES MUST ASSERTED-BY extractor:lsp @modality:observed
     REQUIRES MUST ASSERTED-BY Agent @modality:empirical
+    REQUIRES MUST ASSERTED-BY Extractor @modality:observed
 
 case a granted source passes
   write extractor:lsp
@@ -28,6 +29,21 @@ case a grant to a type covers its instances
     mod:a LIKELY REQUIRES cap:x
   expect pass
 
+case an undeclared source is told the declaration a type's grant needs
+  write agent:zed
+    mod:a LIKELY REQUIRES cap:x
+  expect demote suggested `agent:zed MUST IS Agent`
+
+case an undeclared source's observation is refused for its verb alone
+  write agent:zed
+    mod:a REQUIRES cap:x
+  expect reject = `agent:zed has no grant to write REQUIRES at observed: a bare verb means observed, so write the modality explicitly (for example LIKELY)`
+
+case an undeclared deterministic source is refused without being told to declare itself
+  write extractor:new deterministic
+    mod:a LIKELY REQUIRES cap:x
+  expect reject = `extractor:new has no grant to write REQUIRES at empirical`
+
 case an empirical grant does not cover observations
   write agent:bob
     mod:a REQUIRES cap:x
@@ -41,7 +57,7 @@ case a bare claim without a grant is refused
 case a hedged claim without a grant is demoted to suggested
   write agent:eve
     mod:a LIKELY PROVIDES cap:x
-  expect demote suggested
+  expect demote suggested = `agent:eve has no grant to write PROVIDES at empirical`
 
 case a deterministic source without a grant is refused
   write extractor:other

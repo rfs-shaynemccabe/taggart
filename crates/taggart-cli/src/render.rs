@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use taggart_model::io::RevPoint;
 use taggart_model::query::FreshnessInfo;
 use taggart_model::{Claim, ClaimId, Confidence, Verdict};
-use taggart_wire::{Call, Contract, Delivery, Held, LawLeaf, LogEntry, LogEvent, Outcome, Resolved, SourceStatus, Status, Why};
+use taggart_wire::{Call, Contract, Delivery, Held, LawLeaf, LogEntry, LogEvent, OpInfo, Outcome, Reply, Resolved, SourceStatus, Status, Why};
 
 /// How much of an id or fingerprint to show.
 pub const SHORT: usize = 8;
@@ -18,6 +18,14 @@ pub fn short(id: &ClaimId) -> &str {
 
 pub fn fingerprint(fp: &str) -> &str {
     &fp[..fp.len().min(FINGERPRINT)]
+}
+
+/// A tool stamp with its fingerprint shortened: `1.2.0@sha256:9f2c…`.
+fn stamp(tool: &str) -> String {
+    match tool.rsplit_once("sha256:") {
+        Some((at, fp)) => format!("{at}sha256:{}", fingerprint(fp)),
+        None => tool.to_string(),
+    }
 }
 
 pub fn claim(c: &Claim) -> String {
@@ -98,7 +106,13 @@ pub fn outcome(o: &Outcome) -> String {
 pub fn resolved(r: &Resolved) -> String {
     let mut line = format!("{} [{}] {}", claim(&r.claim), short(&r.id), confidence(r.belief.confidence));
     if !r.belief.sources.is_empty() {
-        line.push_str(&format!(" from {}", r.belief.sources.join(", ")));
+        let from: Vec<String> = (r.belief.sources.iter())
+            .map(|s| match r.stamps.get(s) {
+                Some(tool) => format!("{s} ({})", stamp(tool)),
+                None => s.clone(),
+            })
+            .collect();
+        line.push_str(&format!(" from {}", from.join(", ")));
     }
     for t in &r.projection.tags {
         line.push_str(&format!(" #{t}"));
@@ -159,6 +173,10 @@ pub fn why(w: &Why) -> String {
         out.push("explanation:".into());
         out.extend(w.explanation.iter().map(|e| format!("  {e}")));
     }
+    if !w.stamps.is_empty() {
+        out.push("written as:".into());
+        out.extend(w.stamps.iter().map(|(source, tool)| format!("  {source}: {}", stamp(tool))));
+    }
     if !w.laws.is_empty() {
         out.push("admitted by:".into());
         let mut by: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
@@ -179,6 +197,24 @@ pub fn held(h: &Held) -> String {
 pub fn call(c: &Call) -> String {
     let args: Vec<String> = c.args.iter().map(|a| a.canonical()).collect();
     format!("{}({}) from {}", c.name, args.join(", "), c.rule)
+}
+
+/// An operation: its id, kind, status and progress, and who started it.
+pub fn op(o: &OpInfo) -> String {
+    let total = o.progress.total.map(|t| format!(" of {t}")).unwrap_or_default();
+    let at = if o.progress.text.is_empty() { String::new() } else { format!(": {}", o.progress.text) };
+    format!("operation {} {} {} ({}{total}){at}, started by {}", o.id, o.kind, o.status.name(), o.progress.done, o.starter)
+}
+
+/// What a finished operation answered, in a line.
+pub fn answer(r: &Reply) -> String {
+    match r {
+        Reply::Report(r) => format!("{} on {}@{}: {} proposals, {} retracted", r.extractor, r.node, r.rev, r.outcomes.len(), r.retracted.len()),
+        Reply::Outcomes(os) => format!("{} proposals from jobs", os.len()),
+        Reply::Swept(s) => format!("kept {}, evicted {}", s.kept.len(), s.evicted.len()),
+        Reply::Replayed(r) => format!("{} mismatches, {} unreplayable", r.mismatches.len(), r.unreplayable.len()),
+        _ => "answered".to_string(),
+    }
 }
 
 pub fn delivery(d: &Delivery) -> String {

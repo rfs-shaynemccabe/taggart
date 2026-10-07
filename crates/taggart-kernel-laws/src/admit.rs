@@ -44,23 +44,31 @@ pub fn admits(a: AdmitInput) -> Verdict {
     if w.retract || w.source == SYSTEM_PRINCIPAL || w.claim.modality.is_normative() {
         return Verdict::Pass;
     }
-    let granted = query::grants(&w.key.relation).iter().any(|g| {
+    let grants = query::grants(&w.key.relation);
+    let granted = grants.iter().any(|g| {
         (g.grantee == w.source || w.source_types.contains(&g.grantee)) && (g.implicit || covers(g.modality, w.claim.modality))
     });
     if granted {
         return Verdict::Pass;
     }
-    let why = format!("{} has no grant to write {} at {}", w.source, w.key.relation, w.claim.modality.name());
+    let mut why = format!("{} has no grant to write {} at {}", w.source, w.key.relation, w.claim.modality.name());
     if w.claim.modality == Modality::Observed {
         return Verdict::reject(format!(
             "{why}: a bare verb means observed, so write the modality explicitly (for example LIKELY)"
         ));
     }
     if w.deterministic {
-        Verdict::reject(why)
-    } else {
-        Verdict::Demote { tag: "suggested".into(), why: vec![why] }
+        return Verdict::reject(why);
     }
+    // A grantee without a `:` is a source type, which covers only the sources declared as one.
+    if let Some(g) = grants.iter().find(|g| !g.grantee.contains(':') && !g.implicit && covers(g.modality, w.claim.modality)) {
+        why += &format!(
+            ": the grant to {t} covers only declared members; the store's owner can declare `{s} MUST IS {t}`",
+            t = g.grantee,
+            s = w.source
+        );
+    }
+    Verdict::Demote { tag: "suggested".into(), why: vec![why] }
 }
 
 /// `law/type-check`: the relation is declared, not deprecated, used in the
@@ -175,9 +183,13 @@ pub fn exists(a: AdmitInput) -> Verdict {
     if missing.is_empty() {
         return Verdict::Pass;
     }
+    let (named, verb, it) = match missing.as_slice() {
+        [one] => (one.clone(), "does", "it"),
+        [init @ .., last] => (format!("{} and {last}", init.join(", ")), "do", "them"),
+        [] => unreachable!("checked above"),
+    };
     Verdict::reject(format!(
-        "{} does not exist: declare it (`X MUST IS Type`) or observe it before claiming about it",
-        missing.join(" and ")
+        "{named} {verb} not exist: declare {it} (`X MUST IS Type`) or observe {it} before claiming about {it}"
     ))
 }
 

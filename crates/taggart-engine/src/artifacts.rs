@@ -8,10 +8,12 @@ use std::collections::BTreeSet;
 
 use taggart_model::io::{ReplayInput, RevPoint};
 use taggart_model::query::LineageInfo;
-use taggart_model::{Claim, ClaimId, Modality, Write, STORE_SCOPE};
-use taggart_ports::{Backend, BlobPort, FactPort, LogPort, LogRecord, QueuePort, Revision};
+use serde::{Deserialize, Serialize};
+use taggart_model::{codec, Claim, ClaimId, Modality, Write, WriteContext, STORE_SCOPE};
+use taggart_ports::{Backend, BlobPort, FactPort, LogPort, LogRecord, QueuePort, Revision, StatePort};
 
 use crate::confront::Triple;
+use crate::open::run_key;
 use crate::pin::specifier_fingerprint;
 use crate::schema::{self, ClaimView};
 use crate::{Engine, EngineError, ExtractorRun, SubmitOutcome};
@@ -44,6 +46,25 @@ pub struct SourceDecl {
     pub emits: Vec<String>,
 }
 
+/// The table runs under way are kept in.
+pub(crate) const RUNS_PENDING: &str = "runs-pending";
+
+/// An extractor run under way: begun, with some batches committed, not yet
+/// finished ([`Engine::begin_run`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingRun {
+    pub extractor: String,
+    pub node: String,
+    pub rev: String,
+    pub fingerprint: String,
+    pub version: Option<String>,
+    /// What its batches emitted.
+    pub emitted: BTreeSet<ClaimId>,
+    /// The checkpoint of its last committed batch: where it continues.
+    pub checkpoint: Option<String>,
+    pub batches: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunReport {
     pub outcomes: Vec<SubmitOutcome>,
@@ -51,6 +72,20 @@ pub struct RunReport {
     pub retracted: Vec<SubmitOutcome>,
     /// Why the run was refused before anything was written (`law/fingerprint`).
     pub refused: Option<String>,
+}
+
+/// What an extractor's writes record as their tool: `<version>@sha256:<fingerprint>`,
+/// or `sha256:<fingerprint>` for an artifact with no version (`file://`).
+pub fn stamp(version: Option<&str>, fingerprint: &str) -> String {
+    match version {
+        Some(v) => format!("{v}@sha256:{fingerprint}"),
+        None => format!("sha256:{fingerprint}"),
+    }
+}
+
+/// The fingerprint a [`stamp`] names.
+pub fn stamped_fingerprint(tool: &str) -> Option<&str> {
+    tool.rsplit_once("sha256:").map(|(_, fp)| fp).filter(|fp| !fp.is_empty())
 }
 
 impl<B: Backend> Engine<B> {
@@ -126,6 +161,7 @@ impl<B: Backend> Engine<B> {
             inputs,
         }))?;
         let _ = self.stores.blobs.pin(&content_hash, crate::retention::RETAIN);
+        self.queue_extraction(node, rev, content, author);
         self.gen.touched.insert(node.to_string());
         // A new head revision invalidates absences observed on the old one.
         for t in self.triples_about(node, None) {
@@ -146,34 +182,135 @@ impl<B: Backend> Engine<B> {
     /// Runs an extractor's output for one node revision through the pipeline.
     /// `fingerprint` is the hex sha256 of the artifact the host actually ran.
     pub fn run_extractor(&mut self, extractor: &str, fingerprint: &str, node: &str, rev: &str, claims: Vec<Claim>) -> RunReport {
+        self.run_extractor_as(extractor, fingerprint, None, node, rev, claims)
+    }
+
+    /// [`Engine::run_extractor`] for an artifact at a resolved `version`, the
+    /// package version or git commit its specifier names. Each write records
+    /// the version and fingerprint as its tool ([`stamp`]), outside the claim,
+    /// so the claim's key and belief series carry on across upgrades.
+    pub fn run_extractor_as(
+        &mut self,
+        extractor: &str,
+        fingerprint: &str,
+        version: Option<&str>,
+        node: &str,
+        rev: &str,
+        claims: Vec<Claim>,
+    ) -> RunReport {
+        let mut run = match self.begin_run(extractor, fingerprint, version, node, rev) {
+            Ok(run) => run,
+            Err(why) => return RunReport { outcomes: Vec::new(), retracted: Vec::new(), refused: Some(why) },
+        };
+        let outcomes = self.propose_batch(&mut run, claims);
+        let retracted = self.finish_run(run);
+        RunReport { outcomes, retracted, refused: None }
+    }
+
+    /// Begins a run of `extractor` on `node@rev`, or picks up the one under
+    /// way there as the same artifact. Nothing is retracted until the run
+    /// finishes, and until then it is not the extractor's run on the node.
+    pub fn begin_run(&mut self, extractor: &str, fingerprint: &str, version: Option<&str>, node: &str, rev: &str) -> Result<PendingRun, String> {
         if let Err(why) = self.check_fingerprint(extractor, fingerprint) {
             self.warnings.push(format!("health: {why}"));
-            return RunReport { outcomes: Vec::new(), retracted: Vec::new(), refused: Some(why) };
+            return Err(why);
         }
-        let anchor = format!("{node}@{rev}");
+        if let Some(run) = self.pending_run(extractor, node).filter(|r| r.rev == rev && r.fingerprint == fingerprint) {
+            return Ok(run);
+        }
+        self.abandon_run(extractor, node);
+        let run = PendingRun {
+            extractor: extractor.to_string(),
+            node: node.to_string(),
+            rev: rev.to_string(),
+            fingerprint: fingerprint.to_string(),
+            version: version.map(str::to_string),
+            emitted: BTreeSet::new(),
+            checkpoint: None,
+            batches: 0,
+        };
+        self.save_pending(&run, &[]);
+        Ok(run)
+    }
+
+    /// The run under way for `extractor` on `node`, as its committed batches
+    /// left it.
+    pub fn pending_run(&self, extractor: &str, node: &str) -> Option<PendingRun> {
+        let key = run_key(extractor, node);
+        let mut run: PendingRun = codec::decode(&self.stores.state.get(RUNS_PENDING, &key)?).ok()?;
+        let prefix = format!("{key}\u{1}");
+        for (k, bytes) in self.stores.state.load(RUNS_PENDING) {
+            if k.starts_with(&prefix) {
+                run.emitted.extend(codec::decode::<Vec<ClaimId>>(&bytes).unwrap_or_default());
+            }
+        }
+        Some(run)
+    }
+
+    /// Commits one batch of a run with the checkpoint the extractor gave
+    /// it, so a run that stops continues after the batch.
+    pub fn run_batch(&mut self, run: &mut PendingRun, claims: Vec<Claim>, checkpoint: Option<String>) -> Vec<SubmitOutcome> {
+        let outcomes = self.propose_batch(run, claims);
+        if checkpoint.is_some() {
+            run.checkpoint = checkpoint;
+        }
+        self.settle();
+        outcomes
+    }
+
+    /// Proposes a batch under the run's stamp and anchor; records what it
+    /// emitted.
+    fn propose_batch(&mut self, run: &mut PendingRun, claims: Vec<Claim>) -> Vec<SubmitOutcome> {
+        let context = (!run.fingerprint.is_empty())
+            .then(|| WriteContext { tool: Some(stamp(run.version.as_deref(), &run.fingerprint)), ..WriteContext::default() });
+        let anchor = format!("{}@{}", run.node, run.rev);
         self.depth += 1;
-        let mut emitted = BTreeSet::new();
+        let mut emitted = Vec::new();
         let mut outcomes = Vec::new();
         for claim in claims {
             // A capped emission still found the claim: its uncapped key stays emitted.
             let found = self.key(&claim).ok().map(|k| k.id);
-            let outcome = self.propose(Write::new(claim, extractor).anchored(anchor.clone()));
+            let mut write = Write::new(claim, &run.extractor).anchored(anchor.clone());
+            if let Some(c) = &context {
+                write = write.under(c.clone());
+            }
+            let outcome = self.propose(write);
             if let Some(id) = outcome.id() {
-                emitted.insert(id.clone());
+                emitted.push(id.clone());
                 emitted.extend(found);
             }
             outcomes.push(outcome);
         }
+        self.depth -= 1;
+        run.batches += 1;
+        run.emitted.extend(emitted.iter().cloned());
+        self.save_pending(run, &emitted);
+        outcomes
+    }
+
+    /// Finishes a run: retracts what the extractor emitted on its last run
+    /// and not on this one, and makes this its run on the node. Returns the
+    /// retractions.
+    pub fn finish_run(&mut self, run: PendingRun) -> Vec<SubmitOutcome> {
+        let context = (!run.fingerprint.is_empty())
+            .then(|| WriteContext { tool: Some(stamp(run.version.as_deref(), &run.fingerprint)), ..WriteContext::default() });
+        let under = |w: Write| match &context {
+            Some(c) => w.under(c.clone()),
+            None => w,
+        };
+        let (extractor, node) = (run.extractor.as_str(), run.node.as_str());
+        let anchor = format!("{node}@{}", run.rev);
+        self.depth += 1;
         let run_key = (extractor.to_string(), node.to_string());
         let previous = self.runs.get(&run_key).map(|r| r.emitted.clone()).unwrap_or_default();
-        self.cluster_continuity(&anchor, &previous, &emitted);
+        self.cluster_continuity(&anchor, &previous, &run.emitted);
         let mut retracted = Vec::new();
-        for id in previous.difference(&emitted) {
+        for id in previous.difference(&run.emitted) {
             let Some(stored) = self.stores.facts.claim(id) else { continue };
-            let write = Write::new(stored.claim, extractor).anchored(anchor.clone()).retraction();
+            let write = under(Write::new(stored.claim, extractor).anchored(anchor.clone()).retraction());
             retracted.push(self.propose(write));
         }
-        self.set_run(run_key, ExtractorRun { rev: rev.to_string(), emitted });
+        self.set_run(run_key, ExtractorRun { rev: run.rev.clone(), emitted: run.emitted.clone() });
         let head = self.stores.log.head();
         self.stores.queue.set_cursor(&format!("run/{extractor}/{node}"), head);
 
@@ -183,8 +320,34 @@ impl<B: Backend> Engine<B> {
             self.touched.insert(t);
         }
         self.depth -= 1;
+        self.abandon_run(extractor, node);
         self.settle();
-        RunReport { outcomes, retracted, refused: None }
+        retracted
+    }
+
+    /// Drops the run under way for `extractor` on `node`, if any. What its
+    /// batches committed stays; nothing is retracted.
+    pub fn abandon_run(&mut self, extractor: &str, node: &str) {
+        let key = run_key(extractor, node);
+        if self.stores.state.get(RUNS_PENDING, &key).is_none() {
+            return;
+        }
+        let prefix = format!("{key}\u{1}");
+        for (k, _) in self.stores.state.load(RUNS_PENDING) {
+            if k == key || k.starts_with(&prefix) {
+                self.stores.state.put(RUNS_PENDING, &k, None);
+            }
+        }
+    }
+
+    /// Writes a run's header, and the ids its last batch emitted.
+    fn save_pending(&mut self, run: &PendingRun, batch: &[ClaimId]) {
+        let key = run_key(&run.extractor, &run.node);
+        let header = PendingRun { emitted: BTreeSet::new(), ..run.clone() };
+        self.stores.state.put(RUNS_PENDING, &key, Some(codec::encode(&header)));
+        if !batch.is_empty() {
+            self.stores.state.put(RUNS_PENDING, &format!("{key}\u{1}{:08}", run.batches), Some(codec::encode(&batch.to_vec())));
+        }
     }
 
     /// `law/fingerprint` (engine core): a source that `EMITS` runs only as the

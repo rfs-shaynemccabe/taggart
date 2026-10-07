@@ -163,6 +163,14 @@ pub struct MemoryFacts {
     by_relation: HashMap<String, Vec<ClaimId>>,
     by_subject: HashMap<String, Vec<ClaimId>>,
     by_node: HashMap<String, Vec<ClaimId>>,
+    /// By (node object, relation).
+    by_object: HashMap<(String, String), Vec<ClaimId>>,
+    /// By (subject, relation).
+    by_subject_relation: HashMap<(String, String), Vec<ClaimId>>,
+    /// By (subject or node object, relation).
+    by_node_relation: HashMap<(String, String), Vec<ClaimId>>,
+    /// By (subject, relation, node object).
+    by_triple: HashMap<(String, String, String), Vec<ClaimId>>,
     by_label: HashMap<String, BTreeSet<ClaimId>>,
     series: HashMap<ClaimId, Vec<Assertion>>,
     supports: BTreeMap<SupportId, Support>,
@@ -171,6 +179,7 @@ pub struct MemoryFacts {
     by_premise: HashMap<ClaimId, BTreeSet<SupportId>>,
     next_support: u64,
     generation: Generation,
+    nodes: NodeGenerations,
 }
 
 impl MemoryFacts {
@@ -182,6 +191,7 @@ impl MemoryFacts {
 impl FactPort for MemoryFacts {
     fn upsert_claim(&mut self, id: &ClaimId, key: &ClaimKey, claim: &Claim, seq: Seq) -> bool {
         self.generation.bump();
+        self.nodes.touch(key);
         if let Some(label) = &claim.label {
             self.by_label.entry(label.clone()).or_default().insert(id.clone());
         }
@@ -202,10 +212,15 @@ impl FactPort for MemoryFacts {
         self.by_relation.entry(key.relation.clone()).or_default().push(id.clone());
         self.by_subject.entry(key.subject.clone()).or_default().push(id.clone());
         self.by_node.entry(key.subject.clone()).or_default().push(id.clone());
+        self.by_subject_relation.entry((key.subject.clone(), key.relation.clone())).or_default().push(id.clone());
+        self.by_node_relation.entry((key.subject.clone(), key.relation.clone())).or_default().push(id.clone());
         if let KeyObject::Node(object) = &key.object {
             if object != &key.subject {
                 self.by_node.entry(object.clone()).or_default().push(id.clone());
+                self.by_node_relation.entry((object.clone(), key.relation.clone())).or_default().push(id.clone());
             }
+            self.by_object.entry((object.clone(), key.relation.clone())).or_default().push(id.clone());
+            self.by_triple.entry((key.subject.clone(), key.relation.clone(), object.clone())).or_default().push(id.clone());
         }
         true
     }
@@ -228,6 +243,22 @@ impl FactPort for MemoryFacts {
 
     fn about(&self, node: &str) -> Vec<ClaimId> {
         self.by_node.get(node).cloned().unwrap_or_default()
+    }
+
+    fn with_object(&self, object: &str, relation: &str) -> Vec<ClaimId> {
+        self.by_object.get(&(object.to_string(), relation.to_string())).cloned().unwrap_or_default()
+    }
+
+    fn with_subject_relation(&self, node: &str, relation: &str) -> Vec<ClaimId> {
+        self.by_subject_relation.get(&(node.to_string(), relation.to_string())).cloned().unwrap_or_default()
+    }
+
+    fn about_relation(&self, node: &str, relation: &str) -> Vec<ClaimId> {
+        self.by_node_relation.get(&(node.to_string(), relation.to_string())).cloned().unwrap_or_default()
+    }
+
+    fn with_triple(&self, subject: &str, relation: &str, object: &str) -> Vec<ClaimId> {
+        self.by_triple.get(&(subject.to_string(), relation.to_string(), object.to_string())).cloned().unwrap_or_default()
     }
 
     fn assert(&mut self, id: &ClaimId, assertion: Assertion) -> PortResult<()> {
@@ -298,6 +329,10 @@ impl FactPort for MemoryFacts {
 
     fn generation(&self) -> u64 {
         self.generation.get()
+    }
+
+    fn node_generation(&self, node: &str) -> u64 {
+        self.nodes.get(node)
     }
 }
 

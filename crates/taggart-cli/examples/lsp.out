@@ -1,5 +1,5 @@
 > :install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
-installed dialect/code: 91 of 91 claims committed
+installed dialect/code: 96 of 96 claims committed
 > :sources
 %1 extractor:lsp (extractor) file://target/sources/lsp-process@sha256:{{lsp-process}}
    verified {{lsp-process}} as process, idle
@@ -26,18 +26,26 @@ extractor:lsp on app:shop@r1:
 %11 committed mod:app:shop/src/billing/ledger.ts PROVIDES cap:app:shop/src/billing/ledger.ts#Ledger @src:mod:app:shop/src/billing/ledger.ts@{{hash}}#L1-L3 [454dce9a]
 %12 committed cap:app:shop/src/billing/ledger.ts#MemoryLedger IS Capability @src:mod:app:shop/src/billing/ledger.ts@{{hash}}#L5-L11 [413e1a05]
 %13 committed mod:app:shop/src/billing/ledger.ts PROVIDES cap:app:shop/src/billing/ledger.ts#MemoryLedger @src:mod:app:shop/src/billing/ledger.ts@{{hash}}#L5-L11 [5bb75370]
-%14 committed cap:app:shop/src/billing/ledger.ts#auditCount IS Capability @src:mod:app:shop/src/billing/ledger.ts@{{hash}}#L17-L17 [9a675f06]
-%15 committed mod:app:shop/src/billing/ledger.ts PROVIDES cap:app:shop/src/billing/ledger.ts#auditCount @src:mod:app:shop/src/billing/ledger.ts@{{hash}}#L17-L17 [a37906a5]
-%16 committed cap:app:shop/src/checkout/cart.ts#Cart IS Capability @src:mod:app:shop/src/checkout/cart.ts@{{hash}}#L1-L7 [8ee5f831]
-%17 committed mod:app:shop/src/checkout/cart.ts PROVIDES cap:app:shop/src/checkout/cart.ts#Cart @src:mod:app:shop/src/checkout/cart.ts@{{hash}}#L1-L7 [fc8f5818]
-%18 committed cap:app:shop/src/checkout/service.ts#Checkout IS Capability @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L8-L14 [cb8121ed]
-%19 committed mod:app:shop/src/checkout/service.ts PROVIDES cap:app:shop/src/checkout/service.ts#Checkout @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L8-L14 [e7db150a]
-%20 committed cap:app:shop/src/checkout/service.ts#PaymentService IS Capability @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L4-L6 [65c6a0e6]
-%21 committed mod:app:shop/src/checkout/service.ts PROVIDES cap:app:shop/src/checkout/service.ts#PaymentService @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L4-L6 [dc10b9a1]
-%22 committed mod:app:shop/src/checkout/service.ts REQUIRES cap:app:shop/src/billing/ledger.ts#Ledger @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L9-L9 [29a3e6cf]
-%23 committed mod:app:shop/src/checkout/service.ts REQUIRES cap:app:shop/src/checkout/cart.ts#Cart @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L5-L5 [afd1a1e0]
-%24 committed class:app:shop/src/billing/ledger.ts#MemoryLedger IMPLEMENTS interface:app:shop/src/billing/ledger.ts#Ledger @src:mod:app:shop/src/billing/ledger.ts@{{hash}}#L5-L11 [56bb65ba]
-%25 committed class:app:shop/src/checkout/service.ts#Checkout IMPLEMENTS interface:app:shop/src/checkout/service.ts#PaymentService @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L8-L14 [54a9403a]
+%14 committed cap:app:shop/src/billing/ledger.ts#MemoryLedger.record IS Capability @src:mod:app:shop/src/billing/ledger.ts@{{hash}}#L8-L10 [4b25d3f1]
+%15 committed mod:app:shop/src/billing/ledger.ts PROVIDES cap:app:shop/src/billing/ledger.ts#MemoryLedger.record @src:mod:app:shop/src/billing/ledger.ts@{{hash}}#L8-L10 [c4d3c969]
+%16 committed cap:app:shop/src/billing/ledger.ts#auditCount IS Capability @src:mod:app:shop/src/billing/ledger.ts@{{hash}}#L17-L17 [9a675f06]
+%17 committed mod:app:shop/src/billing/ledger.ts PROVIDES cap:app:shop/src/billing/ledger.ts#auditCount @src:mod:app:shop/src/billing/ledger.ts@{{hash}}#L17-L17 [a37906a5]
+%18 committed cap:app:shop/src/checkout/cart.ts#Cart IS Capability @src:mod:app:shop/src/checkout/cart.ts@{{hash}}#L1-L7 [8ee5f831]
+%19 committed mod:app:shop/src/checkout/cart.ts PROVIDES cap:app:shop/src/checkout/cart.ts#Cart @src:mod:app:shop/src/checkout/cart.ts@{{hash}}#L1-L7 [fc8f5818]
+%20 committed cap:app:shop/src/checkout/cart.ts#Cart.total IS Capability @src:mod:app:shop/src/checkout/cart.ts@{{hash}}#L4-L6 [76375c51]
+%21 committed mod:app:shop/src/checkout/cart.ts PROVIDES cap:app:shop/src/checkout/cart.ts#Cart.total @src:mod:app:shop/src/checkout/cart.ts@{{hash}}#L4-L6 [54989067]
+%22 committed cap:app:shop/src/checkout/service.ts#Checkout IS Capability @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L8-L14 [cb8121ed]
+%23 committed mod:app:shop/src/checkout/service.ts PROVIDES cap:app:shop/src/checkout/service.ts#Checkout @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L8-L14 [e7db150a]
+%24 committed cap:app:shop/src/checkout/service.ts#Checkout.pay IS Capability @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L11-L13 [adedfca3]
+%25 committed mod:app:shop/src/checkout/service.ts PROVIDES cap:app:shop/src/checkout/service.ts#Checkout.pay @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L11-L13 [4e60556e]
+%26 committed cap:app:shop/src/checkout/service.ts#PaymentService IS Capability @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L4-L6 [65c6a0e6]
+%27 committed mod:app:shop/src/checkout/service.ts PROVIDES cap:app:shop/src/checkout/service.ts#PaymentService @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L4-L6 [dc10b9a1]
+%28 committed mod:app:shop/src/checkout/service.ts REQUIRES cap:app:shop/src/billing/ledger.ts#Ledger @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L9-L9 [29a3e6cf]
+%29 committed mod:app:shop/src/checkout/service.ts REQUIRES cap:app:shop/src/billing/ledger.ts#MemoryLedger.record @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L12-L12 [9b71665a]
+%30 committed mod:app:shop/src/checkout/service.ts REQUIRES cap:app:shop/src/checkout/cart.ts#Cart @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L5-L5 [afd1a1e0]
+%31 committed mod:app:shop/src/checkout/service.ts REQUIRES cap:app:shop/src/checkout/cart.ts#Cart.total @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L12-L12 [094927a6]
+%32 committed class:app:shop/src/billing/ledger.ts#MemoryLedger IMPLEMENTS interface:app:shop/src/billing/ledger.ts#Ledger @src:mod:app:shop/src/billing/ledger.ts@{{hash}}#L5-L11 [56bb65ba]
+%33 committed class:app:shop/src/checkout/service.ts#Checkout IMPLEMENTS interface:app:shop/src/checkout/service.ts#PaymentService @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L8-L14 [54a9403a]
 > :? ?a DEPENDS-ON ?b
 2 matches
 %1 ?a = mod:app:shop/src/checkout/service.ts, ?b = mod:app:shop/src/billing/ledger.ts  [b3a24246]
@@ -52,6 +60,9 @@ supports:
     because mod:app:shop/src/checkout/service.ts IS Module @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L1-L14
   exists via law/existence
     because mod:app:shop/src/billing/ledger.ts IS Module @src:mod:app:shop/src/billing/ledger.ts@{{hash}}#L1-L17
+  derived via rule/satisfaction
+    because mod:app:shop/src/checkout/service.ts REQUIRES cap:app:shop/src/billing/ledger.ts#MemoryLedger.record @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L12-L12
+    because mod:app:shop/src/billing/ledger.ts PROVIDES cap:app:shop/src/billing/ledger.ts#MemoryLedger.record @src:mod:app:shop/src/billing/ledger.ts@{{hash}}#L8-L10
 verdicts:
   passed: law/genesis, law/acyclic, law/admits, law/exists, law/type-check, law/continuity-norms, law/delegation, law/normative-write, law/lineage, law/review
 admitted by:

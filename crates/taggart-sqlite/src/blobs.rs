@@ -15,12 +15,13 @@ impl SqliteBlobs {
         SqliteBlobs { db }
     }
 
-    /// Whether a row exists, and whether it still has its bytes.
+    /// Whether a row exists, and whether it still has its bytes. `typeof`
+    /// reads the column's type without loading the bytes.
     fn row(&self, hash: &str) -> Option<bool> {
         ok(self
             .db
             .conn
-            .prepare_cached("SELECT bytes IS NOT NULL FROM blobs WHERE hash = ?1")
+            .prepare_cached("SELECT typeof(bytes) <> 'null' FROM blobs WHERE hash = ?1")
             .and_then(|mut s| s.query_row([hash], |r| r.get(0)).optional()))
     }
 }
@@ -51,15 +52,21 @@ impl BlobPort for SqliteBlobs {
     }
 
     fn pin(&mut self, hash: &str, by: &str) -> PortResult<()> {
-        if self.row(hash).is_none() {
-            return Err(PortError::UnknownBlob(hash.to_string()));
-        }
-        ok(self
+        // `blob_pins.hash` references `blobs`, so the insert's own foreign key check finds the row.
+        let inserted = self
             .db
             .conn
             .prepare_cached("INSERT OR IGNORE INTO blob_pins (hash, by) VALUES (?1, ?2)")
-            .and_then(|mut s| s.execute([hash, by])));
-        Ok(())
+            .and_then(|mut s| s.execute([hash, by]));
+        match inserted {
+            Err(rusqlite::Error::SqliteFailure(e, _)) if e.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY => {
+                Err(PortError::UnknownBlob(hash.to_string()))
+            }
+            inserted => {
+                ok(inserted);
+                Ok(())
+            }
+        }
     }
 
     fn unpin(&mut self, hash: &str, by: &str) {

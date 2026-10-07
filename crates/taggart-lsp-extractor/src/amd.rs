@@ -20,13 +20,15 @@
 //! modules, and are skipped. A computed id is not a dependency and is not
 //! guessed at. An id resolves, in this order ([`Resolver`]):
 //!
-//! 1. `N/...`, the NetSuite API, to `pkg:netsuite/N/...`;
+//! 1. `N/...`, the NetSuite API, to `pkg:netsuite/N/...`, except in a Karma
+//!    page, whose paths may stand mocks in for it;
 //! 2. through `paths` in the JSON file the module's `@NAmdConfig` tag
-//!    names, against its `baseUrl` (by default the config's directory);
+//!    names, against its `baseUrl` (by default the config's directory), or
+//!    else in the `require.config` of the Karma run that reads the module
+//!    ([`crate::karma`]);
 //! 3. `./` and `../` against the module's directory;
-//! 4. `/...` against the File Cabinet root: `src/FileCabinet` in an SDF
-//!    project (one with `suitecloud.config.js` or `src/manifest.xml`), else
-//!    the tree's root;
+//! 4. `/...` against the File Cabinet root: an SDF project's
+//!    ([`crate::sdf`]), else the tree's root;
 //! 5. with `.js` appended unless it ends so.
 //!
 //! An id that names no file of the tree is `pkg:amd/<id>`, so it is still
@@ -84,13 +86,15 @@ impl Found {
 }
 
 /// Scans the `.js` files among `files` (whose texts are `texts`) under
-/// `root`.
-pub fn scan(root: &Path, files: &[String], texts: &BTreeMap<String, String>) -> Result<Found, String> {
-    let resolver = Resolver::new(&crate::all_files(root)?, files);
+/// `root`, an absolute id resolving against `cabinet`. A module without an
+/// `@NAmdConfig` tag resolves through its config in `pages`, the Karma run's
+/// that reads it.
+pub fn scan(root: &Path, files: &[String], texts: &BTreeMap<String, String>, cabinet: &str, pages: &BTreeMap<String, Config>) -> Result<Found, String> {
+    let resolver = Resolver::new(cabinet, files);
     let mut found = Found::default();
     for f in files.iter().filter(|f| f.ends_with(".js")) {
         let module = parse(&texts[f]);
-        let config = config_tag(&texts[f]).and_then(|c| resolver.config(root, f, &c));
+        let config = config_tag(&texts[f]).and_then(|c| resolver.config(root, f, &c)).or_else(|| pages.get(f).cloned());
         if let Some(lines) = module.define {
             found.defines.insert(f.clone(), lines);
         }
@@ -116,7 +120,7 @@ pub struct Module {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-enum Tok {
+pub(crate) enum Tok {
     Ident(String),
     Str(String),
     Punct(char),
@@ -125,13 +129,13 @@ enum Tok {
 }
 
 #[derive(Clone, Debug)]
-struct Token {
-    tok: Tok,
-    line: u32,
+pub(crate) struct Token {
+    pub(crate) tok: Tok,
+    pub(crate) line: u32,
 }
 
 /// The file's tokens, outside comments.
-fn tokens(src: &str) -> Vec<Token> {
+pub(crate) fn tokens(src: &str) -> Vec<Token> {
     let chars: Vec<char> = src.chars().collect();
     let mut out: Vec<Token> = Vec::new();
     let mut i = 0;
@@ -267,7 +271,7 @@ fn skip_template(chars: &[char], mut i: usize, line: &mut u32) -> usize {
 }
 
 /// The index of the bracket that closes the one at `open`.
-fn closing(toks: &[Token], open: usize) -> usize {
+pub(crate) fn closing(toks: &[Token], open: usize) -> usize {
     let mut depth = 0i32;
     for (j, t) in toks.iter().enumerate().skip(open) {
         match t.tok {
@@ -381,11 +385,16 @@ pub fn config_tag(src: &str) -> Option<String> {
     src[at + "@NAmdConfig".len()..].split_whitespace().next().map(|s| s.trim_end_matches("*/").to_string()).filter(|s| !s.is_empty())
 }
 
-/// An `@NAmdConfig` file's `baseUrl` (a directory of the tree) and `paths`.
+/// A RequireJS config: an `@NAmdConfig` file's, or a Karma page's
+/// ([`crate::karma`]). `base` is its `baseUrl`, a directory of the tree.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Config {
     pub base: String,
     pub paths: BTreeMap<String, String>,
+    /// A page's loader, whose `paths` are paths of the tree and map `N/` too
+    /// (NetSuite keeps `N/` for its own modules; a test page stands mocks in
+    /// for them), and which looks a bare id up under `base`.
+    pub browser: bool,
 }
 
 /// Resolves ids to files of the tree.
@@ -397,10 +406,9 @@ pub struct Resolver {
 }
 
 impl Resolver {
-    /// `all` is every file of the tree; `files` those a dependency may name.
-    pub fn new(all: &[String], files: &[String]) -> Resolver {
-        let sdf = all.iter().any(|f| f == "suitecloud.config.js" || f == "src/manifest.xml");
-        let cabinet = if sdf && all.iter().any(|f| f.starts_with("src/FileCabinet/")) { "src/FileCabinet" } else { "" };
+    /// `cabinet` is the File Cabinet root; `files` those a dependency may
+    /// name.
+    pub fn new(cabinet: &str, files: &[String]) -> Resolver {
         Resolver { files: files.iter().cloned().collect(), cabinet: cabinet.to_string() }
     }
 
@@ -426,23 +434,26 @@ impl Resolver {
             .and_then(|p| p.as_object())
             .map(|p| p.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect())
             .unwrap_or_default();
-        Some(Config { base, paths })
+        Some(Config { base, paths, browser: false })
     }
 
     /// What `id`, named by `module`, depends on.
     pub fn resolve(&self, module: &str, id: &str, config: Option<&Config>) -> Target {
         let unresolved = || Target::Package(format!("pkg:amd/{}", package_part(id)));
-        if id.starts_with("N/") {
-            return Target::Package(format!("pkg:netsuite/{}", package_part(id)));
-        }
         if id.contains('!') || id.contains("://") {
             return unresolved();
+        }
+        let netsuite = || Target::Package(format!("pkg:netsuite/{}", package_part(id)));
+        if id.starts_with("N/") && !config.is_some_and(|c| c.browser) {
+            return netsuite();
         }
         let mapped = config.and_then(|c| {
             let (key, to) = c.paths.iter().filter(|(k, _)| id == k.as_str() || id.starts_with(&format!("{k}/"))).max_by_key(|(k, _)| k.len())?;
             let rest = &id[key.len()..];
             let to = format!("{to}{rest}");
-            if to.starts_with('/') {
+            if c.browser {
+                Some(to)
+            } else if to.starts_with('/') {
                 self.absolute(&to)
             } else {
                 join(&c.base, &to)
@@ -452,10 +463,11 @@ impl Resolver {
             Some(p) => Some(p),
             None if id.starts_with("./") || id.starts_with("../") => join(parent(module), id),
             None if id.starts_with('/') => self.absolute(id),
-            None => None,
+            None => config.filter(|c| c.browser).and_then(|c| join(&c.base, id)),
         };
         match path.map(|p| if p.ends_with(".js") { p } else { format!("{p}.js") }) {
             Some(p) if self.files.contains(&p) => Target::Module(p),
+            _ if id.starts_with("N/") => netsuite(),
             _ => unresolved(),
         }
     }
@@ -536,10 +548,10 @@ require([base + '/computed', 'kept'], function () {});
         .map(String::from)
         .into();
         let files: Vec<String> = all.iter().filter(|f| f.ends_with(".js") && *f != "suitecloud.config.js").cloned().collect();
-        let r = Resolver::new(&all, &files);
+        let r = Resolver::new(&crate::sdf::Project::new(&all, None, []).cabinet, &files);
         assert_eq!(r.cabinet, "src/FileCabinet");
         let m = "src/FileCabinet/SuiteScripts/ue/order.js";
-        let config = Config { base: "src/FileCabinet/SuiteScripts".into(), paths: [("moment".to_string(), "vendor/moment.min".to_string())].into() };
+        let config = Config { base: "src/FileCabinet/SuiteScripts".into(), paths: [("moment".to_string(), "vendor/moment.min".to_string())].into(), browser: false };
         let module = |p: &str| Target::Module(p.to_string());
         let package = |p: &str| Target::Package(p.to_string());
         for (id, want) in [
@@ -555,7 +567,7 @@ require([base + '/computed', 'kept'], function () {});
             assert_eq!(r.resolve(m, id, Some(&config)), want, "{id}");
         }
         assert_eq!(r.resolve(m, "moment", None), package("pkg:amd/moment"), "an alias needs the config");
-        let bare = Resolver::new(&["a.js".to_string()], &["a.js".to_string()]);
+        let bare = Resolver::new(&crate::sdf::Project::new(&["a.js".to_string()], None, []).cabinet, &["a.js".to_string()]);
         assert_eq!(bare.cabinet, "", "outside an SDF project the File Cabinet root is the tree's");
         assert_eq!(bare.resolve("x/b.js", "/a", None), module("a.js"));
     }

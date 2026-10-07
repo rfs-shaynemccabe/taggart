@@ -1,4 +1,4 @@
--- The taggart store, schema version 1 (PRAGMA user_version).
+-- The taggart store, schema version 2 (PRAGMA user_version).
 --
 -- Records are stored as their canonical (postcard) bytes; the columns beside
 -- them are what queries select and order on. Claim ids are interned in `ids`,
@@ -16,6 +16,7 @@ CREATE TABLE log (
 );
 CREATE UNIQUE INDEX log_genesis ON log(kind) WHERE kind = 'genesis';
 CREATE INDEX log_proposal ON log(proposal) WHERE proposal IS NOT NULL;
+CREATE INDEX log_kind ON log(kind, seq);
 
 CREATE TABLE revisions (
     node TEXT NOT NULL,
@@ -127,7 +128,9 @@ CREATE INDEX jobs_ready ON jobs(leased, kind, not_before, id);
 CREATE TABLE cursors (name TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID;
 
 -- BlobPort: content by sha256. An evicted blob keeps its row, without bytes.
-CREATE TABLE blobs (hash TEXT PRIMARY KEY, size INTEGER NOT NULL, bytes BLOB) WITHOUT ROWID;
+-- A rowid table, so a seek by hash reads its index and not the bytes, as a
+-- WITHOUT ROWID key comparison would.
+CREATE TABLE blobs (hash TEXT PRIMARY KEY, size INTEGER NOT NULL, bytes BLOB);
 CREATE TABLE blob_pins (
     hash TEXT NOT NULL REFERENCES blobs(hash),
     by TEXT NOT NULL,

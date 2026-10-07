@@ -384,6 +384,7 @@ kind MUST IS Attribute
   RANGE HookKind
   HAS property: functional
 input MUST IS Attribute
+  HAS gloss: "For a hook: what it is given. For an extractor: the revisions it runs on, Tree, File or a type, narrowed by #glob:<node-glob>"
   DOMAIN Hook
   RANGE Shape
 delivery MUST IS Attribute
@@ -578,6 +579,12 @@ Agent MUST EXTENDS Source
 Extractor MUST IS Type
 Extractor MUST EXTENDS Source
   HAS deterministic: true
+; Extraction on each new revision (section 5.4).
+input MUST DOMAIN Extractor
+after MUST IS Attribute
+  HAS gloss: "For an extractor: one that runs on the same revision first, and whose failure there skips this one"
+  DOMAIN Extractor
+  RANGE Extractor
 Rule MUST IS Type
 Rule MUST EXTENDS Source
   HAS deterministic: true
@@ -710,6 +717,11 @@ law/fingerprint MUST IS Law
   HAS reads: `terms: Extractor, EMITS, implementation`
   HAS hook: register
   HAS gloss: "A source that EMITS runs only as the artifact its HAS implementation pins; on a mismatch the core disables it, raises a health warning, and writes nothing"
+law/extraction MUST IS Law
+  HAS stability: core
+  HAS reads: `terms: Extractor, input, after`
+  HAS hook: react
+  HAS gloss: "Recording a revision queues each Extractor whose HAS input it matches; running jobs runs them, each after those it names with HAS after, and skips one with a health warning where one it runs after did not complete a run"
 law/root MUST IS Law
   HAS stability: core
   HAS reads: `terms: kernel-root, OWNS, store`

@@ -1,0 +1,15 @@
+[package]
+name = "taggart-bus"
+description = "taggartd's internal sockets: typed request/reply, push/pull, publish/subscribe and watch channels between its actors, in the patterns ZeroMQ names."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+flume = "0.12"
+tokio = { version = "1", features = ["sync"] }
+futures-executor = "0.3"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["sync", "rt", "macros", "time"] }

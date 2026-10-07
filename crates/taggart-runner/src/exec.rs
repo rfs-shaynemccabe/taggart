@@ -4,8 +4,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub use taggart_engine::SourceKind;
+use std::sync::atomic::AtomicBool;
+
 pub use taggart_source_sdk::{
-    Delivery as WireDelivery, Output, Produced, RefreshContract as WireContract, RevPoint, Revision,
+    Batch, Delivery as WireDelivery, Output, Produced, RefreshContract as WireContract, RevPoint, Revision,
 };
 
 use crate::manifest::Entry;
@@ -13,9 +15,24 @@ use crate::process::ProcessRunner;
 use crate::wasi::{WasiHost, WasiRunner};
 use crate::Resolved;
 
+/// Where a batched extraction's batches go, and how to stop it.
+pub struct Batches {
+    /// Takes each batch as it comes; an error stops the extraction.
+    pub sink: Box<dyn FnMut(Batch) -> Result<(), String> + Send>,
+    /// Set to stop the extraction; a process is killed.
+    pub stop: Arc<AtomicBool>,
+}
+
 /// A running source: exactly one verified artifact.
 pub trait SourceRunner: Send {
     fn extract(&mut self, input: &Revision) -> Result<Output, String>;
+    /// Extracts in batches (`taggart-source/3`), continuing after `resume`,
+    /// the checkpoint of the last batch committed; returns the last batch.
+    /// A source that does not report in batches answers all at once.
+    fn extract_batched(&mut self, input: &Revision, resume: Option<&str>, batches: Batches) -> Result<Output, String> {
+        let _ = (resume, batches);
+        self.extract(input)
+    }
     fn deliver(&mut self, delivery: &WireDelivery) -> Result<Output, String>;
     fn stale(&mut self, contract: &WireContract) -> Result<Output, String>;
     /// Whether a process is up (always true for a component, which is
@@ -67,7 +84,7 @@ pub fn start(
     match &resolved.entry {
         Entry::Process { command } => {
             let timeout = if kind == SourceKind::Producer { limits.producer_timeout } else { limits.timeout };
-            Ok(Box::new(ProcessRunner::new(&resolved.dir, command.clone(), name, config, timeout)?))
+            Ok(Box::new(ProcessRunner::new(&resolved.dir, command.clone(), name, config, timeout)?.with_state(&resolved.state)))
         }
         Entry::Wasi { component } => {
             let path = resolved.dir.join(component);

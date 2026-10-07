@@ -27,7 +27,17 @@ pub struct Client {
     working: BTreeSet<String>,
     progressed: bool,
     last_heard: Instant,
+    /// When the runner was last told how far the work has got.
+    reported: Instant,
 }
+
+/// How often a long wait tells the runner it is still working.
+const REPORT_EVERY: Duration = Duration::from_secs(5);
+
+/// How many requests of a batch the server is working on at once. tsc
+/// answers thousands sent together more slowly than one at a time, and can
+/// stop answering at all.
+const IN_FLIGHT: usize = 32;
 
 impl Client {
     /// Starts `command` in `cwd`. Each request must be answered within
@@ -65,6 +75,7 @@ impl Client {
             working: BTreeSet::new(),
             progressed: false,
             last_heard: Instant::now(),
+            reported: Instant::now(),
         })
     }
 
@@ -74,38 +85,60 @@ impl Client {
         self.settings = settings;
     }
 
+    /// Tells the runner how far a long wait has got, at most every
+    /// [`REPORT_EVERY`].
+    fn report(&mut self, text: impl FnOnce() -> String) {
+        if self.reported.elapsed() >= REPORT_EVERY {
+            self.reported = Instant::now();
+            taggart_source_sdk::progress(text());
+        }
+    }
+
     /// Sends a request and waits for its result, answering the requests the
     /// server makes of the client meanwhile.
     pub fn request(&mut self, method: &str, params: Option<Value>) -> Result<Value, String> {
         Ok(self.requests(method, vec![params])?.remove(0))
     }
 
-    /// Sends a batch of requests at once, so the server can work on them
-    /// together, and waits for all their results, in order. The timeout is
-    /// how long the server may go without answering any.
+    /// Sends a batch of requests, [`IN_FLIGHT`] at a time so the server can
+    /// work on several together, and waits for all their results, in order.
+    /// The timeout is how long the server may go without answering any.
     pub fn requests(&mut self, method: &str, batch: Vec<Option<Value>>) -> Result<Vec<Value>, String> {
         let first = self.next + 1;
-        for params in batch {
-            self.next += 1;
-            let mut msg = json!({ "jsonrpc": "2.0", "id": self.next, "method": method });
-            if let Some(p) = params {
-                msg["params"] = p;
+        let asked: Vec<Option<String>> = batch.iter().map(|p| p.as_ref().map(where_at)).collect();
+        self.next += batch.len() as u64;
+        let mut unsent = batch.into_iter().enumerate();
+        let mut send_next = |client: &mut Client| -> Result<(), String> {
+            if let Some((i, params)) = unsent.next() {
+                let mut msg = json!({ "jsonrpc": "2.0", "id": first + i as u64, "method": method });
+                if let Some(p) = params {
+                    msg["params"] = p;
+                }
+                client.send(&msg)?;
             }
-            self.send(&msg)?;
+            Ok(())
+        };
+        for _ in 0..IN_FLIGHT {
+            send_next(self)?;
         }
         let mut results: Vec<Option<Value>> = vec![None; (self.next + 1 - first) as usize];
         let mut left = results.len();
         let mut deadline = Instant::now() + self.timeout;
         while left > 0 {
-            let m = match self.messages.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            let total = results.len();
+            self.report(|| format!("{method}: {} of {total} answered", total - left));
+            let wait = deadline.saturating_duration_since(Instant::now()).min(REPORT_EVERY);
+            let m = match self.messages.recv_timeout(wait) {
+                Err(RecvTimeoutError::Timeout) if Instant::now() < deadline => continue,
                 Ok(m) => m,
                 Err(RecvTimeoutError::Timeout) => {
+                    let waiting = results.iter().position(Option::is_none).and_then(|i| asked[i].clone()).unwrap_or_default();
                     return Err(format!(
-                        "the language server answered {} of {} {method} requests, then nothing for {}s",
+                        "the language server answered {} of {} {method} requests, then nothing for {}s{waiting}",
                         results.len() - left,
                         results.len(),
                         self.timeout.as_secs()
-                    ))
+                    ));
                 }
                 Err(RecvTimeoutError::Disconnected) => return Err(format!("the language server exited during {method}")),
             };
@@ -118,6 +151,7 @@ impl Client {
                     let slot = &mut results[(id - first) as usize];
                     if slot.is_none() {
                         left -= 1;
+                        send_next(self)?;
                     }
                     *slot = Some(m.get("result").cloned().unwrap_or(Value::Null));
                     deadline = Instant::now() + self.timeout;
@@ -154,6 +188,7 @@ impl Client {
             if start.elapsed() >= bound {
                 return Err(format!("the language server was still loading the tree after {}s", bound.as_secs()));
             }
+            self.report(|| format!("the language server is loading the tree, {}s in", start.elapsed().as_secs()));
             match self.messages.recv_timeout(Duration::from_millis(200)) {
                 Ok(m) => self.handle(&m)?,
                 Err(RecvTimeoutError::Timeout) => {}
@@ -270,6 +305,16 @@ pub fn write_message(out: &mut impl Write, msg: &Value) -> std::io::Result<()> {
     out.flush()
 }
 
+/// What a request asks about, for a message: `, first unanswered at <file>:<line>:<column>`.
+fn where_at(params: &Value) -> String {
+    let Some(uri) = params.pointer("/textDocument/uri").and_then(Value::as_str) else { return String::new() };
+    let file = crate::decode(uri.strip_prefix("file://").unwrap_or(uri));
+    match (params.pointer("/position/line").and_then(Value::as_u64), params.pointer("/position/character").and_then(Value::as_u64)) {
+        (Some(l), Some(c)) => format!(", first unanswered at {file}:{}:{}", l + 1, c + 1),
+        _ => format!(", first unanswered on {file}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -299,3 +344,4 @@ mod tests {
         assert_eq!(section(&s, "csharp"), Value::Null);
     }
 }
+

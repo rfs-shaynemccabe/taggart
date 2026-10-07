@@ -76,6 +76,8 @@ pub enum Reply {
     Outcomes(Vec<Outcome>),
     Installed(Installed),
     Recorded(Recorded),
+    /// A chunk `put_chunk` holds, by the sha256 that names it.
+    Chunk { sha256: String, size: u64 },
     Report(Report),
     Claims(Paged<Resolved>),
     Claim(Option<Resolved>),
@@ -100,6 +102,74 @@ pub enum Reply {
     Stale(Paged<FreshnessInfo>),
     Head { seq: u64 },
     Checked(Vec<Checked>),
+    /// A long request became an operation; follow it with `operation`.
+    Started(OpInfo),
+    Operation(OpInfo),
+    Operations(Paged<OpInfo>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpStatus {
+    Running,
+    Paused,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+impl OpStatus {
+    /// Whether the operation has stopped for good.
+    pub fn finished(self) -> bool {
+        matches!(self, OpStatus::Done | OpStatus::Failed | OpStatus::Cancelled)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            OpStatus::Running => "running",
+            OpStatus::Paused => "paused",
+            OpStatus::Done => "done",
+            OpStatus::Failed => "failed",
+            OpStatus::Cancelled => "cancelled",
+        }
+    }
+}
+
+/// How far an operation has gone: `done` of `total`, when it knows the
+/// total, and what it is doing.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpProgress {
+    pub done: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u64>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+}
+
+/// An operation: a long request the daemon runs a slice at a time between
+/// others, and keeps in the store, so it continues after a restart.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OpInfo {
+    pub id: u64,
+    /// The request it runs: `extract`, `run_jobs`, `retain`, `replay`.
+    pub kind: String,
+    pub params: serde_json::Value,
+    /// Who started it; it, or an operator, may pause, resume or cancel it.
+    pub starter: String,
+    pub status: OpStatus,
+    pub progress: OpProgress,
+    /// The request's answer, once it is done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<Box<Reply>>,
+    /// Why it failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<Error>,
+    /// What it raised as it ran.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<Note>,
+    /// The log head when it started and when it last moved.
+    pub started_at: u64,
+    pub updated_at: u64,
 }
 
 /// What writing one claim would get, found without writing it. The
@@ -249,15 +319,28 @@ pub struct EffectiveView {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Paged<T> {
     pub items: Vec<T>,
-    /// How many there are in all.
+    /// How many there are in all; while `complete` is false, how many have
+    /// been found so far.
     pub total: usize,
     /// Pass as `page.cursor` for the next page; `None` on the last.
     pub next_cursor: Option<String>,
+    /// Whether `total` is the final count. A read that pages by key, or
+    /// walks as it goes, knows it only on its last page.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub complete: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn is_true(b: &bool) -> bool {
+    *b
 }
 
 impl<T> Paged<T> {
     pub fn all(items: Vec<T>) -> Paged<T> {
-        Paged { total: items.len(), items, next_cursor: None }
+        Paged { total: items.len(), items, next_cursor: None, complete: true }
     }
 }
 
@@ -269,6 +352,10 @@ pub struct Resolved {
     pub projection: Projection,
     /// The subject's freshness, if a recipe derives it.
     pub freshness: Option<FreshnessInfo>,
+    /// By source, the tool its latest live assertion names: for an
+    /// extractor, `<version>@sha256:<fingerprint>`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub stamps: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -316,6 +403,9 @@ pub struct Why {
     pub laws: Vec<LawUse>,
     /// The text of each claim a support rests on.
     pub texts: BTreeMap<ClaimId, String>,
+    /// As [`Resolved::stamps`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub stamps: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -530,6 +620,7 @@ pub fn examples() -> Vec<Response> {
         Reply::Outcomes(vec![outcome.clone()]),
         Reply::Installed(Installed { not_vendored: vec![NotVendored { law: "l".into(), why: "w".into() }], outcomes: vec![outcome.clone()] }),
         Reply::Recorded(Recorded { node: "n".into(), rev: "r1".into() }),
+        Reply::Chunk { sha256: "ab".repeat(32), size: 2 },
         Reply::Report(Report { extractor: "e".into(), node: "n".into(), rev: "r1".into(), outcomes: vec![outcome.clone()], retracted: vec![] }),
         Reply::Claims(Paged {
             items: vec![Resolved {
@@ -538,9 +629,11 @@ pub fn examples() -> Vec<Response> {
                 belief: Belief { live: true, confidence: 1000, negated: false, sources: vec!["user:a".into()] },
                 projection: Projection { visible: true, tags: vec![] },
                 freshness: None,
+                stamps: BTreeMap::from([("extractor:x".into(), "1.2.0@sha256:abab".into())]),
             }],
             total: 3,
-            next_cursor: Some("1@9".into()),
+            next_cursor: Some("v2.e30".into()),
+            complete: false,
         }),
         Reply::Claim(None),
         Reply::Why(Why {
@@ -551,6 +644,7 @@ pub fn examples() -> Vec<Response> {
             explanation: vec![],
             laws: vec![LawUse { law: "law/a".into(), fingerprint: "f".into() }],
             texts: BTreeMap::from([(id.clone(), "t".into())]),
+            stamps: BTreeMap::new(),
         }),
         Reply::Matches(Paged::all(vec![QueryRow { bindings: BTreeMap::from([("a".into(), "mod:a".into())]), claims: vec![id.clone()] }])),
         Reply::Found(Found { id: id.clone(), claim: claim.clone(), text: "t".into() }),
@@ -581,6 +675,32 @@ pub fn examples() -> Vec<Response> {
         Reply::Stale(Paged::all(vec![FreshnessInfo::default()])),
         Reply::Head { seq: 5 },
         Reply::Checked(vec![Checked { span: Span { start: 0, end: 25, line: 1, col: 1 }, outcome: outcome.clone() }]),
+        Reply::Started(OpInfo {
+            id: 3,
+            kind: "extract".into(),
+            params: serde_json::json!({ "extractor": "extractor:x", "node": "n" }),
+            starter: "user:a".into(),
+            status: OpStatus::Running,
+            progress: OpProgress { done: 2, total: None, text: "a batch".into() },
+            result: None,
+            error: None,
+            notes: vec![],
+            started_at: 4,
+            updated_at: 6,
+        }),
+        Reply::Operations(Paged::all(vec![OpInfo {
+            id: 2,
+            kind: "retain".into(),
+            params: serde_json::json!({}),
+            starter: "user:a".into(),
+            status: OpStatus::Done,
+            progress: OpProgress { done: 1, total: Some(1), text: String::new() },
+            result: Some(Box::new(Reply::Swept(Swept { kept: vec![], evicted: vec![] }))),
+            error: None,
+            notes: vec![Note { kind: NoteKind::Warning, text: "w".into() }],
+            started_at: 1,
+            updated_at: 2,
+        }])),
     ];
     let mut out: Vec<Response> = replies.into_iter().enumerate().map(|(i, r)| Response::ok(i as u64, r)).collect();
     out[2].notes = vec![Note { kind: NoteKind::Warning, text: "w".into() }, Note { kind: NoteKind::Echo, text: "e".into() }];

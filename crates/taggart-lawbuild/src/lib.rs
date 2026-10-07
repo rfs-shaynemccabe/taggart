@@ -397,7 +397,8 @@ impl BuiltSource {
 }
 
 /// The test sources: (name, binary, feature for the component).
-pub const SOURCES: [(&str, &str, &str); 2] = [("claim-text", "claim-text", "wasi-claim-text"), ("echo", "echo", "wasi-echo")];
+pub const SOURCES: [(&str, &str, &str); 3] =
+    [("claim-text", "claim-text", "wasi-claim-text"), ("batch-text", "batch-text", "wasi-batch-text"), ("echo", "echo", "wasi-echo")];
 
 /// Where [`build_sources`] assembles artifacts.
 pub fn sources_dir() -> PathBuf {

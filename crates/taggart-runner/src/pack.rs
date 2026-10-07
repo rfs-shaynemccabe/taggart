@@ -2,7 +2,8 @@
 //! ustar archive, whose sha256 is the artifact's fingerprint.
 //!
 //! Entries are regular files only, sorted by `/`-separated path, with mtime,
-//! uid and gid 0, and mode 0644, or 0755 when the file is executable. `.git/`
+//! uid and gid 0, and mode 0644, or 0755 when the file is executable. A path
+//! too long for a ustar header follows a GNU long-name entry. `.git/`
 //! is left out. A fetched directory, a git checkout, and an unpacked
 //! registry tarball all go through this one procedure, so two spellings of
 //! the same artifact have one fingerprint.
@@ -25,21 +26,52 @@ pub struct PackedFile {
 /// The files of an artifact directory, in pack order.
 pub fn files(dir: &Path) -> io::Result<Vec<PackedFile>> {
     let mut out = Vec::new();
-    walk(dir, "", &mut out)?;
+    walk(dir, "", &mut out, &mut |_, _| false)?;
     out.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(out)
 }
 
-fn walk(dir: &Path, prefix: &str, out: &mut Vec<PackedFile>) -> io::Result<()> {
+/// The file at a snapshot's root that leaves paths out of it, in
+/// gitignore syntax.
+pub const SNAPSHOT_IGNORE: &str = ".taggartignore";
+
+/// The files a snapshot of `dir` packs, in pack order: an artifact's
+/// files, less the paths `dir/.taggartignore` leaves out, which are not
+/// walked; and how many paths it left out. An artifact's own pack does not
+/// read the file, so its fingerprint does not depend on it.
+pub fn snapshot_files(dir: &Path) -> io::Result<(Vec<PackedFile>, usize)> {
+    let rules = dir.join(SNAPSHOT_IGNORE);
+    if !rules.is_file() {
+        return Ok((files(dir)?, 0));
+    }
+    let bad = |e: ignore::Error| io::Error::other(format!("{}: {e}", rules.display()));
+    let mut builder = ignore::gitignore::GitignoreBuilder::new(dir);
+    if let Some(e) = builder.add(&rules) {
+        return Err(bad(e));
+    }
+    let ignore = builder.build().map_err(bad)?;
+    let mut left_out = 0;
+    let mut out = Vec::new();
+    walk(dir, "", &mut out, &mut |path, is_dir| {
+        let skip = ignore.matched(path, is_dir).is_ignore();
+        left_out += usize::from(skip);
+        skip
+    })?;
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok((out, left_out))
+}
+
+fn walk(dir: &Path, prefix: &str, out: &mut Vec<PackedFile>, skip: &mut dyn FnMut(&str, bool) -> bool) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
         let path = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
         let meta = fs::symlink_metadata(entry.path())?;
+        if (name == ".git" && meta.is_dir()) || skip(&path, meta.is_dir()) {
+            continue;
+        }
         if meta.is_dir() {
-            if name != ".git" {
-                walk(&entry.path(), &path, out)?;
-            }
+            walk(&entry.path(), &path, out, skip)?;
         } else if meta.is_file() {
             out.push(PackedFile { path, source: entry.path(), executable: executable(&meta) });
         } else {
@@ -62,19 +94,26 @@ fn executable(_: &fs::Metadata) -> bool {
 
 /// The canonical pack of `dir`, each path under `prefix` (empty for none).
 pub fn pack_with_prefix(dir: &Path, prefix: &str) -> io::Result<Vec<u8>> {
+    pack_listed(&files(dir)?, prefix)
+}
+
+/// The canonical pack of `files`, which are in pack order.
+pub fn pack_files(files: &[PackedFile]) -> io::Result<Vec<u8>> {
+    pack_listed(files, "")
+}
+
+fn pack_listed(files: &[PackedFile], prefix: &str) -> io::Result<Vec<u8>> {
     let mut builder = tar::Builder::new(Vec::new());
-    for f in files(dir)? {
+    for f in files {
         let bytes = fs::read(&f.source)?;
         let mut header = tar::Header::new_ustar();
-        header.set_path(format!("{prefix}{}", f.path))?;
         header.set_size(bytes.len() as u64);
         header.set_mode(if f.executable { 0o755 } else { 0o644 });
         header.set_mtime(0);
         header.set_uid(0);
         header.set_gid(0);
         header.set_entry_type(tar::EntryType::Regular);
-        header.set_cksum();
-        builder.append(&header, bytes.as_slice())?;
+        builder.append_data(&mut header, format!("{prefix}{}", f.path), bytes.as_slice())?;
     }
     builder.into_inner()
 }
@@ -187,6 +226,35 @@ mod tests {
     }
 
     #[test]
+    fn a_snapshot_leaves_out_what_taggartignore_names() {
+        let a = scratch("pack-ignore");
+        write(&a, "src/lib.rs", "x");
+        write(&a, "src/gen.rs", "x");
+        write(&a, "target/debug/big", "x");
+        write(&a, "fixtures/shop/a.ts", "x");
+        write(&a, "notes.log", "x");
+        write(&a, "keep.log", "x");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("src", a.join("target/link")).unwrap();
+            assert!(snapshot_files(&a).is_err(), "without the file, a symlink is refused as it is by the pack");
+        }
+
+        let rules = "target/\n/fixtures\n*.log\n!keep.log\nsrc/gen.rs\n";
+        write(&a, SNAPSHOT_IGNORE, rules);
+        let (files, left_out) = snapshot_files(&a).unwrap();
+        let kept: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(kept, vec![".taggartignore", "keep.log", "src/lib.rs"], "an ignored directory is not walked, so its symlink is not seen");
+        assert_eq!(left_out, 4);
+
+        let b = scratch("pack-ignore-kept");
+        write(&b, SNAPSHOT_IGNORE, rules);
+        write(&b, "keep.log", "x");
+        write(&b, "src/lib.rs", "x");
+        assert_eq!(pack_files(&files).unwrap(), pack(&b).unwrap(), "what is kept packs as a tree of only those files would");
+    }
+
+    #[test]
     fn the_exec_bit_counts() {
         let a = scratch("pack-exec");
         write(&a, "bin/x", "x");
@@ -196,6 +264,18 @@ mod tests {
         assert!(cfg!(not(unix)) || before != after);
         set_executable(&a.join("bin/x"), false).unwrap();
         assert_eq!(fingerprint(&a).unwrap(), before, "only the exec bit counts, not the rest of the mode");
+    }
+
+    #[test]
+    fn a_long_path_is_packed_whole() {
+        let a = scratch("pack-long");
+        let long = format!("{}/{}.js", ["spec"; 30].join("/"), "a".repeat(120));
+        write(&a, &long, "x");
+        write(&a, "short.js", "y");
+        let out = scratch("pack-long-out");
+        unpack_tarball(&tarball(&a).unwrap(), &out).unwrap();
+        assert_eq!(fs::read_to_string(out.join(&long)).unwrap(), "x");
+        assert_eq!(fingerprint(&a).unwrap(), fingerprint(&out).unwrap());
     }
 
     #[test]

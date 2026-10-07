@@ -151,6 +151,20 @@ fn a_process_that_does_not_answer_is_stopped() {
 }
 
 #[test]
+fn progress_keeps_a_long_call_alive() {
+    let working = r#"for i in 1 2 3 4; do sleep 0.5; echo "{\"progress\":\"file $i\"}"; done"#;
+    let mut r = script_with("proc-progress", &serving("a IS b", working), Duration::from_millis(1200));
+    let started = std::time::Instant::now();
+    assert_eq!(r.extract(&revision("")).unwrap().claims, "a IS b", "a call longer than its timeout, never quiet for as long");
+    assert!(started.elapsed() > Duration::from_millis(1200));
+
+    let stalls = r#"echo "{\"progress\":\"file 1\"}"; sleep 10"#;
+    let mut r = script_with("proc-stall", &serving("a IS b", stalls), Duration::from_millis(1200));
+    let e = r.extract(&revision("")).unwrap_err();
+    assert!(e.contains("said nothing for 1.2s") && e.contains("`file 1`"), "{e}");
+}
+
+#[test]
 fn a_process_error_is_the_call_error() {
     let body = r#"while read -r line; do
   id=$(echo "$line" | sed 's/^{"id":\([0-9]*\).*/\1/')

@@ -14,11 +14,9 @@
 //! is evicted, keeping the hash and the log record. Law artifacts are pinned
 //! by the commits they admitted and are never evicted.
 
-use std::collections::BTreeSet;
-
 use taggart_model::io::RevPoint;
 use taggart_model::ClaimId;
-use taggart_ports::{Backend, BlobPort, FactPort, LogPort, LogRecord, ProjectionPort, Revision, SupportKind};
+use taggart_ports::{Backend, FactPort, ProjectionPort, SupportKind};
 
 use crate::Engine;
 
@@ -39,7 +37,7 @@ impl<B: Backend> Engine<B> {
     pub(crate) fn pinned(&self, node: &str) -> Vec<ClaimId> {
         self.stores
             .facts
-            .about(node)
+            .with_object(node, PINS)
             .into_iter()
             .filter(|id| self.stores.projection.is_live(id))
             .filter(|id| {
@@ -83,87 +81,10 @@ impl<B: Backend> Engine<B> {
     }
 
     /// Sweeps revision content: keeps what is reachable, evicts the rest.
+    /// [`Engine::retain_walk`] does it in slices.
     pub fn retain(&mut self) -> Retention {
-        let revisions: Vec<Revision> = self
-            .stores
-            .log
-            .since(0)
-            .into_iter()
-            .filter_map(|(_, r)| match r {
-                LogRecord::Revision(r) => Some(r),
-                _ => None,
-            })
-            .collect();
-        let keep = self.reachable_revisions(&revisions);
-        let kept_hashes: BTreeSet<&str> =
-            revisions.iter().filter(|r| keep.contains(&RevPoint::new(&r.node, &r.rev))).map(|r| r.content_hash.as_str()).collect();
-        let mut out = Retention::default();
-        for r in &revisions {
-            let point = RevPoint::new(&r.node, &r.rev);
-            if kept_hashes.contains(r.content_hash.as_str()) {
-                if self.stores.blobs.has(&r.content_hash) {
-                    let _ = self.stores.blobs.pin(&r.content_hash, RETAIN);
-                }
-                if keep.contains(&point) {
-                    out.kept.push(point);
-                }
-                continue;
-            }
-            self.stores.blobs.unpin(&r.content_hash, RETAIN);
-            if self.stores.blobs.has(&r.content_hash) && self.stores.blobs.evict(&r.content_hash).is_ok() {
-                out.evicted.push(point);
-            }
-        }
-        self.sync();
-        out
-    }
-
-    fn reachable_revisions(&self, revisions: &[Revision]) -> BTreeSet<RevPoint> {
-        let log = &self.stores.log;
-        let recorded = |p: &RevPoint| log.revision(&p.node, &p.rev).is_some();
-        let mut keep = BTreeSet::new();
-        let nodes: BTreeSet<&str> = revisions.iter().map(|r| r.node.as_str()).collect();
-        for node in nodes {
-            if let Some(h) = log.head_revision(node) {
-                keep.insert(RevPoint::new(node, &h.revision.rev));
-            }
-        }
-        let refs: BTreeSet<String> = log
-            .since(0)
-            .into_iter()
-            .filter_map(|(_, r)| match r {
-                LogRecord::Ref { name, .. } => Some(name),
-                _ => None,
-            })
-            .collect();
-        for name in refs {
-            keep.extend(log.ref_heads(&name, None).unwrap_or_default());
-        }
-        for id in self.stores.projection.live() {
-            let Some(stored) = self.stores.facts.claim(&id) else { continue };
-            let series = self.stores.facts.series(&id);
-            let sources: BTreeSet<&str> = series.iter().map(|a| a.source.as_str()).collect();
-            for source in sources {
-                let Some(a) = series.iter().rev().find(|a| a.source == source).filter(|a| !a.retracted) else { continue };
-                keep.extend(a.anchor.as_deref().and_then(RevPoint::parse));
-                keep.extend(a.valid_at.clone());
-            }
-            for context in ["rev", "sha"] {
-                if let Some(rev) = stored.claim.context(context) {
-                    keep.insert(RevPoint::new(&stored.key.subject, rev));
-                }
-            }
-        }
-        let mut frontier: Vec<RevPoint> = keep.iter().cloned().collect();
-        while let Some(p) = frontier.pop() {
-            let Some(info) = log.revision(&p.node, &p.rev) else { continue };
-            for input in info.revision.inputs.unwrap_or_default() {
-                if keep.insert(input.clone()) {
-                    frontier.push(input);
-                }
-            }
-        }
-        keep.retain(recorded);
-        keep
+        let mut walk = self.retain_walk();
+        self.retain_step(&mut walk, &crate::ops::Budget::unbounded());
+        walk.out
     }
 }

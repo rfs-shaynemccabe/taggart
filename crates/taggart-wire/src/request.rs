@@ -111,12 +111,14 @@ pub struct StructuredClaim {
     pub context: BTreeMap<String, String>,
 }
 
-/// Bytes: text as it is, anything else as base64.
+/// Bytes: text as it is, anything else as base64, or content too large for
+/// one frame as the chunks `put_chunk` gave, by sha256, in order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Content {
     Text(String),
     Base64(String),
+    Chunks(Vec<String>),
 }
 
 impl Content {
@@ -127,18 +129,22 @@ impl Content {
         }
     }
 
+    /// The bytes of text or base64; chunks are joined by the daemon that
+    /// holds them.
     pub fn bytes(&self) -> Result<Vec<u8>, String> {
         match self {
             Content::Text(t) => Ok(t.as_bytes().to_vec()),
             Content::Base64(b) => base64::engine::general_purpose::STANDARD.decode(b).map_err(|e| format!("content is not base64: {e}")),
+            Content::Chunks(_) => Err("chunks are joined by the daemon they were put to".into()),
         }
     }
 
-    /// Its length in bytes.
+    /// Its length in bytes; 0 for chunks, whose bytes the daemon holds.
     pub fn len(&self) -> usize {
         match self {
             Content::Text(t) => t.len(),
             Content::Base64(b) => self.bytes().map(|v| v.len()).unwrap_or(b.len()),
+            Content::Chunks(_) => 0,
         }
     }
 
@@ -201,6 +207,8 @@ pub enum Request {
         session: String,
         scope: String,
     },
+    /// Starts the jobs operation: law retries, queued extractions, held
+    /// writes, deliveries. Answers `started`.
     RunJobs,
 
     // ------------------------------------------------------------ operator
@@ -220,10 +228,17 @@ pub enum Request {
         name: String,
         heads: Vec<RevPoint>,
     },
+    /// Starts the retention operation; answers `started`.
     Retain,
+    /// Starts a replay of the log, which reads a snapshot; answers `started`.
     Replay,
 
     // ------------------------------------------------------------ artifacts
+    /// Holds bytes on this connection, until it closes or content names
+    /// them, as `{chunks}` content names them: by the sha256 the answer gives.
+    PutChunk {
+        content: Content,
+    },
     /// Records a revision; without `rev`, the next `rN` after the node's last.
     RecordRevision {
         node: String,
@@ -233,6 +248,7 @@ pub enum Request {
         #[serde(default)]
         stamp: bool,
     },
+    /// Starts an extraction of the node's head; answers `started`.
     Extract {
         extractor: String,
         node: String,
@@ -253,8 +269,8 @@ pub enum Request {
 
     // ------------------------------------------------------------ reads
     /// Claims by subject, relation and object, through `law/belief` and
-    /// `law/projection`. Each position is exact: a node, a relation, or a
-    /// literal's text.
+    /// `law/projection`, including `#suggested` ones. Each position is exact:
+    /// a node, a relation, or a literal's text.
     Find {
         #[serde(default)]
         view: View,
@@ -324,6 +340,13 @@ pub enum Request {
         #[serde(default)]
         page: Page,
     },
+    /// The taint closure of a source or `source@sha256:<fingerprint>`: what
+    /// it asserts, and everything that rests on that, live at the head.
+    Taint {
+        source: String,
+        #[serde(default)]
+        page: Page,
+    },
     Degraded,
     Calls {
         #[serde(default)]
@@ -369,6 +392,27 @@ pub enum Request {
         #[serde(default)]
         stamp: bool,
     },
+
+    // ------------------------------------------------------------ operations
+    /// The store's operations, newest first.
+    Operations {
+        #[serde(default)]
+        page: Page,
+    },
+    Operation {
+        id: u64,
+    },
+    /// Pauses an operation where it is; its starter or an operator may.
+    Pause {
+        id: u64,
+    },
+    Resume {
+        id: u64,
+    },
+    /// Stops an operation for good. What it committed stays.
+    Cancel {
+        id: u64,
+    },
 }
 
 impl Request {
@@ -377,14 +421,15 @@ impl Request {
         match self {
             Hello(_) => Class::Read,
             SetPrincipal { .. } | Shutdown | Reset => Class::Operator,
-            Write { .. } | Retract { .. } | Refresh { .. } | RecordRevision { .. } | Extract { .. } => Class::Write,
+            Write { .. } | Retract { .. } | Refresh { .. } | PutChunk { .. } | RecordRevision { .. } | Extract { .. } => Class::Write,
             Settle { .. } | RunJobs => Class::Govern,
             Install { .. } | Genesis { .. } | Tick { .. } | SetRef { .. } | Retain | Replay => Class::Operator,
             Emit { .. } | AttachEcho { .. } | Detach { .. } => Class::Test,
             Find { .. } | Get { .. } | About { .. } | Why { .. } | Query { .. } | Lookup { .. } | Rules { .. } | Laws
-            | Warnings { .. } | Held { .. } | Blocked | ReviewQueue { .. } | Closure { .. } | Degraded | Calls { .. }
+            | Warnings { .. } | Held { .. } | Blocked | ReviewQueue { .. } | Closure { .. } | Taint { .. } | Degraded | Calls { .. }
             | Sources | Root { .. } | ResolvePin { .. } | Log { .. } | Deliveries { .. } | Freshness { .. } | Stale { .. }
-            | Head | Check { .. } => Class::Read,
+            | Head | Check { .. } | Operations { .. } | Operation { .. } => Class::Read,
+            Pause { .. } | Resume { .. } | Cancel { .. } => Class::Write,
         }
     }
 
@@ -392,6 +437,40 @@ impl Request {
     pub fn op(&self) -> String {
         let v = serde_json::to_value(self).expect("a request serializes");
         v.get("op").and_then(|o| o.as_str()).unwrap_or_default().to_string()
+    }
+
+    /// Whether sending the request twice does what sending it once does, so
+    /// a client may resend it when it cannot tell whether it arrived. An
+    /// extraction of a node already under way answers the operation under
+    /// way, so `extract` is; a chunk is named by its bytes, so `put_chunk`
+    /// is; pausing, resuming or cancelling twice is doing it once. Other
+    /// writes are not.
+    pub fn retry_safe(&self) -> bool {
+        self.class() == Class::Read
+            || matches!(self, Request::Extract { .. } | Request::PutChunk { .. } | Request::Pause { .. } | Request::Resume { .. } | Request::Cancel { .. })
+    }
+
+    /// The read that tells whether a write that may not have arrived took
+    /// effect.
+    pub fn landed_by(&self) -> Option<&'static str> {
+        match self {
+            Request::Write { .. } => Some("`find` or `check` the claims"),
+            Request::Retract { .. } => Some("`lookup` the claim"),
+            Request::Refresh { .. } => Some("read the node's `freshness`"),
+            Request::RecordRevision { .. } => Some("read the `log` with a `tail`"),
+            _ => None,
+        }
+    }
+
+    /// The page of a paged read, for following its cursors.
+    pub fn page_mut(&mut self) -> Option<&mut Page> {
+        use Request::*;
+        match self {
+            Find { page, .. } | About { page, .. } | Query { page, .. } | Rules { page } | Warnings { page } | Held { page }
+            | ReviewQueue { page, .. } | Closure { page } | Taint { page, .. } | Calls { page } | Log { page, .. }
+            | Deliveries { page, .. } | Stale { page } | Operations { page } => Some(page),
+            _ => None,
+        }
     }
 
     /// The idempotency key of a write that has one.
@@ -408,7 +487,7 @@ impl Request {
 /// One of every request, for tests.
 #[doc(hidden)]
 pub fn examples() -> Vec<Request> {
-    let page = Page { limit: Some(10), cursor: Some("10@4".into()) };
+    let page = Page { limit: Some(10), cursor: Some("v2.e30".into()) };
     let view = View { branch: Some("main".into()), as_of: Some(3) };
     let id = ClaimId("ab".repeat(32));
     vec![
@@ -441,7 +520,9 @@ pub fn examples() -> Vec<Request> {
         Request::SetRef { name: "main".into(), heads: vec![RevPoint::new("n", "r1")] },
         Request::Retain,
         Request::Replay,
+        Request::PutChunk { content: Content::from_bytes(vec![0, 255]) },
         Request::RecordRevision { node: "n".into(), rev: None, content: Content::from_bytes(vec![0, 255]), stamp: false },
+        Request::RecordRevision { node: "n".into(), rev: Some("r2".into()), content: Content::Chunks(vec!["ab".repeat(32)]), stamp: false },
         Request::Extract { extractor: "extractor:text".into(), node: "n".into() },
         Request::Emit { extractor: "extractor:text".into(), node: "n".into() },
         Request::AttachEcho { producer: "p".into(), fingerprint: "f".into(), template: Some("{subject} R x".into()) },
@@ -460,6 +541,7 @@ pub fn examples() -> Vec<Request> {
         Request::Blocked,
         Request::ReviewQueue { queue: "q".into(), page: Page::default() },
         Request::Closure { page: Page::default() },
+        Request::Taint { source: "extractor:x@sha256:abab".into(), page: Page::default() },
         Request::Degraded,
         Request::Calls { page: Page::default() },
         Request::Sources,
@@ -472,5 +554,10 @@ pub fn examples() -> Vec<Request> {
         Request::Stale { page: Page::default() },
         Request::Head,
         Request::Check { text: "mod:a MUST REQUIRES cap:x".into(), principal: Some("agent:eve".into()), stamp: false },
+        Request::Operations { page: Page::default() },
+        Request::Operation { id: 3 },
+        Request::Pause { id: 3 },
+        Request::Resume { id: 3 },
+        Request::Cancel { id: 3 },
     ]
 }

@@ -232,7 +232,7 @@ impl<B: Backend> Engine<B> {
 
     /// Logs the law root when it changed. A fixture store records none.
     pub(crate) fn record_root(&mut self) {
-        if !self.conformance {
+        if !self.conformance || self.read_only {
             return;
         }
         let root = self.current_root();
@@ -265,7 +265,7 @@ impl<B: Backend> Engine<B> {
             && relation == "OWNS"
             && c.modality == Modality::Must
             && c.object == Term::node(STORE_SCOPE);
-        if !genesis || self.stores.log.since(0).iter().any(|(_, r)| matches!(r, LogRecord::Genesis { .. })) {
+        if !genesis || self.stores.log.genesis().is_some() {
             return None;
         }
         let root = self.root();

@@ -128,6 +128,7 @@ fn an_agent_works_the_store_through_mcp() {
     let mut reader = Mcp::start(&store, &run, "read");
     let tools = reader.tools();
     assert!(tools.contains(&"about".to_string()) && !tools.contains(&"write".to_string()), "{tools:?}");
+    assert_eq!(tools[0], "help");
     let (out, is_error) = reader.call("write", json!({ "claims": ["mod:a LIKELY REQUIRES cap:y"] }));
     assert!(is_error && out["error"]["code"] == "forbidden", "{out}");
     assert!(out["error"]["hint"].as_str().unwrap().contains("--tier write"), "{out}");
@@ -162,6 +163,13 @@ fn an_agent_works_the_store_through_mcp() {
     assert!(text.contains("REQUIRES cap:y"), "{why}");
     let (now, _) = agent.call("head", json!({}));
     assert_eq!(now["value"]["seq"], head);
+
+    // A write the agent has no grant for is kept as a suggestion, which `find` shows.
+    let (out, _) = agent.call("write", json!({ "claims": ["mod:a LIKELY PROVIDES cap:y"] }));
+    assert_eq!(out["value"][0]["status"], "committed_with_changes", "{out}");
+    let (found, _) = agent.call("find", json!({ "subject": "mod:a", "relation": "PROVIDES", "object": "cap:y" }));
+    let items = found["value"]["items"].as_array().unwrap();
+    assert!(items.len() == 1 && items[0]["claim"]["tags"] == json!(["suggested"]), "{found}");
 
     // Mistakes come back as tool errors that say what to do instead.
     let find = json!({ "subject": "mod:a", "relation": "REQUIRES", "object": "cap:y", "view": { "as_of": "2026-01-01" } });

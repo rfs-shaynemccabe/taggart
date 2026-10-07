@@ -11,6 +11,14 @@
 //! are canonicalized, and `query` is limited to the shapes the law declares in
 //! `HAS reads`. The shapes it actually read are recorded. A trap, fuel
 //! exhaustion, or an undeclared read fails that call only (N12).
+//!
+//! Instances come from a pool of slots reserved once per host: a slot is
+//! reset to the package's initial state between calls, so nothing a call
+//! leaves behind reaches the next one. The exception is the computing hooks
+//! that run on every write (`key`, `support`, `visibility`, `rank`,
+//! `confidence`): each package keeps one instance for them between calls,
+//! with fuel, reads, and provider set afresh per call, and drops it when a
+//! call fails.
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -23,8 +31,8 @@ use sha2::{Digest, Sha256};
 use taggart_model::io::*;
 use taggart_model::query::{Answer, Query};
 use taggart_model::{ClaimId, Modality, Verdict};
-use wasmtime::component::{Component, HasSelf, Linker};
-use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder, Trap};
+use wasmtime::component::{Component, HasSelf, Instance, InstancePre, Linker};
+use wasmtime::{Config, Engine, PoolingAllocationConfig, Store, StoreLimits, StoreLimitsBuilder, Trap};
 
 pub use taggart_model::wit::{Failure, ABI};
 
@@ -51,6 +59,16 @@ pub const ALLOWED_IMPORTS: [&str; 2] = ["taggart:law/types@1.0.0", "taggart:law/
 pub const DEFAULT_FUEL: u64 = 50_000_000;
 
 const MEMORY_LIMIT: usize = 64 << 20;
+
+/// The most law calls in flight at once on one host. Calls nest (a query
+/// can run another law) and test binaries share a host across threads.
+const POOL: u32 = 128;
+
+/// What one call's instance may hold. A package that needs more fails to
+/// load rather than at its first call.
+const CORE_INSTANCES: u32 = 4;
+const TABLES: u32 = 4;
+const TABLE_ELEMENTS: usize = 20_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LoadError {
@@ -142,11 +160,45 @@ type Raw<T> = wasmtime::Result<Result<T, Failure>>;
 pub trait Entry {
     /// The hook this entry serves.
     const HOOK: &'static str;
+    /// Whether calls share the package's kept instance.
+    const REUSE: bool = false;
     type Input: Serialize + DeserializeOwned + Clone;
     type Output;
 
     #[doc(hidden)]
-    fn call(pkg: &wit::LawPackage, store: &mut Store<CallState>, law: &str, input: &Self::Input) -> Raw<Self::Output>;
+    fn call(exports: &Exports, instance: &Instance, store: &mut Store<CallState>, law: &str, input: &Self::Input) -> Raw<Self::Output>;
+}
+
+/// Where each `taggart:law` export interface is in a package, found once at
+/// load. A call looks up and type-checks only the interface it uses.
+#[doc(hidden)]
+pub struct Exports {
+    parse: wit::exports::taggart::law::parse::GuestIndices,
+    key: wit::exports::taggart::law::key::GuestIndices,
+    register: wit::exports::taggart::law::register::GuestIndices,
+    fire: wit::exports::taggart::law::fire::GuestIndices,
+    confront: wit::exports::taggart::law::confront::GuestIndices,
+    admit: wit::exports::taggart::law::admit::GuestIndices,
+    commit: wit::exports::taggart::law::commit::GuestIndices,
+    replay: wit::exports::taggart::law::replay::GuestIndices,
+    resolve: wit::exports::taggart::law::resolve::GuestIndices,
+}
+
+impl Exports {
+    fn new(pre: &InstancePre<CallState>) -> wasmtime::Result<Exports> {
+        use wit::exports::taggart::law::*;
+        Ok(Exports {
+            parse: parse::GuestIndices::new(pre)?,
+            key: key::GuestIndices::new(pre)?,
+            register: register::GuestIndices::new(pre)?,
+            fire: fire::GuestIndices::new(pre)?,
+            confront: confront::GuestIndices::new(pre)?,
+            admit: admit::GuestIndices::new(pre)?,
+            commit: commit::GuestIndices::new(pre)?,
+            replay: replay::GuestIndices::new(pre)?,
+            resolve: resolve::GuestIndices::new(pre)?,
+        })
+    }
 }
 
 fn failed<T>(r: wasmtime::Result<Result<T, wit::taggart::law::types::Failure>>) -> Raw<T> {
@@ -165,70 +217,75 @@ pub mod entry {
     use super::*;
 
     macro_rules! entry {
-        ($name:ident, $hook:literal, $input:ty, $output:ty, |$pkg:ident, $store:ident, $law:ident, $inp:ident| $body:expr) => {
+        ($name:ident, $hook:literal, $input:ty, $output:ty, $iface:ident, |$guest:ident, $store:ident, $law:ident, $inp:ident| $body:expr) => {
+            entry!($name, $hook, false, $input, $output, $iface, |$guest, $store, $law, $inp| $body);
+        };
+        ($name:ident, $hook:literal, $reuse:literal, $input:ty, $output:ty, $iface:ident, |$guest:ident, $store:ident, $law:ident, $inp:ident| $body:expr) => {
             pub struct $name;
 
             impl Entry for $name {
                 const HOOK: &'static str = $hook;
+                const REUSE: bool = $reuse;
                 type Input = $input;
                 type Output = $output;
 
-                fn call($pkg: &wit::LawPackage, $store: &mut Store<CallState>, $law: &str, $inp: &$input) -> Raw<$output> {
+                fn call(exports: &Exports, instance: &Instance, $store: &mut Store<CallState>, $law: &str, $inp: &$input) -> Raw<$output> {
+                    let $guest = exports.$iface.load(&mut *$store, instance)?;
                     $body
                 }
             }
         };
     }
 
-    entry!(Parse, "parse", ParseInput, ParseOutput, |p, s, law, i| converted(
-        failed(p.taggart_law_parse().call_evaluate(s, law, &conv::to_parse_input(i))),
+    entry!(Parse, "parse", ParseInput, ParseOutput, parse, |g, s, law, i| converted(
+        failed(g.call_evaluate(s, law, &conv::to_parse_input(i))),
         conv::from_parse_output
     ));
-    entry!(Key, "key", KeyInput, KeyOutput, |p, s, law, i| converted(
-        failed(p.taggart_law_key().call_evaluate(s, law, &conv::to_key_input(i))),
+    entry!(Key, "key", true, KeyInput, KeyOutput, key, |g, s, law, i| converted(
+        failed(g.call_evaluate(s, law, &conv::to_key_input(i))),
         |o| Ok(conv::from_key_output(o))
     ));
-    entry!(Register, "register", Declaration, Verdict, |p, s, law, i| converted(
-        failed(p.taggart_law_register().call_evaluate(s, law, &conv::to_declaration(i))),
+    entry!(Register, "register", Declaration, Verdict, register, |g, s, law, i| converted(
+        failed(g.call_evaluate(s, law, &conv::to_declaration(i))),
         conv::from_register_verdict
     ));
-    entry!(Rank, "fire", FireInput, Modality, |p, s, law, i| converted(
-        failed(p.taggart_law_fire().call_rank(s, law, &conv::to_fire_input(i))),
+    entry!(Rank, "fire", true, FireInput, Modality, fire, |g, s, law, i| converted(
+        failed(g.call_rank(s, law, &conv::to_fire_input(i))),
         |m| Ok(conv::from_modality(m))
     ));
-    entry!(Confidence, "fire", FireInput, taggart_model::Confidence, |p, s, law, i| failed(
-        p.taggart_law_fire().call_confidence(s, law, &conv::to_fire_input(i))
+    entry!(Confidence, "fire", true, FireInput, taggart_model::Confidence, fire, |g, s, law, i| failed(
+        g.call_confidence(s, law, &conv::to_fire_input(i))
     ));
-    entry!(Confront, "confront", ConfrontInput, ConfrontOutput, |p, s, law, i| converted(
-        failed(p.taggart_law_confront().call_evaluate(s, law, &conv::to_confront_input(i))),
+    entry!(Confront, "confront", ConfrontInput, ConfrontOutput, confront, |g, s, law, i| converted(
+        failed(g.call_evaluate(s, law, &conv::to_confront_input(i))),
         conv::from_confront_output
     ));
-    entry!(Admit, "admit", AdmitInput, Verdict, |p, s, law, i| converted(
-        failed(p.taggart_law_admit().call_evaluate(s, law, &conv::to_admit_input(i))),
+    entry!(Admit, "admit", AdmitInput, Verdict, admit, |g, s, law, i| converted(
+        failed(g.call_evaluate(s, law, &conv::to_admit_input(i))),
         conv::from_admit_verdict
     ));
-    entry!(Support, "commit", CommitInput, Existence, |p, s, law, i| converted(
-        failed(p.taggart_law_commit().call_support(s, law, &conv::to_commit_input(i))),
+    entry!(Support, "commit", true, CommitInput, Existence, commit, |g, s, law, i| converted(
+        failed(g.call_support(s, law, &conv::to_commit_input(i))),
         |o| Ok(conv::from_existence(o))
     ));
-    entry!(Visibility, "commit", CommitInput, ValidTime, |p, s, law, i| converted(
-        failed(p.taggart_law_commit().call_visibility(s, law, &conv::to_commit_input(i))),
+    entry!(Visibility, "commit", true, CommitInput, ValidTime, commit, |g, s, law, i| converted(
+        failed(g.call_visibility(s, law, &conv::to_commit_input(i))),
         |o| Ok(conv::from_valid_time(o))
     ));
-    entry!(Replay, "replay", ReplayInput, ReplayCheck, |p, s, law, i| converted(
-        failed(p.taggart_law_replay().call_evaluate(s, law, &conv::to_replay_input(i))),
+    entry!(Replay, "replay", ReplayInput, ReplayCheck, replay, |g, s, law, i| converted(
+        failed(g.call_evaluate(s, law, &conv::to_replay_input(i))),
         |o| Ok(conv::from_replay_check(o))
     ));
-    entry!(Belief, "resolve", ResolveInput, taggart_model::io::Belief, |p, s, law, i| converted(
-        failed(p.taggart_law_resolve().call_rank(s, law, &conv::to_resolve_input(i))),
+    entry!(Belief, "resolve", ResolveInput, taggart_model::io::Belief, resolve, |g, s, law, i| converted(
+        failed(g.call_rank(s, law, &conv::to_resolve_input(i))),
         |o| Ok(conv::from_belief(o))
     ));
-    entry!(Projection, "resolve", ResolveInput, taggart_model::io::Projection, |p, s, law, i| converted(
-        failed(p.taggart_law_resolve().call_project(s, law, &conv::to_resolve_input(i))),
+    entry!(Projection, "resolve", ResolveInput, taggart_model::io::Projection, resolve, |g, s, law, i| converted(
+        failed(g.call_project(s, law, &conv::to_resolve_input(i))),
         |o| Ok(conv::from_projection(o))
     ));
-    entry!(Freshness, "resolve", FreshnessInput, FreshnessOutput, |p, s, law, i| converted(
-        failed(p.taggart_law_resolve().call_freshness(s, law, &conv::to_freshness_input(i))),
+    entry!(Freshness, "resolve", FreshnessInput, FreshnessOutput, resolve, |g, s, law, i| converted(
+        failed(g.call_freshness(s, law, &conv::to_freshness_input(i))),
         |o| Ok(conv::from_freshness_output(o))
     ));
 }
@@ -248,6 +305,17 @@ impl Host {
         config.consume_fuel(true);
         config.cranelift_nan_canonicalization(true);
         config.relaxed_simd_deterministic(true);
+        let mut pool = PoolingAllocationConfig::new();
+        pool.total_component_instances(POOL)
+            .total_core_instances(POOL * CORE_INSTANCES)
+            .max_core_instances_per_component(CORE_INSTANCES)
+            .total_memories(POOL)
+            .max_memories_per_module(1)
+            .total_tables(POOL * TABLES)
+            .max_tables_per_module(TABLES)
+            .table_elements(TABLE_ELEMENTS)
+            .max_memory_size(MEMORY_LIMIT);
+        config.allocation_strategy(pool);
         let engine = Engine::new(&config).map_err(|e| LoadError::Invalid(e.to_string()))?;
 
         let mut linker = Linker::new(&engine);
@@ -304,9 +372,12 @@ impl Host {
                 return Err(LoadError::AbiMismatch(name.to_string()));
             }
         }
-        let pre = self.linker.instantiate_pre(&component).map_err(|e| LoadError::Invalid(format!("{e:#}")))?;
-        let pre = wit::LawPackagePre::new(pre).map_err(|e| LoadError::Invalid(format!("{e:#}")))?;
-        Ok(Package { fingerprint: actual, pre: Arc::new(pre) })
+        let instance = self.linker.instantiate_pre(&component).map_err(|e| LoadError::Invalid(format!("{e:#}")))?;
+        let exports = Exports::new(&instance).map_err(|e| LoadError::Invalid(format!("{e:#}")))?;
+        let mut store = self.store(&Call::new(""), &mut NoQueries);
+        instance.instantiate(&mut store).map_err(|e| LoadError::Invalid(format!("an instance does not fit the host: {e:#}")))?;
+        drop(store);
+        Ok(Package { fingerprint: actual, pre: Arc::new(Prepared { instance, exports, kept: Mutex::new(None) }) })
     }
 
     fn compile(&self, bytes: &[u8], fingerprint: &str) -> Result<Component, LoadError> {
@@ -338,27 +409,43 @@ impl Host {
     }
 
     fn store(&self, call: &Call<'_>, provider: &mut dyn QueryProvider) -> Store<CallState> {
-        // SAFETY: the store, and with it this pointer, is dropped before
-        // `provider`'s borrow ends (see `Package::invoke`).
-        let provider: *mut (dyn QueryProvider + 'static) = unsafe { std::mem::transmute(provider) };
         let state = CallState {
-            provider: ProviderPtr(provider),
-            allowed: call.reads.to_vec(),
+            provider: ProviderPtr::NONE,
+            allowed: Vec::new(),
             reads: Vec::new(),
             limits: StoreLimitsBuilder::new().memory_size(MEMORY_LIMIT).instances(4).build(),
         };
         let mut store = Store::new(&self.engine, state);
         store.limiter(|s| &mut s.limits);
-        store.set_fuel(call.fuel).expect("fuel is enabled");
+        arm(&mut store, call, provider);
         store
     }
+}
+
+/// Readies a store for one call: its provider, allowed reads, and fuel.
+fn arm(store: &mut Store<CallState>, call: &Call<'_>, provider: &mut dyn QueryProvider) {
+    // SAFETY: the pointer is cleared, or the store dropped, before
+    // `provider`'s borrow ends (see `Package::evaluate`).
+    let provider: *mut (dyn QueryProvider + 'static) = unsafe { std::mem::transmute(provider) };
+    let state = store.data_mut();
+    state.provider = ProviderPtr(provider);
+    state.allowed = call.reads.to_vec();
+    state.reads.clear();
+    store.set_fuel(call.fuel).expect("fuel is enabled");
 }
 
 /// A verified, compiled law package.
 #[derive(Clone)]
 pub struct Package {
     fingerprint: String,
-    pre: Arc<wit::LawPackagePre<CallState>>,
+    pre: Arc<Prepared>,
+}
+
+struct Prepared {
+    instance: InstancePre<CallState>,
+    exports: Exports,
+    /// The instance the [`Entry::REUSE`] entries share, while no call holds it.
+    kept: Mutex<Option<(Store<CallState>, Instance)>>,
 }
 
 impl Package {
@@ -368,14 +455,39 @@ impl Package {
 
     /// Runs one law at one entry point.
     pub fn evaluate<E: Entry>(&self, host: &Host, call: Call<'_>, input: &E::Input, q: &mut dyn QueryProvider) -> Outcome<E::Output> {
-        let mut store = host.store(&call, q);
-        let result = match self.pre.instantiate(&mut store) {
-            Ok(instance) => E::call(&instance, &mut store, call.law, input),
-            Err(e) => Err(e),
+        let kept = if E::REUSE { self.pre.kept.lock().unwrap().take() } else { None };
+        let (mut store, instance) = match kept {
+            Some((mut store, instance)) => {
+                arm(&mut store, &call, q);
+                (store, Ok(instance))
+            }
+            None => {
+                let mut store = host.store(&call, q);
+                let instance = self.pre.instance.instantiate(&mut store);
+                if E::REUSE {
+                    // The budget counts from after instantiating, as it does
+                    // on a kept instance, so a call fits it either way or neither.
+                    store.set_fuel(call.fuel).expect("fuel is enabled");
+                }
+                (store, instance)
+            }
         };
+        let result = instance.and_then(|instance| {
+            let out = E::call(&self.pre.exports, &instance, &mut store, call.law, input)?;
+            Ok((out, instance))
+        });
         let fuel_used = call.fuel.saturating_sub(store.get_fuel().unwrap_or(0));
         let reads = std::mem::take(&mut store.data_mut().reads);
-        drop(store);
+        store.data_mut().provider = ProviderPtr::NONE;
+        let result = match result {
+            Ok((out, instance)) => {
+                if E::REUSE {
+                    self.pre.kept.lock().unwrap().get_or_insert((store, instance));
+                }
+                Ok(out)
+            }
+            Err(e) => Err(e),
+        };
         let result = match result {
             Ok(Ok(v)) => Ok(v),
             Ok(Err(failure)) => Err(LawError::Failure(failure)),
@@ -439,7 +551,13 @@ impl std::error::Error for QueryError {}
 
 struct ProviderPtr(*mut (dyn QueryProvider + 'static));
 
-// SAFETY: a store lives on one thread for the duration of one call.
+impl ProviderPtr {
+    /// No provider: a store between calls.
+    const NONE: ProviderPtr = ProviderPtr(std::ptr::null_mut::<NoQueries>() as *mut (dyn QueryProvider + 'static));
+}
+
+// SAFETY: a store is used on one thread at a time, and its provider only
+// during a call.
 unsafe impl Send for ProviderPtr {}
 
 #[doc(hidden)]

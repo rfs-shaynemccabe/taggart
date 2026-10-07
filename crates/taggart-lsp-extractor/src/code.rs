@@ -1,7 +1,9 @@
 //! Code, read through a language server: modules, their declarations, who
 //! uses them, and who implements what.
 //!
-//! For each file the server is asked:
+//! A JavaScript and TypeScript tree is read in programs ([`program`]); a
+//! tree of another language is opened file by file. For each file the
+//! server is asked:
 //!
 //! - `textDocument/documentSymbol`, for its declarations (which ones count
 //!   is the language's call: [`crate::typescript`], [`crate::rust`],
@@ -19,7 +21,16 @@
 //! - for each exported declaration, `cap:<file>#<Name> IS Capability`, which
 //!   its module `PROVIDES` and each module that uses it `REQUIRES`;
 //! - `class:... IMPLEMENTS interface:...`;
-//! - and for JavaScript, what AMD modules define and require ([`crate::amd`]).
+//! - for a global that several scripts of a page declare ([`program`]),
+//!   `cap:<tree>/window#<Name> IS Capability`, which each declaration's
+//!   capability `IMPLEMENTS` and each module that uses the global
+//!   `REQUIRES`;
+//! - and for JavaScript, what AMD modules define and require ([`crate::amd`]),
+//!   the methods called through a dispatching RESTlet ([`crate::rpc`]), and
+//!   the SDF records code names by id ([`crate::sdf`]).
+//!
+//! A class's members (`cap:<file>#<Class>.<member>`) are offered when the
+//! class is.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -28,7 +39,11 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::lsp::Client;
-use crate::{amd, csharp, path_of, rust, typescript, uri, Claims, Language, Lines, Names, Span, REQUEST_TIMEOUT};
+use crate::program::{self, Layout};
+
+/// Where a page's globals are declared: the browser's global object.
+pub const WINDOW: &str = "window";
+use crate::{amd, csharp, rpc, rust, sdf, typescript, uri, Claims, Language, Lines, Names, Span, REQUEST_TIMEOUT};
 
 /// How long a server may take to load a tree before it is asked anything.
 pub const SETTLE_BOUND: Duration = Duration::from_secs(300);
@@ -36,8 +51,12 @@ pub const SETTLE_BOUND: Duration = Duration::from_secs(300);
 /// LSP `SymbolKind`s the extractors distinguish.
 pub const NAMESPACE: u64 = 3;
 pub const CLASS: u64 = 5;
+pub const METHOD: u64 = 6;
+pub const PROPERTY: u64 = 7;
 pub const ENUM: u64 = 10;
 pub const INTERFACE: u64 = 11;
+pub const FUNCTION: u64 = 12;
+pub const VARIABLE: u64 = 13;
 pub const STRUCT: u64 = 23;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -96,13 +115,75 @@ pub struct Findings {
     pub uses: BTreeMap<(String, Decl), Span>,
     /// A class, an interface it implements, and where.
     pub implements: BTreeMap<(Decl, Decl), Span>,
+    /// Each global several scripts of a page declare, by name, with the
+    /// declarations that implement it.
+    pub globals: BTreeMap<String, BTreeSet<Decl>>,
+    /// A file that uses such a global, by name, and its first use.
+    pub global_uses: BTreeMap<(String, String), Span>,
     pub amd: amd::Found,
     /// The compilation each file was read in, where the language has
     /// several ([`crate::csharp`]).
     pub projects: BTreeMap<String, String>,
+    /// An SDF project's object records.
+    pub records: Vec<sdf::Record>,
+    /// A file that names a record, the record's path, and the first literal.
+    pub named: BTreeMap<(String, String), Span>,
 }
 
 impl Findings {
+    /// Offers each member whose class is offered.
+    fn offer_members(&mut self) {
+        let offered: BTreeSet<(String, String)> = self.decls.iter().filter(|d| d.exported).map(|d| (d.module.clone(), d.name.clone())).collect();
+        self.decls = std::mem::take(&mut self.decls)
+            .into_iter()
+            .map(|mut d| {
+                if let Some((class, _)) = d.name.split_once('.') {
+                    d.exported |= offered.contains(&(d.module.clone(), class.to_string()));
+                }
+                d
+            })
+            .collect();
+    }
+
+    /// The findings of the files `layout` reads as findings of the tree's: a
+    /// declaration read in several programs is exported if it is in any.
+    fn in_tree(self, layout: &Layout) -> Findings {
+        let key = |d: &Decl| (layout.tree(&d.module).to_string(), d.name.clone(), d.kind, d.lines);
+        let mut exported: BTreeMap<(String, String, Kind, Lines), bool> = BTreeMap::new();
+        for d in &self.decls {
+            *exported.entry(key(d)).or_default() |= d.exported;
+        }
+        let decl = |d: &Decl| {
+            let k = key(d);
+            Decl { exported: exported[&k], module: k.0, ..d.clone() }
+        };
+        let span = |s: &Span| Span::new(layout.tree(&s.file), s.lines);
+        let mut uses: BTreeMap<(String, Decl), Span> = BTreeMap::new();
+        for ((user, d), s) in &self.uses {
+            let s = span(s);
+            let e = uses.entry((layout.tree(user).to_string(), decl(d))).or_insert_with(|| s.clone());
+            if s < *e {
+                *e = s;
+            }
+        }
+        let mut global_uses: BTreeMap<(String, String), Span> = BTreeMap::new();
+        for ((user, name), s) in &self.global_uses {
+            let s = span(s);
+            let e = global_uses.entry((layout.tree(user).to_string(), name.clone())).or_insert_with(|| s.clone());
+            if s < *e {
+                *e = s;
+            }
+        }
+        Findings {
+            decls: self.decls.iter().map(decl).collect(),
+            uses,
+            implements: self.implements.iter().map(|((c, i), s)| ((decl(c), decl(i)), span(s))).collect(),
+            globals: self.globals.iter().map(|(n, ds)| (n.clone(), ds.iter().map(decl).collect())).collect(),
+            global_uses,
+            ..self
+        }
+    }
+
     /// The findings as claims, with their spans.
     pub fn claims(&self, names: &Names) -> Claims {
         let mut c = Claims::default();
@@ -128,7 +209,18 @@ impl Findings {
                 c.add(format!("{k} IMPLEMENTS {i}"), Some(span.clone()));
             }
         }
+        for (name, decls) in &self.globals {
+            let global = names.decl("cap", WINDOW, name);
+            c.add(format!("{global} IS Capability"), None);
+            for d in decls {
+                c.add(format!("{} IMPLEMENTS {global}", d.capability(names)), Some(d.span()));
+            }
+        }
+        for ((m, name), span) in &self.global_uses {
+            c.add(format!("{} REQUIRES {}", names.module(m), names.decl("cap", WINDOW, name)), Some(span.clone()));
+        }
         self.amd.claims(names, &mut c);
+        sdf::claims(&self.records, &self.named, &self.amd.defines, names, &mut c);
         for (file, project) in &self.projects {
             c.file_context(file, format!("@project:{}", crate::id_part(project)));
         }
@@ -150,6 +242,10 @@ pub struct Setup {
     pub settle: bool,
     /// The compilation each file is read in.
     pub projects: BTreeMap<String, String>,
+    /// Files that several compilations include while the server reads each
+    /// in one of them, with the folder their other users are in
+    /// ([`rust::shared`]).
+    pub shared: BTreeMap<String, String>,
 }
 
 fn setup(language: Language, root: &Path, files: &[String]) -> Result<Setup, String> {
@@ -166,7 +262,11 @@ fn symbols(language: Language, listed: &Value, module: &str, lines: &[&str]) -> 
     match language {
         Language::Rust => top.filter_map(|s| rust::symbol(s, module, lines)).collect(),
         Language::CSharp => top.flat_map(|s| csharp::symbols(s, module, lines)).collect(),
-        _ => top.filter_map(|s| typescript::symbol(s, module, lines)).collect(),
+        _ => {
+            let decls: Vec<Symbol> = top.filter_map(|s| typescript::symbol(s, module, lines)).collect();
+            let members = typescript::members(listed, module, lines, &decls);
+            decls.into_iter().chain(members).collect()
+        }
     }
 }
 
@@ -199,24 +299,43 @@ pub fn analyse(root: &Path, files: &[String], language: Language, server: &[Stri
 
     let mut texts = BTreeMap::new();
     for f in files {
-        let text = std::fs::read_to_string(root.join(f)).map_err(|e| format!("{f}: {e}"))?;
-        client.notify(
-            "textDocument/didOpen",
-            Some(json!({ "textDocument": { "uri": uri(&root.join(f)), "languageId": language.language_id(f), "version": 1, "text": text } })),
-        )?;
-        texts.insert(f.clone(), text);
+        let bytes = std::fs::read(root.join(f)).map_err(|e| format!("{f}: {e}"))?;
+        texts.insert(f.clone(), String::from_utf8(bytes).unwrap_or_else(|e| e.into_bytes().iter().map(|&b| b as char).collect()));
     }
+    let mut project = sdf::Project::default();
+    let mut pages = BTreeMap::new();
+    let layout = if language == Language::TypeScript {
+        project = sdf::Project::read(root)?;
+        let (programs, configs) = program::programs(root, &crate::all_files(root)?, files, &texts, &project)?;
+        pages = configs;
+        taggart_source_sdk::progress(format!("reading {} files in {} programs", files.len(), programs.len()));
+        Layout::new(root, &programs)?
+    } else {
+        for f in files {
+            client.notify(
+                "textDocument/didOpen",
+                Some(json!({ "textDocument": { "uri": uri(&root.join(f)), "languageId": language.language_id(f), "version": 1, "text": texts[f] } })),
+            )?;
+        }
+        Layout::in_place(files)
+    };
+    let keys = layout.keys();
+    let text = |key: &str| texts[layout.tree(key)].as_str();
     if setup.settle {
         client.settle(SETTLE_BOUND)?;
     }
 
     let mut findings = Findings { projects: setup.projects.clone(), ..Findings::default() };
     let mut symbols_of: BTreeMap<String, Vec<Symbol>> = BTreeMap::new();
-    let docs = files.iter().map(|f| Some(json!({ "textDocument": { "uri": uri(&root.join(f)) } }))).collect();
-    for (f, listed) in files.iter().zip(client.requests("textDocument/documentSymbol", docs)?) {
-        let lines: Vec<&str> = texts[f].lines().collect();
-        findings.modules.insert(f.clone(), lines.len().saturating_sub(1) as u32);
+    let mut listings: BTreeMap<String, Value> = BTreeMap::new();
+    let docs = keys.iter().map(|f| Some(json!({ "textDocument": { "uri": uri(&root.join(f)) } }))).collect();
+    for (f, listed) in keys.iter().zip(client.requests("textDocument/documentSymbol", docs)?) {
+        let lines: Vec<&str> = text(f).lines().collect();
+        findings.modules.insert(layout.tree(f).to_string(), lines.len().saturating_sub(1) as u32);
         symbols_of.insert(f.clone(), symbols(language, &listed, f, &lines));
+        if language == Language::TypeScript {
+            listings.insert(f.clone(), listed);
+        }
     }
 
     // A `Location`, or a `LocationLink`: its file, start, and lines.
@@ -225,9 +344,33 @@ pub fn analyse(root: &Path, files: &[String], language: Language, server: &[Stri
         let range = loc.get("range").or_else(|| loc.get("targetSelectionRange"))?;
         let start = position(range.get("start")?)?;
         let end = range.get("end").and_then(position).unwrap_or(start);
-        Some((path_of(uri, root, files)?, start, Lines::new(start.0 as u32, end.0 as u32)))
+        Some((layout.key(uri, root)?, start, Lines::new(start.0 as u32, end.0 as u32)))
     };
     let at = |f: &str, p: (u64, u64)| json!({ "textDocument": { "uri": uri(&root.join(f)) }, "position": { "line": p.0, "character": p.1 } });
+
+    // tsc lists `String` in `String.prototype.pad = ...`, and the keys of an
+    // object a library type gives meaning (a property descriptor's `value`),
+    // as symbols of the file; they are defined only outside the tree. A
+    // member ([`typescript::members`]) is its class's, which tsc may not
+    // give a definition (`Order.prototype.save = function`).
+    let mut own: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut scripts: BTreeSet<&String> = BTreeSet::new();
+    if language == Language::TypeScript {
+        let batch = symbols_of.iter().flat_map(|(f, syms)| syms.iter().map(move |s| Some(at(f, s.at)))).collect();
+        let mut defs = client.requests("textDocument/definition", batch)?.into_iter();
+        for (f, syms) in &mut symbols_of {
+            syms.retain(|s| {
+                let targets = match defs.next() {
+                    Some(Value::Array(a)) => a,
+                    Some(Value::Null) | None => Vec::new(),
+                    Some(one) => vec![one],
+                };
+                s.decl.name.contains('.') || targets.iter().filter_map(locate).any(|(path, _, _)| path == *f)
+            });
+            own.insert(f.clone(), typescript::own_names(&listings[f], syms));
+        }
+        scripts = files.iter().filter(|f| f.ends_with(".js") && amd::parse(&texts[*f]).define.is_none()).collect();
+    }
 
     // Every declaration's users. One used from another file is exported,
     // however the language says so or not.
@@ -251,7 +394,7 @@ pub fn analyse(root: &Path, files: &[String], language: Language, server: &[Stri
         for (path, start, lines) in listed.as_array().into_iter().flatten().filter_map(locate) {
             if path != s.decl.module {
                 uses.push((path, lines));
-            } else if language == Language::TypeScript && typescript::exports(texts[&path].lines().nth(start.0 as usize).unwrap_or("")) {
+            } else if language == Language::TypeScript && typescript::exports(text(&path).lines().nth(start.0 as usize).unwrap_or("")) {
                 exports.push((i, path, start));
             }
         }
@@ -270,14 +413,79 @@ pub fn analyse(root: &Path, files: &[String], language: Language, server: &[Stri
             found[*i].extend(listed.as_array().into_iter().flatten().filter_map(locate).filter(|(p, _, _)| p != module).map(|(p, _, l)| (p, l)));
         }
     }
+    // A shared file's references come only from the compilation the server
+    // read it in, so its users elsewhere are found from their side: each word
+    // in its folder that names one of its declarations is followed to its
+    // definition.
+    if !setup.shared.is_empty() {
+        let mut probes: Vec<(usize, String, (u64, u64))> = Vec::new();
+        for (i, s) in symbols_of.values().flatten().enumerate() {
+            let Some(folder) = setup.shared.get(&s.decl.module) else { continue };
+            let prefix = format!("{folder}/");
+            for f in keys.iter().filter(|f| f.starts_with(&prefix) && **f != s.decl.module) {
+                for (l, line) in text(f).lines().enumerate() {
+                    probes.extend(occurrences(line, &s.decl.name).map(|c| (i, f.clone(), (l as u64, c))));
+                }
+            }
+        }
+        let decls: Vec<&Decl> = symbols_of.values().flatten().map(|s| &s.decl).collect();
+        let defs = client.requests("textDocument/definition", probes.iter().map(|(_, f, p)| Some(at(f, *p))).collect())?;
+        for ((i, f, p), def) in probes.into_iter().zip(defs) {
+            let targets = match def {
+                Value::Array(a) => a,
+                Value::Null => Vec::new(),
+                one => vec![one],
+            };
+            let d = decls[i];
+            if targets.iter().filter_map(locate).any(|(path, start, _)| path == d.module && (d.lines.first..=d.lines.last).contains(&(start.0 as u32))) {
+                found[i].push((f, Lines::one(p.0 as u32)));
+            }
+        }
+    }
+    // A name that several scripts a page owns declare is one global of the
+    // page, which tsc merges: who uses it uses the window's, not each of
+    // theirs.
+    let mut declaring: BTreeMap<(usize, &str), BTreeSet<&String>> = BTreeMap::new();
+    for (key, syms) in &symbols_of {
+        let Some(page) = layout.page(key) else { continue };
+        if layout.owns(key) && !program::is_module(text(key)) {
+            for s in syms.iter().filter(|s| !s.decl.name.contains('.')) {
+                declaring.entry((page, s.decl.name.as_str())).or_default().insert(key);
+            }
+        }
+    }
+    let several: BTreeSet<(usize, String)> =
+        declaring.into_iter().filter(|(_, keys)| keys.len() > 1).map(|((page, name), _)| (page, name.to_string())).collect();
     for (s, uses) in symbols_of.values_mut().flatten().zip(found) {
         let mut outside: BTreeMap<String, Span> = BTreeMap::new();
         for (path, lines) in uses {
+            if !layout.owns(&path) || own.get(&path).is_some_and(|names| names.contains(&s.decl.name)) {
+                continue;
+            }
+            // NetSuite gives a 1.0 script the globals of the libraries its
+            // record lists, not of every script in the File Cabinet.
+            let (user, module) = (layout.tree(&path), layout.tree(&s.decl.module));
+            if scripts.contains(&module.to_string()) && !project.loads_beside(user, module) {
+                continue;
+            }
             let span = Span::new(&path, Lines::one(lines.first));
             let e = outside.entry(path).or_insert_with(|| span.clone());
             if span < *e {
                 *e = span;
             }
+        }
+        let global = layout.page(&s.decl.module).is_some_and(|page| layout.owns(&s.decl.module) && several.contains(&(page, s.decl.name.clone())));
+        if global {
+            s.decl.exported = true;
+            findings.decls.insert(s.decl.clone());
+            findings.globals.entry(s.decl.name.clone()).or_default().insert(s.decl.clone());
+            for (user, span) in outside {
+                let e = findings.global_uses.entry((user, s.decl.name.clone())).or_insert_with(|| span.clone());
+                if span < *e {
+                    *e = span;
+                }
+            }
+            continue;
         }
         s.decl.exported |= !outside.is_empty();
         findings.decls.insert(s.decl.clone());
@@ -309,8 +517,8 @@ pub fn analyse(root: &Path, files: &[String], language: Language, server: &[Stri
                 let span = class.span();
                 findings.implements.insert((class, interface.decl.clone()), span);
             } else if language == Language::Rust {
-                let text: Vec<&str> = texts[&path].lines().collect();
-                if let Some(target) = rust::impl_target(&text, start) {
+                let source: Vec<&str> = text(&path).lines().collect();
+                if let Some(target) = rust::impl_target(&source, start) {
                     follow.push((interface.decl.clone(), path, target, lines));
                 }
             }
@@ -331,10 +539,30 @@ pub fn analyse(root: &Path, files: &[String], language: Language, server: &[Stri
     }
     client.shutdown();
 
+    let mut findings = findings.in_tree(&layout);
+    findings.offer_members();
     if language == Language::TypeScript {
-        findings.amd = amd::scan(root, files, &texts)?;
+        findings.amd = amd::scan(root, files, &texts, &project.cabinet, &pages)?;
+        rpc::link(&mut findings, &project, files, &texts);
+        findings.named = project.named(files.iter().filter(|f| f.ends_with(".js")).map(|f| (f, amd::tokens(&texts[f]))));
+        findings.records = std::mem::take(&mut project.records);
     }
     Ok(findings)
+}
+
+/// Where `name` is a whole word in `line`, in characters.
+fn occurrences<'a>(line: &'a str, name: &'a str) -> impl Iterator<Item = u64> + 'a {
+    let chars: Vec<char> = line.chars().collect();
+    let want: Vec<char> = name.chars().collect();
+    let ident = |c: Option<&char>| c.is_some_and(|c| c.is_alphanumeric() || *c == '_');
+    (0..chars.len().saturating_sub(want.len().saturating_sub(1)))
+        .filter(move |&i| {
+            !want.is_empty()
+                && chars[i..].starts_with(&want)
+                && !(i > 0 && ident(chars.get(i - 1)))
+                && !ident(chars.get(i + want.len()))
+        })
+        .map(|i| i as u64)
 }
 
 /// The text between two positions. Characters stand in for UTF-16 units,
@@ -396,6 +624,15 @@ pub(crate) mod tests {
             "range": { "start": pos(range[0], range[1]), "end": pos(range[2], range[3]) },
             "selectionRange": { "start": pos(at[0], at[1]), "end": pos(at[0], at[1] + name.len() as u64) },
         })
+    }
+
+    #[test]
+    fn a_name_is_found_as_a_whole_word() {
+        let at = |line, name| occurrences(line, name).collect::<Vec<_>>();
+        assert_eq!(at("let r = common::repo(); repo2(repo)", "repo"), [16, 30]);
+        assert_eq!(at("repo", "repo"), [0]);
+        assert_eq!(at("é repo_x", "repo"), Vec::<u64>::new());
+        assert_eq!(at("", "repo"), Vec::<u64>::new());
     }
 
     #[test]

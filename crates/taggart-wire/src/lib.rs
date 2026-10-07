@@ -31,6 +31,9 @@ pub const PROTOCOL: &str = "taggart/1";
 /// The largest frame either side reads.
 pub const MAX_FRAME: usize = 64 << 20;
 
+/// The bytes a client puts in one `put_chunk`: as base64, well inside a frame.
+pub const CHUNK: usize = 8 << 20;
+
 /// Writes `value` as one line and flushes.
 pub fn write_frame<W: Write, T: serde::Serialize>(w: &mut W, value: &T) -> io::Result<()> {
     let mut line = serde_json::to_vec(value).map_err(io::Error::other)?;
@@ -220,6 +223,20 @@ mod tests {
         assert_eq!(Request::Head.class(), Class::Read);
         assert_eq!(Request::Shutdown.class(), Class::Operator);
         assert!(Class::Operator > Class::Test && Class::Test > Class::Govern && Class::Govern > Class::Write && Class::Write > Class::Read);
+    }
+
+    #[test]
+    fn reads_extract_and_chunks_are_safe_to_resend_and_other_writes_say_how_to_check() {
+        for r in request::examples() {
+            let resendable = matches!(
+                r,
+                Request::Extract { .. } | Request::PutChunk { .. } | Request::Pause { .. } | Request::Resume { .. } | Request::Cancel { .. }
+            );
+            assert_eq!(r.retry_safe(), r.class() == Class::Read || resendable, "{}", r.op());
+            if r.class() == Class::Write && !resendable {
+                assert!(r.landed_by().is_some(), "{}: a write that is not resent says how to tell whether it landed", r.op());
+            }
+        }
     }
 
     #[test]

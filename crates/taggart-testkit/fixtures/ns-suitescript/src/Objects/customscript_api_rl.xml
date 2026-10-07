@@ -1,0 +1,9 @@
+<restlet scriptid="customscript_api_rl">
+  <name>API</name>
+  <scriptfile>[/SuiteScripts/Restlet/api_rl.js]</scriptfile>
+  <scriptdeployments>
+    <scriptdeployment scriptid="customdeploy_api_rl">
+      <status>RELEASED</status>
+    </scriptdeployment>
+  </scriptdeployments>
+</restlet>

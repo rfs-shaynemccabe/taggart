@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use rusqlite::{params, OptionalExtension};
 use taggart_model::{Claim, ClaimId, ClaimKey, KeyObject};
-use taggart_ports::{Assertion, FactPort, Generation, PortError, PortResult, Seq, StoredClaim, Support, SupportId, SupportKind};
+use taggart_ports::{Assertion, FactPort, Generation, NodeGenerations, PortError, PortResult, Seq, StoredClaim, Support, SupportId, SupportKind};
 
 use crate::cache::EpochCache;
 use crate::{decode, encode, ok, Db};
@@ -17,6 +17,14 @@ struct Caches {
     about: EpochCache<String, Vec<ClaimId>>,
     subject: EpochCache<String, Vec<ClaimId>>,
     relation: EpochCache<String, Vec<ClaimId>>,
+    /// Keyed by `relation\0object`.
+    object: EpochCache<String, Vec<ClaimId>>,
+    /// Keyed by `relation\0subject`.
+    subject_relation: EpochCache<String, Vec<ClaimId>>,
+    /// Keyed by `relation\0node`.
+    about_relation: EpochCache<String, Vec<ClaimId>>,
+    /// Keyed by `relation\0subject\0object`.
+    triple: EpochCache<String, Vec<ClaimId>>,
     labeled: EpochCache<String, Vec<ClaimId>>,
 }
 
@@ -29,6 +37,10 @@ impl Caches {
         self.about.evict(epoch, window);
         self.subject.evict(epoch, window);
         self.relation.evict(epoch, window);
+        self.object.evict(epoch, window);
+        self.subject_relation.evict(epoch, window);
+        self.about_relation.evict(epoch, window);
+        self.triple.evict(epoch, window);
         self.labeled.evict(epoch, window);
     }
 
@@ -40,6 +52,10 @@ impl Caches {
             + self.about.len()
             + self.subject.len()
             + self.relation.len()
+            + self.object.len()
+            + self.subject_relation.len()
+            + self.about_relation.len()
+            + self.triple.len()
             + self.labeled.len()
     }
 }
@@ -49,6 +65,7 @@ pub struct SqliteFacts {
     next_ord: Cell<i64>,
     cache: RefCell<Caches>,
     generation: Generation,
+    nodes: NodeGenerations,
 }
 
 fn kind_name(kind: SupportKind) -> &'static str {
@@ -73,11 +90,44 @@ fn kind_of(name: &str) -> SupportKind {
 impl SqliteFacts {
     pub(crate) fn new(db: Rc<Db>) -> SqliteFacts {
         let next: i64 = ok(db.conn.query_row("SELECT coalesce(max(ord), 0) + 1 FROM claims", [], |r| r.get(0)));
-        SqliteFacts { db, next_ord: Cell::new(next), cache: RefCell::default(), generation: Generation::default() }
+        SqliteFacts { db, next_ord: Cell::new(next), cache: RefCell::default(), generation: Generation::default(), nodes: NodeGenerations::default() }
     }
 
     pub(crate) fn cached(&self) -> usize {
         self.cache.borrow().len()
+    }
+
+    /// Forgets what is cached of `touched` and the lists that may hold
+    /// them, or everything for `None`, and moves the generations on.
+    pub(crate) fn refresh(&mut self, touched: Option<&[ClaimId]>) {
+        self.generation.bump();
+        let mut cache = self.cache.borrow_mut();
+        let Some(touched) = touched else {
+            *cache = Caches::default();
+            return;
+        };
+        cache.labeled.clear();
+        for id in touched {
+            cache.claims.remove(id);
+            cache.series.remove(id);
+            cache.supports.remove(id);
+            cache.dependents.remove(id);
+            let Some(stored) = self.load_claim(id) else { continue };
+            let key = &stored.key;
+            self.nodes.touch(key);
+            cache.relation.remove(&key.relation);
+            cache.subject.remove(&key.subject);
+            cache.about.remove(&key.subject);
+            let by_subject = object_key(&key.subject, &key.relation);
+            cache.subject_relation.remove(&by_subject);
+            cache.about_relation.remove(&by_subject);
+            if let KeyObject::Node(o) = &key.object {
+                cache.about.remove(o);
+                cache.about_relation.remove(&object_key(o, &key.relation));
+                cache.object.remove(&object_key(o, &key.relation));
+                cache.triple.remove(&triple_key(&key.subject, &key.relation, o));
+            }
+        }
     }
 
     /// Counts an access and drops what fell out of the window.
@@ -87,9 +137,19 @@ impl SqliteFacts {
         e
     }
 
-    fn ids(&self, sql: &str, param: &str) -> Vec<ClaimId> {
+    /// A keyed page: each claim's `ord` and id.
+    fn keyed(&self, sql: &str, params: impl rusqlite::Params) -> Vec<(u64, ClaimId)> {
         let mut s = ok(self.db.conn.prepare_cached(sql));
-        ok(s.query_map([param], |r| Ok(ClaimId(r.get(0)?))).and_then(|rows| rows.collect()))
+        ok(s.query_map(params, |r| Ok((r.get::<_, i64>(0)? as u64, ClaimId(r.get(1)?)))).and_then(|rows| rows.collect()))
+    }
+
+    fn ids(&self, sql: &str, param: &str) -> Vec<ClaimId> {
+        self.ids_by(sql, [param])
+    }
+
+    fn ids_by(&self, sql: &str, params: impl rusqlite::Params) -> Vec<ClaimId> {
+        let mut s = ok(self.db.conn.prepare_cached(sql));
+        ok(s.query_map(params, |r| Ok(ClaimId(r.get(0)?))).and_then(|rows| rows.collect()))
     }
 
     fn load_claim(&self, id: &ClaimId) -> Option<StoredClaim> {
@@ -150,6 +210,18 @@ impl SqliteFacts {
         which(&mut self.cache.borrow_mut()).put(key.to_string(), ids.clone(), epoch);
         ids
     }
+
+    /// Like [`SqliteFacts::list`], for a node and a relation.
+    fn list_by(&self, which: fn(&mut Caches) -> &mut EpochCache<String, Vec<ClaimId>>, node: &str, relation: &str, sql: &str) -> Vec<ClaimId> {
+        let epoch = self.tick();
+        let key = object_key(node, relation);
+        if let Some(ids) = which(&mut self.cache.borrow_mut()).get(&key, epoch) {
+            return ids;
+        }
+        let ids = self.ids_by(sql, [node, relation]);
+        which(&mut self.cache.borrow_mut()).put(key, ids.clone(), epoch);
+        ids
+    }
 }
 
 const ABOUT: &str = "SELECT i.hex FROM (
@@ -158,11 +230,40 @@ const ABOUT: &str = "SELECT i.hex FROM (
     ) c JOIN ids i ON i.n = c.n ORDER BY c.ord";
 const WITH_SUBJECT: &str = "SELECT i.hex FROM claims c JOIN ids i ON i.n = c.n WHERE c.subject = ?1 ORDER BY c.ord";
 const WITH_RELATION: &str = "SELECT i.hex FROM claims c JOIN ids i ON i.n = c.n WHERE c.relation = ?1 ORDER BY c.ord";
+const WITH_OBJECT: &str = "SELECT i.hex FROM claims c JOIN ids i ON i.n = c.n
+    WHERE c.object_kind = 'node' AND c.object = ?1 AND c.relation = ?2 ORDER BY c.ord";
+const WITH_SUBJECT_RELATION: &str = "SELECT i.hex FROM claims c JOIN ids i ON i.n = c.n
+    WHERE c.subject = ?1 AND c.relation = ?2 ORDER BY c.ord";
+const ABOUT_RELATION: &str = "SELECT i.hex FROM (
+        SELECT n, ord FROM claims WHERE subject = ?1 AND relation = ?2
+        UNION SELECT n, ord FROM claims WHERE object_kind = 'node' AND object = ?1 AND relation = ?2
+    ) c JOIN ids i ON i.n = c.n ORDER BY c.ord";
+const WITH_TRIPLE: &str = "SELECT i.hex FROM claims c JOIN ids i ON i.n = c.n
+    WHERE c.subject = ?1 AND c.relation = ?2 AND c.object_kind = 'node' AND c.object = ?3 ORDER BY c.ord";
 const LABELED: &str = "SELECT i.hex FROM claims c JOIN ids i ON i.n = c.n WHERE c.label = ?1 ORDER BY i.hex";
+
+const ABOUT_AFTER: &str = "SELECT c.ord, i.hex FROM (
+        SELECT n, ord FROM claims WHERE subject = ?1 AND ord > ?2
+        UNION SELECT n, ord FROM claims WHERE object_kind = 'node' AND object = ?1 AND ord > ?2
+    ) c JOIN ids i ON i.n = c.n ORDER BY c.ord LIMIT ?3";
+const WITH_SUBJECT_RELATION_AFTER: &str = "SELECT c.ord, i.hex FROM claims c JOIN ids i ON i.n = c.n
+    WHERE c.subject = ?1 AND c.relation = ?2 AND c.ord > ?3 ORDER BY c.ord LIMIT ?4";
+const WITH_RELATION_AFTER: &str = "SELECT c.ord, i.hex FROM claims c JOIN ids i ON i.n = c.n
+    WHERE c.relation = ?1 AND c.ord > ?2 ORDER BY c.ord LIMIT ?3";
+
+fn object_key(object: &str, relation: &str) -> String {
+    format!("{relation}\0{object}")
+}
+
+fn triple_key(subject: &str, relation: &str, object: &str) -> String {
+    format!("{relation}\0{subject}\0{object}")
+}
 
 impl FactPort for SqliteFacts {
     fn upsert_claim(&mut self, id: &ClaimId, key: &ClaimKey, claim: &Claim, seq: Seq) -> bool {
+        self.db.touch(id);
         self.generation.bump();
+        self.nodes.touch(key);
         let epoch = self.tick();
         let n = self.db.intern(&id.0);
         let old: Option<Option<String>> = ok(self
@@ -223,10 +324,16 @@ impl FactPort for SqliteFacts {
         cache.relation.update(&key.relation, epoch, |ids| ids.push(id.clone()));
         cache.subject.update(&key.subject, epoch, |ids| ids.push(id.clone()));
         cache.about.update(&key.subject, epoch, |ids| ids.push(id.clone()));
+        let by_subject = object_key(&key.subject, &key.relation);
+        cache.subject_relation.update(&by_subject, epoch, |ids| ids.push(id.clone()));
+        cache.about_relation.update(&by_subject, epoch, |ids| ids.push(id.clone()));
         if let KeyObject::Node(o) = &key.object {
             if o != &key.subject {
                 cache.about.update(o, epoch, |ids| ids.push(id.clone()));
+                cache.about_relation.update(&object_key(o, &key.relation), epoch, |ids| ids.push(id.clone()));
             }
+            cache.object.update(&object_key(o, &key.relation), epoch, |ids| ids.push(id.clone()));
+            cache.triple.update(&triple_key(&key.subject, &key.relation, o), epoch, |ids| ids.push(id.clone()));
         }
         if let Some(label) = &claim.label {
             cache.labeled.remove(label);
@@ -261,7 +368,50 @@ impl FactPort for SqliteFacts {
         self.list(|c| &mut c.about, node, ABOUT)
     }
 
+    fn with_object(&self, object: &str, relation: &str) -> Vec<ClaimId> {
+        let epoch = self.tick();
+        let key = object_key(object, relation);
+        if let Some(ids) = self.cache.borrow_mut().object.get(&key, epoch) {
+            return ids;
+        }
+        let ids = self.ids_by(WITH_OBJECT, [object, relation]);
+        self.cache.borrow_mut().object.put(key, ids.clone(), epoch);
+        ids
+    }
+
+    fn with_subject_relation(&self, node: &str, relation: &str) -> Vec<ClaimId> {
+        self.list_by(|c| &mut c.subject_relation, node, relation, WITH_SUBJECT_RELATION)
+    }
+
+    fn about_relation(&self, node: &str, relation: &str) -> Vec<ClaimId> {
+        self.list_by(|c| &mut c.about_relation, node, relation, ABOUT_RELATION)
+    }
+
+    fn with_triple(&self, subject: &str, relation: &str, object: &str) -> Vec<ClaimId> {
+        let epoch = self.tick();
+        let key = triple_key(subject, relation, object);
+        if let Some(ids) = self.cache.borrow_mut().triple.get(&key, epoch) {
+            return ids;
+        }
+        let ids = self.ids_by(WITH_TRIPLE, [subject, relation, object]);
+        self.cache.borrow_mut().triple.put(key, ids.clone(), epoch);
+        ids
+    }
+
+    fn about_after(&self, node: &str, after: Option<u64>, limit: usize) -> Vec<(u64, ClaimId)> {
+        self.keyed(ABOUT_AFTER, params![node, after.unwrap_or(0) as i64, limit as i64])
+    }
+
+    fn with_subject_relation_after(&self, node: &str, relation: &str, after: Option<u64>, limit: usize) -> Vec<(u64, ClaimId)> {
+        self.keyed(WITH_SUBJECT_RELATION_AFTER, params![node, relation, after.unwrap_or(0) as i64, limit as i64])
+    }
+
+    fn with_relation_after(&self, relation: &str, after: Option<u64>, limit: usize) -> Vec<(u64, ClaimId)> {
+        self.keyed(WITH_RELATION_AFTER, params![relation, after.unwrap_or(0) as i64, limit as i64])
+    }
+
     fn assert(&mut self, id: &ClaimId, assertion: Assertion) -> PortResult<()> {
+        self.db.touch(id);
         let epoch = self.tick();
         let n = self.db.lookup(&id.0).filter(|n| {
             ok(self
@@ -301,6 +451,8 @@ impl FactPort for SqliteFacts {
         if let Some(existing) = self.supports_of(claim, epoch).into_iter().find(|s| s.kind == kind && s.via == via && s.because == because) {
             return existing.id;
         }
+        self.db.touch(claim);
+        because.iter().for_each(|p| self.db.touch(p));
         let n = self.db.intern(&claim.0);
         ok(self
             .db
@@ -332,6 +484,8 @@ impl FactPort for SqliteFacts {
     fn remove_support(&mut self, id: SupportId) -> Option<Support> {
         let epoch = self.tick();
         let s = self.load_support(id.0 as i64)?;
+        self.db.touch(&s.claim);
+        s.because.iter().for_each(|p| self.db.touch(p));
         ok(self.db.conn.prepare_cached("DELETE FROM supports WHERE id = ?1").and_then(|mut st| st.execute([id.0 as i64])));
         let mut cache = self.cache.borrow_mut();
         cache.supports.update(&s.claim, epoch, |v| v.retain(|x| x.id != id));
@@ -363,11 +517,22 @@ impl FactPort for SqliteFacts {
         self.list(|c| &mut c.labeled, label, LABELED)
     }
 
+    fn supported_via(&self, kind: SupportKind, via: &str) -> Vec<ClaimId> {
+        let mut s = ok(self.db.conn.prepare_cached(
+            "SELECT i.hex FROM supports s JOIN ids i ON i.n = s.claim WHERE s.kind = ?1 AND s.via = ?2 ORDER BY s.id",
+        ));
+        ok(s.query_map(params![kind_name(kind), via], |r| Ok(ClaimId(r.get(0)?))).and_then(|rows| rows.collect()))
+    }
+
     fn supports_via(&self, kind: SupportKind, via: &str) -> Vec<Support> {
         self.load_supports("SELECT id FROM supports WHERE kind = ?1 AND via = ?2 ORDER BY id", &[&kind_name(kind), &via])
     }
 
     fn generation(&self) -> u64 {
         self.generation.get()
+    }
+
+    fn node_generation(&self, node: &str) -> u64 {
+        self.nodes.get(node)
     }
 }

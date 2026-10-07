@@ -51,6 +51,16 @@ impl<K: Hash + Eq + Clone, V: Clone> EpochCache<K, V> {
         self.entries.remove(key);
     }
 
+    /// Keeps only the values `keep` accepts.
+    pub fn retain(&mut self, mut keep: impl FnMut(&V) -> bool) {
+        self.entries.retain(|_, (v, _)| keep(v));
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.touches.clear();
+    }
+
     /// Drops entries last touched before `epoch - window`.
     pub fn evict(&mut self, epoch: u64, window: u64) {
         while let Some((at, _)) = self.touches.front() {

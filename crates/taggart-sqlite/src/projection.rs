@@ -33,6 +33,21 @@ impl SqliteProjection {
         c.intervals.len() + c.continuity.len()
     }
 
+    /// Forgets what is cached of `touched`, or everything for `None`.
+    pub(crate) fn refresh(&mut self, touched: Option<&[ClaimId]>) {
+        self.generation.bump();
+        let mut c = self.cache.borrow_mut();
+        match touched {
+            None => *c = Caches::default(),
+            Some(ids) => {
+                for id in ids {
+                    c.intervals.remove(id);
+                    c.continuity.remove(id);
+                }
+            }
+        }
+    }
+
     fn tick(&self) -> u64 {
         let e = self.db.tick();
         let mut c = self.cache.borrow_mut();
@@ -72,6 +87,7 @@ impl SqliteProjection {
 
 impl ProjectionPort for SqliteProjection {
     fn open(&mut self, id: &ClaimId, seq: Seq) -> PortResult<()> {
+        self.db.touch(id);
         let epoch = self.tick();
         let mut v = self.intervals_at(id, epoch);
         if v.last().is_some_and(|l| l.1.is_none()) {
@@ -90,6 +106,7 @@ impl ProjectionPort for SqliteProjection {
     }
 
     fn close(&mut self, id: &ClaimId, seq: Seq) -> PortResult<()> {
+        self.db.touch(id);
         let epoch = self.tick();
         let mut v = self.intervals_at(id, epoch);
         match v.last_mut() {
@@ -131,6 +148,8 @@ impl ProjectionPort for SqliteProjection {
     }
 
     fn set_continuity(&mut self, old: &ClaimId, new: &ClaimId) {
+        self.db.touch(old);
+        self.db.touch(new);
         let epoch = self.tick();
         let (o, n) = (self.db.intern(&old.0), self.db.intern(&new.0));
         ok(self

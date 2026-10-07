@@ -98,11 +98,9 @@ impl<B: Backend> Engine<B> {
         if let Some(label) = node.strip_prefix('$') {
             return self.stores.facts.labeled(label).into_iter().find(|id| self.stores.projection.is_live(id));
         }
-        let found: Vec<ClaimId> = self
-            .stores
-            .facts
-            .about(node)
-            .into_iter()
+        let found: Vec<ClaimId> = ["IS", "ALIAS"]
+            .iter()
+            .flat_map(|r| self.stores.facts.with_subject_relation(node, r))
             .filter(|id| {
                 self.usable(id).is_some_and(|s| {
                     s.key.subject == node && matches!(s.key.relation.as_str(), "IS" | "ALIAS") && !s.claim.via_has

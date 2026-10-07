@@ -50,7 +50,8 @@ pub type PortResult<T> = Result<T, PortError>;
 pub struct Generation(u64);
 
 impl Generation {
-    fn fresh() -> u64 {
+    /// A value no generation in this process has had.
+    pub fn fresh() -> u64 {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     }
@@ -76,6 +77,33 @@ impl Clone for Generation {
     }
 }
 
+/// Per-node change counters, as [`FactPort::node_generation`] reports them.
+/// A clone keeps the values, so a cloned store's nodes read as unchanged.
+#[derive(Clone, Debug, Default)]
+pub struct NodeGenerations(std::collections::HashMap<String, u64>);
+
+impl NodeGenerations {
+    pub fn get(&self, node: &str) -> u64 {
+        self.0.get(node).copied().unwrap_or(0)
+    }
+
+    /// Records that a claim with this key was added or rewritten.
+    pub fn touch(&mut self, key: &ClaimKey) {
+        let g = Generation::fresh();
+        self.0.insert(key.subject.clone(), g);
+        if let taggart_model::KeyObject::Node(o) = &key.object {
+            self.0.insert(o.clone(), g);
+        }
+    }
+}
+
+/// A page of a first-seen list, keyed by position from 1: a list only
+/// grows at its end, so a position keys its claim for good.
+pub fn page_after(ids: Vec<ClaimId>, after: Option<u64>, limit: usize) -> Vec<(u64, ClaimId)> {
+    let from = after.unwrap_or(0) as usize;
+    (ids.into_iter().enumerate().skip(from).take(limit)).map(|(i, id)| (i as u64 + 1, id)).collect()
+}
+
 /// The append-only, commit-ordered log: revisions, refs, genesis, proposals,
 /// verdicts, commits, blocks, and releases (D1, D4, D11).
 pub trait LogPort {
@@ -86,6 +114,19 @@ pub trait LogPort {
     fn get(&self, seq: Seq) -> Option<LogRecord>;
     /// Records after `after`, in order.
     fn since(&self, after: Seq) -> Vec<(Seq, LogRecord)>;
+    /// Records after `after` up to and including `upto`, in order.
+    fn between(&self, after: Seq, upto: Seq) -> Vec<(Seq, LogRecord)> {
+        self.since(after).into_iter().take_while(|(seq, _)| *seq <= upto).collect()
+    }
+    /// The records of one kind, in order.
+    fn of_kind(&self, kind: LogKind) -> Vec<(Seq, LogRecord)> {
+        self.since(0).into_iter().filter(|(_, r)| r.kind() == kind).collect()
+    }
+    /// The records about one proposal (its intake, verdicts, block and
+    /// commit), in order.
+    fn for_proposal(&self, proposal: ProposalId) -> Vec<(Seq, LogRecord)> {
+        self.since(0).into_iter().filter(|(_, r)| r.proposal() == Some(proposal)).collect()
+    }
     /// The last sequence number, or 0 for an empty log.
     fn head(&self) -> Seq;
     fn genesis(&self) -> Option<ClaimId>;
@@ -119,6 +160,36 @@ pub trait FactPort {
     fn with_subject(&self, node: &str) -> Vec<ClaimId>;
     /// Claims whose subject or node object is `node`, in first-seen order.
     fn about(&self, node: &str) -> Vec<ClaimId>;
+    /// Claims whose key object is node `object` and whose key relation is
+    /// `relation`, in first-seen order.
+    fn with_object(&self, object: &str, relation: &str) -> Vec<ClaimId>;
+    /// Claims whose key subject is `node` and whose key relation is
+    /// `relation`, in first-seen order.
+    fn with_subject_relation(&self, node: &str, relation: &str) -> Vec<ClaimId>;
+    /// Claims whose subject or node object is `node` and whose key relation
+    /// is `relation`, in first-seen order: [`FactPort::about`] for one
+    /// relation, without reading the node's other claims.
+    fn about_relation(&self, node: &str, relation: &str) -> Vec<ClaimId>;
+    /// Claims whose key is on the triple `subject relation object`, `object`
+    /// a node, at any modality and contexts, in first-seen order.
+    fn with_triple(&self, subject: &str, relation: &str, object: &str) -> Vec<ClaimId>;
+    /// A page of [`FactPort::about`]: the claims after key `after` (from the
+    /// first when `None`), at most `limit` of them, each with its key. A
+    /// claim's key orders the list and never changes, so a page read later
+    /// starts where the last one ended, whatever was added since.
+    fn about_after(&self, node: &str, after: Option<u64>, limit: usize) -> Vec<(u64, ClaimId)> {
+        page_after(self.about(node), after, limit)
+    }
+    /// A page of [`FactPort::with_subject_relation`], as
+    /// [`FactPort::about_after`] pages.
+    fn with_subject_relation_after(&self, node: &str, relation: &str, after: Option<u64>, limit: usize) -> Vec<(u64, ClaimId)> {
+        page_after(self.with_subject_relation(node, relation), after, limit)
+    }
+    /// A page of [`FactPort::with_relation`], as [`FactPort::about_after`]
+    /// pages.
+    fn with_relation_after(&self, relation: &str, after: Option<u64>, limit: usize) -> Vec<(u64, ClaimId)> {
+        page_after(self.with_relation(relation), after, limit)
+    }
     /// Appends to a claim's belief series.
     fn assert(&mut self, id: &ClaimId, assertion: Assertion) -> PortResult<()>;
     fn series(&self, id: &ClaimId) -> Vec<Assertion>;
@@ -132,8 +203,17 @@ pub trait FactPort {
     fn labeled(&self, label: &str) -> Vec<ClaimId>;
     /// Support links of one kind made by `via` (a rule, a law, a source).
     fn supports_via(&self, kind: SupportKind, via: &str) -> Vec<Support>;
+    /// The claims [`FactPort::supports_via`] supports, without the links.
+    fn supported_via(&self, kind: SupportKind, via: &str) -> Vec<ClaimId> {
+        self.supports_via(kind, via).into_iter().map(|s| s.claim).collect()
+    }
     /// Changes whenever a claim is added or its stored text changes.
     fn generation(&self) -> u64;
+    /// Changes whenever a claim whose key subject or node object is `node` is
+    /// added or its stored text changes. Values are unique within the process,
+    /// except 0 before any such change since the store was opened; a clone
+    /// keeps them.
+    fn node_generation(&self, node: &str) -> u64;
 }
 
 /// Views at the head: liveness intervals and the continuity map (D1).
@@ -243,6 +323,9 @@ pub trait Backend {
     fn sync(_stores: &mut Stores<Self>) -> PortResult<()> {
         Ok(())
     }
+
+    /// Closes the store, dropping everything written since the last sync.
+    fn abandon(_stores: Stores<Self>) {}
 }
 
 pub struct Stores<B: Backend + ?Sized> {

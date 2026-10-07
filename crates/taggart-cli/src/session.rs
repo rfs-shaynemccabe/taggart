@@ -12,7 +12,7 @@ use taggart_daemon::{Local, Options, Service};
 use taggart_model::io::RevPoint;
 use taggart_model::ClaimId;
 use taggart_wire::{
-    self as wire, ClaimInput, ClaimRef, Class, Content, ErrorCode, Hello, Note, NoteKind, Outcome, Page, Reply, Request, Transport,
+    self as wire, ClaimInput, ClaimRef, Class, Content, ErrorCode, Hello, Note, NoteKind, Outcome, Page, Paged, Reply, Request, Transport,
     View, Welcome,
 };
 
@@ -141,17 +141,52 @@ impl Session {
         p
     }
 
-    /// Sends a request; keeps its notes for the end of the command.
-    fn call(&mut self, request: Request) -> Result<Reply, String> {
+    /// Sends a request; keeps its notes for the end of the command. A paged
+    /// read follows its cursors, a page at a time, to the last page.
+    /// Answers `request`, following its cursors to the last page, and
+    /// waiting for the operation it starts to finish.
+    fn call(&mut self, mut request: Request) -> Result<Reply, String> {
+        let mut reply = self.call_once(request.clone())?;
+        if let Reply::Started(op) = reply {
+            return self.wait(op.id);
+        }
+        while let Some(next) = next_cursor(&reply) {
+            let Some(page) = request.page_mut() else { break };
+            page.cursor = Some(next);
+            let more = self.call_once(request.clone())?;
+            if !extend(&mut reply, more) {
+                break;
+            }
+        }
+        Ok(reply)
+    }
+
+    fn call_once(&mut self, request: Request) -> Result<Reply, String> {
         let mut response = self.conn.call(request)?;
         self.notes.append(&mut response.notes);
-        response.into_result().map_err(|e| {
-            let mut m = e.message;
-            for c in &e.candidates {
-                m.push_str(&format!("\n  {} {}", render::short(&c.id), c.text));
+        response.into_result().map_err(message)
+    }
+
+    /// Polls operation `id` until it finishes: its answer, with the notes
+    /// it raised, or why it failed.
+    fn wait(&mut self, id: u64) -> Result<Reply, String> {
+        let mut pause = Duration::from_millis(2);
+        loop {
+            let op = match self.call_once(Request::Operation { id })? {
+                Reply::Operation(op) => op,
+                r => return Err(unexpected(r)),
+            };
+            if op.status.finished() {
+                self.notes.extend(op.notes);
+                return match (op.status, op.result, op.error) {
+                    (wire::OpStatus::Done, Some(reply), _) => Ok(*reply),
+                    (_, _, Some(e)) => Err(message(e)),
+                    (status, ..) => Err(format!("operation {id} {}", status.name())),
+                };
             }
-            m
-        })
+            std::thread::sleep(pause);
+            pause = (pause * 2).min(Duration::from_millis(100));
+        }
     }
 
     fn outcomes(&mut self, request: Request) -> Result<Vec<Outcome>, String> {
@@ -461,6 +496,7 @@ impl Session {
             }
             Command::Review(q) => self.held(Request::ReviewQueue { queue: q.clone(), page: Page::default() }, out)?,
             Command::Closure => self.lines(Request::Closure { page: Page::default() }, out)?,
+            Command::Taint(source) => self.claims(Request::Taint { source: source.clone(), page: Page::default() }, out)?,
             Command::Degraded => self.lines(Request::Degraded, out)?,
             Command::Calls => {
                 let rows = match self.call(Request::Calls { page: Page::default() })? {
@@ -501,10 +537,15 @@ impl Session {
             }
             Command::Snapshot { node, dir } => {
                 let path = base.join(dir);
-                let files = taggart_runner::pack::files(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-                let tree = taggart_runner::pack::pack(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                use taggart_runner::pack;
+                let (files, left_out) = pack::snapshot_files(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                let tree = pack::pack_files(&files).map_err(|e| format!("{}: {e}", path.display()))?;
                 let rev = self.record(node, Content::from_bytes(tree), false)?;
-                let _ = writeln!(out, "recorded {node}@{rev}: a tree of {} files", files.len());
+                let ignored = match left_out {
+                    0 => String::new(),
+                    n => format!(" ({n} paths left out by {})", pack::SNAPSHOT_IGNORE),
+                };
+                let _ = writeln!(out, "recorded {node}@{rev}: a tree of {} files{ignored}", files.len());
                 let abs = std::fs::canonicalize(&path).unwrap_or(path);
                 return Ok(Some(format!(":snapshot {node} {}", abs.display())));
             }
@@ -606,6 +647,53 @@ impl Session {
                         let _ = writeln!(out, "mismatch: {m}");
                     }
                 }
+            }
+            Command::Background(inner) => {
+                let request = match &**inner {
+                    Command::Extract { extractor, node } => Request::Extract { extractor: extractor.clone(), node: node.clone() },
+                    Command::Jobs => Request::RunJobs,
+                    Command::Retain => Request::Retain,
+                    Command::Replay => Request::Replay,
+                    c => return Err(format!("{c:?} is not an operation")),
+                };
+                let op = match self.call_once(request)? {
+                    Reply::Started(op) => op,
+                    r => return Err(unexpected(r)),
+                };
+                let _ = writeln!(out, "started {}", render::op(&op));
+                return Ok(None);
+            }
+            Command::Ops => {
+                let rows = match self.call(Request::Operations { page: Page::default() })? {
+                    Reply::Operations(p) => p.items.iter().map(render::op).collect(),
+                    r => return Err(unexpected(r)),
+                };
+                self.plain(out, rows);
+                return Ok(None);
+            }
+            Command::Op(id) | Command::Pause(id) | Command::Resume(id) | Command::Cancel(id) => {
+                let id = *id;
+                let request = match cmd {
+                    Command::Op(_) => Request::Operation { id },
+                    Command::Pause(_) => Request::Pause { id },
+                    Command::Resume(_) => Request::Resume { id },
+                    _ => Request::Cancel { id },
+                };
+                let op = match self.call_once(request)? {
+                    Reply::Operation(op) => op,
+                    r => return Err(unexpected(r)),
+                };
+                let _ = writeln!(out, "{}", render::op(&op));
+                for n in &op.notes {
+                    let _ = writeln!(out, "   {}: {}", if n.kind == NoteKind::Echo { "echo" } else { "warning" }, n.text);
+                }
+                if let Some(e) = &op.error {
+                    let _ = writeln!(out, "   error: {}", message(e.clone()));
+                }
+                if let Some(r) = &op.result {
+                    let _ = writeln!(out, "   {}", render::answer(r));
+                }
+                return Ok(None);
             }
             Command::Tick(n) => {
                 self.call(Request::Tick { ticks: *n })?;
@@ -795,13 +883,73 @@ impl Session {
 
     /// Records the next revision of `node` (r1, r2, ...).
     fn record(&mut self, node: &str, content: Content, stamp: bool) -> Result<String, String> {
+        let content = if content.len() > taggart_wire::CHUNK { self.chunked(&content.bytes()?)? } else { content };
         match self.call(Request::RecordRevision { node: node.to_string(), rev: None, content, stamp })? {
             Reply::Recorded(r) => Ok(r.rev),
             r => Err(unexpected(r)),
         }
     }
 
+    /// Puts `bytes` to the daemon a chunk at a time: content that names them.
+    fn chunked(&mut self, bytes: &[u8]) -> Result<Content, String> {
+        let mut shas = Vec::new();
+        for part in bytes.chunks(taggart_wire::CHUNK) {
+            match self.call(Request::PutChunk { content: Content::from_bytes(part.to_vec()) })? {
+                Reply::Chunk { sha256, .. } => shas.push(sha256),
+                r => return Err(unexpected(r)),
+            }
+        }
+        Ok(Content::Chunks(shas))
+    }
+
     pub fn base_dir() -> PathBuf {
         std::env::current_dir().unwrap_or_default()
+    }
+}
+
+/// Where a paged reply goes on, if it does.
+/// An error's message, with the candidates of an ambiguous reference.
+fn message(e: wire::Error) -> String {
+    let mut m = e.message;
+    for c in &e.candidates {
+        m.push_str(&format!("\n  {} {}", render::short(&c.id), c.text));
+    }
+    m
+}
+
+fn next_cursor(reply: &Reply) -> Option<String> {
+    match reply {
+        Reply::Claims(p) => p.next_cursor.clone(),
+        Reply::Lines(p) => p.next_cursor.clone(),
+        Reply::Held(p) => p.next_cursor.clone(),
+        Reply::Matches(p) => p.next_cursor.clone(),
+        Reply::Calls(p) => p.next_cursor.clone(),
+        Reply::Log(p) => p.next_cursor.clone(),
+        Reply::Deliveries(p) => p.next_cursor.clone(),
+        Reply::Stale(p) => p.next_cursor.clone(),
+        Reply::Operations(p) => p.next_cursor.clone(),
+        _ => None,
+    }
+}
+
+/// Adds the next page of a paged reply to the pages before it; false if
+/// it is not the same kind of page.
+fn extend(acc: &mut Reply, next: Reply) -> bool {
+    fn join<T>(acc: &mut Paged<T>, next: Paged<T>) -> bool {
+        acc.items.extend(next.items);
+        (acc.total, acc.next_cursor, acc.complete) = (next.total, next.next_cursor, next.complete);
+        true
+    }
+    match (acc, next) {
+        (Reply::Claims(a), Reply::Claims(n)) => join(a, n),
+        (Reply::Lines(a), Reply::Lines(n)) => join(a, n),
+        (Reply::Held(a), Reply::Held(n)) => join(a, n),
+        (Reply::Matches(a), Reply::Matches(n)) => join(a, n),
+        (Reply::Calls(a), Reply::Calls(n)) => join(a, n),
+        (Reply::Log(a), Reply::Log(n)) => join(a, n),
+        (Reply::Deliveries(a), Reply::Deliveries(n)) => join(a, n),
+        (Reply::Stale(a), Reply::Stale(n)) => join(a, n),
+        (Reply::Operations(a), Reply::Operations(n)) => join(a, n),
+        _ => false,
     }
 }

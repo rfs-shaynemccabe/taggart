@@ -1,0 +1,10 @@
+<clientscript scriptid="customscript_legacy_count">
+  <name>Legacy Count</name>
+  <fieldchangedfunction>legacy_fieldChanged</fieldchangedfunction>
+  <scriptfile>[/SuiteScripts/legacy/count_cs.js]</scriptfile>
+  <libraries>
+    <library>
+      <scriptfile>[/SuiteScripts/legacy/api_lib.js]</scriptfile>
+    </library>
+  </libraries>
+</clientscript>

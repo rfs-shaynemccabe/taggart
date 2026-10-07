@@ -42,7 +42,7 @@ fn connect(tier: Class) -> Local {
 }
 
 fn send(c: &mut Local, r: Request) -> Response {
-    c.call(r).expect("the transport")
+    c.call_finished(r).expect("the transport")
 }
 
 fn ok(c: &mut Local, r: Request) -> Reply {
@@ -104,6 +104,32 @@ fn about(c: &mut Local, node: &str, page: Page) -> (Vec<ClaimId>, usize, Option<
         Reply::Claims(page) => (page.items.into_iter().map(|r| r.id).collect(), page.total, page.next_cursor),
         r => panic!("about: {r:?}"),
     }
+}
+
+#[test]
+fn content_too_large_for_a_frame_goes_in_chunks() {
+    let mut c = connect(Class::Operator);
+    dialects(&mut c);
+    let put = |c: &mut Local, text: &str| match ok(c, Request::PutChunk { content: Content::Text(text.into()) }) {
+        Reply::Chunk { sha256, size } => {
+            assert_eq!(size, text.len() as u64);
+            sha256
+        }
+        r => panic!("put_chunk: {r:?}"),
+    };
+    let a = put(&mut c, "mod:a IS ");
+    assert_eq!(put(&mut c, "mod:a IS "), a, "a chunk is named by its bytes, so putting it again does nothing more");
+    let b = put(&mut c, "Module");
+    let chunks = Content::Chunks(vec![a, b]);
+    ok(&mut c, Request::RecordRevision { node: "mod:a".into(), rev: None, content: chunks.clone(), stamp: false });
+    ok(&mut c, Request::Extract { extractor: "extractor:text".into(), node: "mod:a".into() });
+    assert_eq!(about(&mut c, "mod:a", Page::default()).1, 1, "the chunks, joined in order, are the revision's content");
+
+    let e = fails(&mut c, Request::RecordRevision { node: "mod:a".into(), rev: None, content: chunks, stamp: false });
+    assert_eq!(e.code, ErrorCode::NotFound, "recording the content let go of its chunks");
+    assert!(e.hint.as_deref().unwrap_or_default().contains("put_chunk"), "{e:?}");
+    let e = fails(&mut c, Request::RecordRevision { node: "mod:a".into(), rev: None, content: Content::Chunks(vec!["ab".repeat(32)]), stamp: false });
+    assert_eq!(e.code, ErrorCode::NotFound, "a chunk never put");
 }
 
 #[test]
@@ -292,7 +318,8 @@ fn log_pages_read_where_the_first_did() {
     let now = head(&mut c);
     assert!(third.items[0].seq < now);
     let all = log(&mut c, Request::Log { tail: None, page: Page::default() });
-    assert_eq!(all.items.last().map(|e| e.seq), Some(now), "no tail and no limit is the whole log");
+    assert_eq!(all.total, now as usize, "no tail is the whole log");
+    assert_eq!(all.items.len(), all.total.min(taggart_daemon::paging::DEFAULT_LIMIT), "a page at a time");
 }
 
 #[test]
@@ -404,7 +431,7 @@ fn later_pages_read_where_the_first_did() {
     committed(&mut c, &text.join("\n"));
     let page = |cursor| Page { limit: Some(2), cursor };
     let (first, total, cursor) = about(&mut c, "x:a", page(None));
-    assert_eq!((first.len(), total), (2, 5));
+    assert_eq!((first.len(), total), (2, 3), "a keyed read counts what it has found, and one more");
     committed(&mut c, "x:a MUST IS T6");
     let (second, total, cursor) = about(&mut c, "x:a", page(cursor));
     assert_eq!((second.len(), total), (2, 5), "pinned to the first page's head");
@@ -414,21 +441,83 @@ fn later_pages_read_where_the_first_did() {
     seen.sort();
     seen.dedup();
     assert_eq!(seen.len(), 5);
-    assert_eq!(about(&mut c, "x:a", Page::default()).1, 6, "no limit is everything, now");
+    assert_eq!(about(&mut c, "x:a", Page::default()).1, 6, "a default page holds them all, now");
 
-    // A listing that cannot be read as of a point is stale once the store moves.
+    // A query's rows are kept for its later pages, so they read where the
+    // first did even after the store moves.
     let types = |cursor| Request::Query { pattern: "?t MUST IS Type".into(), stamp: false, page: Page { limit: Some(1), cursor } };
-    let cursor = match ok(&mut c, types(None)) {
-        Reply::Matches(p) => p.next_cursor.expect("the kernel declares more than one type"),
+    let (cursor, total) = match ok(&mut c, types(None)) {
+        Reply::Matches(p) => (p.next_cursor.expect("the kernel declares more than one type"), p.total),
         r => panic!("{r:?}"),
     };
-    committed(&mut c, "x:b MUST IS Thing");
-    let e = fails(&mut c, types(Some(cursor)));
+    committed(&mut c, "T7 MUST IS Type");
+    match ok(&mut c, types(Some(cursor.clone()))) {
+        Reply::Matches(p) => assert_eq!((p.items.len(), p.total), (1, total), "the kept rows, not the new head's"),
+        r => panic!("{r:?}"),
+    }
+
+    // Once its scan is gone, a cursor from before the store moved is stale.
+    let at = |c: &mut Local| match ok(c, Request::Head) {
+        Reply::Head { seq } => seq,
+        r => panic!("{r:?}"),
+    };
+    let gone = |as_of: u64| {
+        use base64::Engine as _;
+        let body = format!(r#"{{"op":"query","as_of":{as_of},"key":"1","served":1,"scan":"gone"}}"#);
+        format!("v2.{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(body))
+    };
+    let head = at(&mut c);
+    assert!(matches!(ok(&mut c, types(Some(gone(head)))), Reply::Matches(_)), "at the same head, the rows are found again");
+    let e = fails(&mut c, types(Some(gone(head - 1))));
     assert_eq!(e.code, ErrorCode::Stale);
     assert!(e.retryable);
 
     let e = fails(&mut c, types(Some("soon".into())));
     assert_eq!(e.code, ErrorCode::BadRequest);
+    let e = fails(&mut c, types(Some("1@4".into())));
+    assert!(e.hint.as_deref().is_some_and(|h| h.contains("first page")), "an old cursor says to start again: {e:?}");
+    let e = fails(&mut c, Request::Rules { page: Page { limit: None, cursor: Some(cursor) } });
+    assert!(e.message.contains("continues `query`"), "{e:?}");
+}
+
+#[test]
+fn a_page_is_bounded_and_a_taint_walk_goes_as_far_as_its_pages() {
+    let mut c = connect(Class::Operator);
+    let types: Vec<String> = (0..600).map(|i| format!("x:n{i:03} MUST IS Thing")).collect();
+    committed(&mut c, &types.join("\n"));
+    let find = |cursor| Request::Find { view: View::default(), subject: "x:n000".into(), relation: "IS".into(), object: "Thing".into(), page: Page { limit: None, cursor } };
+    assert!(matches!(ok(&mut c, find(None)), Reply::Claims(p) if p.items.len() == 1));
+    let rows = |c: &mut Local, page| match ok(c, Request::Query { pattern: "?x MUST IS Thing".into(), stamp: false, page }) {
+        Reply::Matches(p) => p,
+        r => panic!("{r:?}"),
+    };
+    let first = rows(&mut c, Page::default());
+    assert_eq!((first.items.len(), first.total), (500, 600), "500 by default");
+    let rest = rows(&mut c, Page { limit: Some(100_000), cursor: first.next_cursor });
+    assert_eq!((rest.items.len(), rest.next_cursor), (100, None));
+    let big = rows(&mut c, Page { limit: Some(100_000), cursor: None });
+    assert_eq!(big.items.len(), 600, "under the most a page may hold");
+
+    let taint = |c: &mut Local, cursor| match ok(c, Request::Taint { source: "user:owner".into(), page: Page { limit: Some(250), cursor } }) {
+        Reply::Claims(p) => p,
+        r => panic!("{r:?}"),
+    };
+    let mut seen = Vec::new();
+    let mut page = taint(&mut c, None);
+    loop {
+        seen.extend(page.items.iter().map(|r| r.id.clone()));
+        let Some(next) = page.next_cursor.clone() else { break };
+        assert!(!page.complete || page.total >= seen.len());
+        page = taint(&mut c, Some(next));
+    }
+    assert!(page.complete);
+    assert_eq!(page.total, seen.len());
+    let whole: Vec<ClaimId> = match ok(&mut c, Request::Taint { source: "user:owner".into(), page: Page { limit: Some(5_000), cursor: None } }) {
+        Reply::Claims(p) => p.items.into_iter().map(|r| r.id).collect(),
+        r => panic!("{r:?}"),
+    };
+    assert_eq!(seen, whole, "pages walk the closure in the order one page lists it");
+    assert!(seen.len() >= 600);
 }
 
 #[test]

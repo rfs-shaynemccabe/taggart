@@ -7,8 +7,12 @@
 
 mod convert;
 mod echo;
+pub mod paging;
+pub mod reader;
+mod router;
 pub mod server;
 pub mod service;
+mod writer;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -16,6 +20,8 @@ use std::time::Duration;
 
 use taggart_model::ClaimId;
 use taggart_wire::{decode_request, decode_response, encode_request, Request, Response, Transport};
+
+use crate::service::Activity;
 
 pub use service::{stamp, BootError, ConnState, Options, Service};
 
@@ -48,13 +54,18 @@ impl Transport for Local {
             Ok((id, request)) => self.service.handle(&mut self.conn, id, request),
             Err((id, e)) => Response::err(id, e),
         };
+        while self.service.ops_running() {
+            if self.service.ops_slice() == Activity::Waiting {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
         let line = serde_json::to_string(&response).map_err(|e| e.to_string())?;
         decode_response(&line)
     }
 }
 
 const USAGE: &str = "usage: taggartd --store FILE [--owner PRINCIPAL] [--no-genesis] [--root DIR] [--registry URL] [--embed] \
-     [--refresh-concurrency N] [--prebuilt] [--idle-timeout SECS]";
+     [--refresh-concurrency N] [--prebuilt] [--upgrade-kernel] [--idle-timeout SECS]";
 
 /// `taggartd`'s `main`: boots the store's service and serves it on the
 /// store's socket. Exits with [`taggart_wire::LOCKED_EXIT`] if another

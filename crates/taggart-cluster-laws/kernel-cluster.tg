@@ -68,11 +68,15 @@ top-k MUST IS Attribute
 ; An extractor, so it is closed-world for what it emits: a rebuild that no
 ; longer emits a claim retracts it. The model is bundled in the artifact, so
 ; a model change is a new fingerprint, and its first rebuild retracts the old
-; model's claims. It reads the same source tree as extractor:lsp.
+; model's claims. It reads the same source tree as extractor:lsp, and runs
+; on it after the extractors that report its files as modules: a module it
+; names exists only once they have, and if one fails, it does not run.
 extractor:cluster MUST IS Extractor
   HAS implementation: `file://target/sources/cluster-process@sha256:{{cluster-process}}`
   HAS deterministic: true
   HAS anchor: artifact
+  HAS input: `Tree`
+  HAS after: extractor:lsp, extractor:lsp-rust, extractor:lsp-csharp
   HAS model: "bge-small-en-v1.5"
   HAS top-k: 10
   EMITS SIMILAR-TO, IN, IS, cohesion

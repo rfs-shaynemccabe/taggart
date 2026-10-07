@@ -197,6 +197,119 @@ case other nodes are not this law's concern
     mod:a MUST IS Module
   expect pass
 
+case a curried recipe binds the first input of a two-input recipe
+  given
+    domain:billing MUST IS Domain
+    recipe/summarize-in-domain MUST IS Recipe
+    recipe/summarize-in-domain MUST HAS mode: derive
+    recipe/summarize-in-domain MUST HAS signature: `Domain, Module -> FileSummary`
+  node recipe/summarize-for-billing
+    recipe/summarize-for-billing MUST IS Recipe
+      HAS curries: recipe/summarize-in-domain
+      HAS binds: domain:billing
+  expect pass
+
+case a curried recipe binds a node of its base's first input type
+  given
+    mod:a MUST IS Module
+    recipe/summarize-in-domain MUST IS Recipe
+    recipe/summarize-in-domain MUST HAS mode: derive
+    recipe/summarize-in-domain MUST HAS signature: `Domain, Module -> FileSummary`
+  node recipe/x
+    recipe/x MUST IS Recipe
+      HAS curries: recipe/summarize-in-domain
+      HAS binds: mod:a
+  expect reject `which is not a Domain`
+
+case a curried recipe binds a node
+  given
+    recipe/summarize-in-domain MUST IS Recipe
+    recipe/summarize-in-domain MUST HAS mode: derive
+    recipe/summarize-in-domain MUST HAS signature: `Domain, Module -> FileSummary`
+  node recipe/x
+    recipe/x MUST IS Recipe
+      HAS curries: recipe/summarize-in-domain
+  expect reject `declares no`
+
+case currying a one-input recipe leaves nothing to derive from
+  given
+    domain:billing MUST IS Domain
+    recipe/name-domain MUST IS Recipe
+    recipe/name-domain MUST HAS mode: integrate
+    recipe/name-domain MUST HAS signature: `Module -> Domain`
+  node recipe/x
+    recipe/x MUST IS Recipe
+      HAS curries: recipe/name-domain
+      HAS binds: domain:billing
+  expect reject `takes one input`
+
+case a fold is not curried
+  given
+    domain:billing MUST IS Domain
+    recipe/domain MUST IS Recipe
+    recipe/domain MUST HAS mode: integrate
+    recipe/domain MUST HAS signature: `Domain, FileSummary -> Domain`
+  node recipe/x
+    recipe/x MUST IS Recipe
+      HAS curries: recipe/domain
+      HAS binds: domain:billing
+  expect reject `a fold`
+
+case a curried recipe is not curried again
+  given
+    domain:billing MUST IS Domain
+    recipe/summarize-in-domain MUST IS Recipe
+    recipe/summarize-in-domain MUST HAS mode: derive
+    recipe/summarize-in-domain MUST HAS signature: `Domain, Module -> FileSummary`
+    recipe/summarize-for-billing MUST IS Recipe
+    recipe/summarize-for-billing MUST HAS curries: recipe/summarize-in-domain
+    recipe/summarize-for-billing MUST HAS binds: domain:billing
+  node recipe/x
+    recipe/x MUST IS Recipe
+      HAS curries: recipe/summarize-for-billing
+      HAS binds: domain:billing
+  expect reject `itself curried`
+
+case a curried recipe widens nothing it takes from its base
+  given
+    domain:billing MUST IS Domain
+    recipe/summarize-in-domain MUST IS Recipe
+    recipe/summarize-in-domain MUST HAS mode: derive
+    recipe/summarize-in-domain MUST HAS signature: `Domain, Module -> FileSummary`
+  node recipe/x
+    recipe/x MUST IS Recipe
+      HAS curries: recipe/summarize-in-domain
+      HAS binds: domain:billing
+      HAS reads: `content, claims(REQUIRES)`
+      HAS input-cap: 64k tokens
+  expect reject `from recipe/summarize-in-domain, so it declares none`
+
+case a rule gives a curried recipe one input fewer
+  given
+    domain:billing MUST IS Domain
+    recipe/summarize-in-domain MUST IS Recipe
+    recipe/summarize-in-domain MUST HAS mode: derive
+    recipe/summarize-in-domain MUST HAS signature: `Domain, Module -> FileSummary`
+    recipe/summarize-for-billing MUST IS Recipe
+    recipe/summarize-for-billing MUST HAS curries: recipe/summarize-in-domain
+    recipe/summarize-for-billing MUST HAS binds: domain:billing
+  write system:principal
+    rule/billing MUST HAS rule: `?m IS Module => derive(recipe/summarize-for-billing, Billing[?m], ?m)`
+  expect pass
+
+case a rule gives a curried recipe the inputs it takes
+  given
+    domain:billing MUST IS Domain
+    recipe/summarize-in-domain MUST IS Recipe
+    recipe/summarize-in-domain MUST HAS mode: derive
+    recipe/summarize-in-domain MUST HAS signature: `Domain, Module -> FileSummary`
+    recipe/summarize-for-billing MUST IS Recipe
+    recipe/summarize-for-billing MUST HAS curries: recipe/summarize-in-domain
+    recipe/summarize-for-billing MUST HAS binds: domain:billing
+  write system:principal
+    rule/billing MUST HAS rule: `?m IS Module, ?d IS Domain => derive(recipe/summarize-for-billing, Billing[?m], ?d, ?m)`
+  expect reject `takes 1`
+
 case a rule calls a declared recipe
   given
     recipe/file-summary MUST IS Recipe

@@ -1,5 +1,5 @@
 > :install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
-installed dialect/code: 91 of 91 claims committed
+installed dialect/code: 96 of 96 claims committed
 > cap:x MUST IS Capability
 %1 committed cap:x MUST IS Capability [471ba444]
 > :install dialect/text sources/text.tg
@@ -49,6 +49,8 @@ supports:
     because cap:x MUST IS Capability
 verdicts:
   passed: law/genesis, law/acyclic, law/admits, law/exists, law/type-check, law/continuity-norms, law/delegation, law/normative-write, law/lineage, law/review
+written as:
+  extractor:text: sha256:{{claim-text-wasi}}
 admitted by:
   @ {{kernel-laws}}: law/acyclic, law/admits, law/claim-key, law/continuity-norms, law/delegation, law/existence, law/exists, law/genesis, law/lineage, law/normative-write, law/review, law/type-check, law/valid-time
 > :install dialect/text sources/text-tampered.tg

@@ -10,11 +10,15 @@ use crate::*;
 
 pub fn run<B: Backend>() {
     log_is_append_only_and_ordered::<B>();
+    log_reads_by_kind_and_proposal::<B>();
     log_allows_one_genesis::<B>();
     log_tracks_revision_ancestry::<B>();
     log_rejects_unknown_parents::<B>();
     log_tracks_branch_refs::<B>();
     facts_key_claims_and_index_them::<B>();
+    facts_find_claims_by_object_and_relation::<B>();
+    facts_find_claims_by_node_and_relation::<B>();
+    facts_page_by_key::<B>();
     facts_keep_a_belief_series::<B>();
     facts_link_support_both_ways::<B>();
     facts_find_claims_by_label::<B>();
@@ -22,6 +26,7 @@ pub fn run<B: Backend>() {
     projection_keeps_liveness_intervals::<B>();
     projection_follows_continuity::<B>();
     facts_and_projection_count_changes::<B>();
+    facts_count_changes_per_node::<B>();
     queue_leases_retries_and_completes::<B>();
     queue_keeps_cursors::<B>();
     blobs_are_content_addressed_and_pinned::<B>();
@@ -87,6 +92,28 @@ pub fn log_is_append_only_and_ordered<B: Backend>() {
     assert_eq!(s.log.get(3), None);
     assert_eq!(s.log.since(0), vec![(1, p), (2, v.clone())], "since(0) is the whole log in order");
     assert_eq!(s.log.since(1), vec![(2, v)], "since(n) excludes n");
+}
+
+pub fn log_reads_by_kind_and_proposal<B: Backend>() {
+    let mut s = B::open();
+    let (_, claim) = sample("a", "IS", "Module");
+    let p1 = LogRecord::Proposal { id: ProposalId(1), write: Write::new(claim.clone(), "tester") };
+    let r = revision("mod:a", "r1", &[]);
+    let p2 = LogRecord::Proposal { id: ProposalId(2), write: Write::new(claim, "tester") };
+    let v1 = LogRecord::Verdict { proposal: ProposalId(1), law: "law/x".into(), verdict: Verdict::Pass };
+    let c1 = LogRecord::Commit { proposal: ProposalId(1), claim: id("a"), laws: Vec::new(), effect: None };
+    for record in [&p1, &r, &p2, &v1, &c1] {
+        s.log.append(record.clone()).unwrap();
+    }
+    assert_eq!(s.log.of_kind(LogKind::Proposal), vec![(1, p1.clone()), (3, p2.clone())], "of_kind keeps one kind, in order");
+    assert_eq!(s.log.of_kind(LogKind::Revision), vec![(2, r)]);
+    assert_eq!(s.log.of_kind(LogKind::Laws), vec![]);
+    assert_eq!(s.log.between(1, 3), vec![(2, revision("mod:a", "r1", &[])), (3, p2.clone())], "between(a, b) is (a, b]");
+    assert_eq!(s.log.between(4, 99), vec![(5, c1.clone())]);
+    assert_eq!(s.log.between(3, 3), vec![]);
+    assert_eq!(s.log.for_proposal(ProposalId(1)), vec![(1, p1), (4, v1), (5, c1)], "a proposal's intake, verdicts and commit");
+    assert_eq!(s.log.for_proposal(ProposalId(2)), vec![(3, p2)]);
+    assert_eq!(s.log.for_proposal(ProposalId(9)), vec![]);
 }
 
 pub fn log_allows_one_genesis<B: Backend>() {
@@ -172,6 +199,116 @@ pub fn facts_key_claims_and_index_them<B: Backend>() {
     assert!(s.facts.upsert_claim(&id("3"), &k3, &c3, 10));
     assert_eq!(s.facts.with_subject("mod:a"), vec![id("1"), id("3")], "in first-seen order");
     assert!(s.facts.claim(&id("4")).is_none());
+}
+
+pub fn facts_find_claims_by_object_and_relation<B: Backend>() {
+    let mut s = B::open();
+    let mut claims = [
+        sample("mod:a", "REQUIRES", "cap:x"),
+        sample("mod:b", "PROVIDES", "cap:x"),
+        sample("cap:x", "REQUIRES", "cap:x"),
+        sample("mod:c", "REQUIRES", "cap:x"),
+        sample("mod:d", "REQUIRES", "cap:x"),
+    ];
+    claims[3].0.object = KeyObject::Value("cap:x".into());
+    for (n, (k, c)) in claims.iter().enumerate() {
+        s.facts.upsert_claim(&id(&(n + 1).to_string()), k, c, n as Seq + 1);
+    }
+    let (k1, c1) = &claims[0];
+    s.facts.upsert_claim(&id("1"), k1, c1, 9);
+    assert_eq!(
+        s.facts.with_object("cap:x", "REQUIRES"),
+        vec![id("1"), id("3"), id("5")],
+        "node objects on the relation, in first-seen order, including a subject's own; not values, not updates"
+    );
+    assert_eq!(s.facts.with_object("cap:x", "PROVIDES"), vec![id("2")]);
+    assert!(s.facts.with_object("mod:a", "REQUIRES").is_empty(), "subjects are not objects");
+    assert!(s.facts.with_object("cap:y", "REQUIRES").is_empty());
+}
+
+pub fn facts_find_claims_by_node_and_relation<B: Backend>() {
+    let mut s = B::open();
+    let mut claims = [
+        sample("mod:a", "REQUIRES", "cap:x"),
+        sample("mod:a", "PROVIDES", "cap:y"),
+        sample("mod:b", "REQUIRES", "mod:a"),
+        sample("mod:a", "REQUIRES", "mod:a"),
+        sample("mod:c", "REQUIRES", "mod:a"),
+        sample("mod:a", "REQUIRES", "cap:z"),
+    ];
+    claims[4].0.object = KeyObject::Value("mod:a".into());
+    for (n, (k, c)) in claims.iter().enumerate() {
+        s.facts.upsert_claim(&id(&(n + 1).to_string()), k, c, n as Seq + 1);
+    }
+    let (k1, c1) = &claims[0];
+    s.facts.upsert_claim(&id("1"), k1, c1, 9);
+    assert_eq!(s.facts.with_subject_relation("mod:a", "REQUIRES"), vec![id("1"), id("4"), id("6")], "subjects on the relation, in first-seen order; not updates");
+    assert_eq!(s.facts.with_subject_relation("mod:a", "PROVIDES"), vec![id("2")]);
+    assert!(s.facts.with_subject_relation("cap:x", "REQUIRES").is_empty(), "objects are not subjects");
+    assert_eq!(
+        s.facts.about_relation("mod:a", "REQUIRES"),
+        vec![id("1"), id("3"), id("4"), id("6")],
+        "as subject or node object, once each, in first-seen order; not values"
+    );
+    assert_eq!(s.facts.about_relation("cap:y", "PROVIDES"), vec![id("2")]);
+    assert!(s.facts.about_relation("mod:a", "IMPLEMENTS").is_empty());
+    let (k7, c7) = sample("mod:d", "REQUIRES", "mod:a");
+    s.facts.upsert_claim(&id("7"), &k7, &c7, 10);
+    assert_eq!(s.facts.about_relation("mod:a", "REQUIRES").last(), Some(&id("7")), "a new claim joins a lookup already made");
+    assert_eq!(s.facts.with_subject_relation("mod:d", "REQUIRES"), vec![id("7")]);
+    assert_eq!(s.facts.with_triple("mod:a", "REQUIRES", "cap:x"), vec![id("1")], "not updates");
+    assert_eq!(s.facts.with_triple("mod:a", "REQUIRES", "mod:a"), vec![id("4")], "a subject's own");
+    assert!(s.facts.with_triple("mod:c", "REQUIRES", "mod:a").is_empty(), "not values");
+    assert!(s.facts.with_triple("cap:x", "REQUIRES", "mod:a").is_empty());
+    let mut k8 = k7.clone();
+    k8.modality = Modality::Must;
+    s.facts.upsert_claim(&id("8"), &k8, &c7, 11);
+    assert_eq!(s.facts.with_triple("mod:d", "REQUIRES", "mod:a"), vec![id("7"), id("8")], "at any modality, in first-seen order");
+}
+
+/// Walks `page` two at a time; the claims, and their keys rising.
+fn walk(page: impl Fn(Option<u64>, usize) -> Vec<(u64, ClaimId)>) -> Vec<ClaimId> {
+    let (mut out, mut after) = (Vec::new(), None);
+    loop {
+        let got = page(after, 2);
+        for (k, id) in &got {
+            assert!(after.is_none_or(|a| *k > a), "keys rise from page to page");
+            after = Some(*k);
+            out.push(id.clone());
+        }
+        if got.len() < 2 {
+            return out;
+        }
+    }
+}
+
+pub fn facts_page_by_key<B: Backend>() {
+    let mut s = B::open();
+    let claims = [
+        sample("mod:a", "REQUIRES", "cap:x"),
+        sample("mod:a", "PROVIDES", "cap:y"),
+        sample("mod:b", "REQUIRES", "mod:a"),
+        sample("mod:a", "REQUIRES", "mod:a"),
+        sample("mod:c", "PROVIDES", "cap:x"),
+        sample("mod:a", "REQUIRES", "cap:z"),
+        sample("mod:a", "REQUIRES", "cap:w"),
+    ];
+    for (n, (k, c)) in claims.iter().enumerate() {
+        s.facts.upsert_claim(&id(&(n + 1).to_string()), k, c, n as Seq + 1);
+    }
+    assert_eq!(walk(|a, l| s.facts.about_after("mod:a", a, l)), s.facts.about("mod:a"), "pages of about, in its order");
+    assert_eq!(walk(|a, l| s.facts.with_subject_relation_after("mod:a", "REQUIRES", a, l)), s.facts.with_subject_relation("mod:a", "REQUIRES"));
+    assert_eq!(walk(|a, l| s.facts.with_relation_after("PROVIDES", a, l)), s.facts.with_relation("PROVIDES"));
+    assert!(s.facts.about_after("mod:z", None, 5).is_empty());
+
+    let first = s.facts.with_subject_relation_after("mod:a", "REQUIRES", None, 2);
+    let last = first.last().unwrap().0;
+    let (k1, c1) = &claims[0];
+    s.facts.upsert_claim(&id("1"), k1, c1, 20);
+    let (k8, c8) = sample("mod:a", "REQUIRES", "cap:v");
+    s.facts.upsert_claim(&id("8"), &k8, &c8, 21);
+    let rest: Vec<ClaimId> = s.facts.with_subject_relation_after("mod:a", "REQUIRES", Some(last), 10).into_iter().map(|(_, id)| id).collect();
+    assert_eq!(rest, vec![id("6"), id("7"), id("8")], "a later page starts where the last ended: an update keeps its key, a new claim comes last");
 }
 
 pub fn facts_keep_a_belief_series<B: Backend>() {
@@ -292,6 +429,25 @@ pub fn facts_and_projection_count_changes<B: Backend>() {
     assert_ne!(closed, opened, "closing changes it");
     s.projection.set_continuity(&id("1"), &id("2"));
     assert_ne!(s.projection.generation(), closed, "continuity changes it");
+}
+
+pub fn facts_count_changes_per_node<B: Backend>() {
+    let mut s = B::open();
+    assert_eq!(s.facts.node_generation("mod:a"), 0, "a node nothing has touched");
+    let (k, c) = sample("mod:a", "REQUIRES", "cap:x");
+    s.facts.upsert_claim(&id("1"), &k, &c, 1);
+    let (a, x) = (s.facts.node_generation("mod:a"), s.facts.node_generation("cap:x"));
+    assert!(a != 0 && x != 0, "a new claim changes its subject's and its object's generation");
+    assert_eq!(s.facts.node_generation("REQUIRES"), 0, "but not its relation's");
+    let (k2, c2) = sample("mod:b", "REQUIRES", "cap:y");
+    s.facts.upsert_claim(&id("2"), &k2, &c2, 2);
+    assert_eq!((s.facts.node_generation("mod:a"), s.facts.node_generation("cap:x")), (a, x), "another node's claim changes neither");
+    let _ = (s.facts.claim(&id("1")), s.facts.with_subject("mod:a"), s.facts.about("cap:x"));
+    assert_eq!(s.facts.node_generation("mod:a"), a, "reads change nothing");
+    let mut updated = c.clone();
+    updated.confidence = Some(500);
+    s.facts.upsert_claim(&id("1"), &k, &updated, 3);
+    assert!(s.facts.node_generation("mod:a") != a && s.facts.node_generation("cap:x") != x, "an update in place changes both");
 }
 
 pub fn queue_leases_retries_and_completes<B: Backend>() {

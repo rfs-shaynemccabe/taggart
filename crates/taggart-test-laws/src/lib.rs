@@ -1,6 +1,7 @@
 //! `@taggart/test-laws`: laws that exercise the host and the engine's failure paths.
 
 use std::hint::black_box;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use taggart_law_sdk::{query, unknown, Failure, Laws};
 use taggart_model::io::{AdmitInput, KeyInput, KeyOutput, ParseInput, ParseOutput};
@@ -77,6 +78,12 @@ impl Laws for TestLaws {
                 Ok(Verdict::Pass)
             }
             "law/test-reject" => Ok(Verdict::reject("law/test-reject rejects everything")),
+            // Counts its calls in a global and reports the count: every call
+            // must see a fresh instance, so it always reports 1.
+            "law/test-stateful" => {
+                static CALLS: AtomicU64 = AtomicU64::new(0);
+                Ok(Verdict::reject(format!("call {}", CALLS.fetch_add(1, Ordering::Relaxed) + 1)))
+            }
             "law/test-spin" => {
                 let mut n: u64 = black_box(1);
                 loop {

@@ -1,4 +1,4 @@
-//! `taggart-inference`: serves `producer:inference` over `taggart-source/1`
+//! `taggart-inference`: serves `producer:inference` over `taggart-source/2`
 //! on stdin and stdout. It refreshes what became stale and ignores
 //! deliveries.
 

@@ -3,7 +3,8 @@
 //!
 //! - `grammar/signature` parses a recipe signature into claims about it.
 //! - `law/recipe-contract` refuses a recipe whose contract cannot bound its
-//!   refreshes, and a rule that calls a recipe nobody declared.
+//!   refreshes, a curried recipe that widens what it curries, and a rule
+//!   that calls a recipe nobody declared.
 //! - `law/freshness` says whether a derived node is fresh at its basis, and
 //!   whether a contract is offered.
 //! - `law/refresh` admits a refresh only at the advertised basis, with an
@@ -80,8 +81,61 @@ fn count(claims: &[Claim], name: &str, min: u32) -> Result<Option<u32>, String> 
     }
 }
 
+/// What a curried recipe takes from the recipe it curries, and so may not
+/// declare: each would widen its scope or change its contract.
+const INHERITED: [&str; 7] = ["mode", "spec", "signature", "output", "reads", "input-cap", "prompt"];
+
+/// Everything wrong with a curried recipe: it binds one node, of the first
+/// input type of a declared, uncurried two-input recipe that is not a fold,
+/// and declares nothing it takes from it.
+fn curried_problems(node: &str, base: &str, claims: &[Claim]) -> Vec<String> {
+    let mut why = Vec::new();
+    for attr in INHERITED.iter().filter(|a| one(claims, a).is_some()) {
+        why.push(format!("a curried recipe takes its `{attr}` from {base}, so it declares none"));
+    }
+    if !query::types(base).iter().any(|t| t == RECIPE) {
+        why.push(format!("it curries {base}, which is not a declared Recipe"));
+    } else if !query::attr(base, "curries").is_empty() {
+        why.push(format!("it curries {base}, which is itself curried"));
+    } else {
+        match query::attr(base, "signature").first().map(|s| g::parse_signature(s)) {
+            Some(Ok(sig)) if sig.is_fold() => why.push(format!("it curries {base}, a fold, whose accumulator is not an input to bind")),
+            Some(Ok(sig)) if sig.inputs.len() < 2 => {
+                why.push(format!("it curries {base}, which takes one input, so binding it leaves nothing to derive from"))
+            }
+            Some(Ok(sig)) => {
+                for b in values(claims, "binds").iter().take(1) {
+                    let first = &sig.inputs[0];
+                    if !query::types(b).iter().any(|t| is_type(t, first)) {
+                        why.push(format!("it binds {b}, which is not a {first}, {base}'s first input"));
+                    }
+                }
+            }
+            _ => why.push(format!("it curries {base}, which has no signature")),
+        }
+    }
+    if values(claims, "binds").is_empty() {
+        why.push(format!("it curries {base} and declares no `HAS binds:` node"));
+    }
+    why.into_iter().map(|w| format!("recipe {node}: {w}")).collect()
+}
+
+/// A recipe's modes and how many inputs a rule gives it, through the
+/// recipe it curries if it curries one.
+fn call_shape(recipe: &str) -> (Vec<String>, Option<usize>) {
+    let (of, bound) = match query::attr(recipe, "curries").into_iter().next() {
+        Some(base) => (base, 1),
+        None => (recipe.to_string(), 0),
+    };
+    let arity = query::attr(&of, "signature").first().and_then(|s| g::parse_signature(s).ok()).map(|s| s.call_arity().saturating_sub(bound));
+    (query::attr(&of, "mode"), arity)
+}
+
 /// Everything wrong with a recipe's contract.
 fn recipe_problems(node: &str, claims: &[Claim]) -> Vec<String> {
+    if let Some(base) = one(claims, "curries") {
+        return curried_problems(node, &base, claims);
+    }
     let mut why = Vec::new();
     let mode = one(claims, "mode");
     let mode = match mode.as_deref() {
@@ -219,11 +273,10 @@ fn rule_problems(label: &str, heads: &[Head]) -> Vec<String> {
             why.push(format!("{label} calls {recipe}, which is not a declared Recipe"));
             continue;
         }
-        let mode = query::attr(&recipe, "mode");
+        let (mode, arity) = call_shape(&recipe);
         if !mode.iter().any(|m| m == name) {
             why.push(format!("{label} calls {name}({recipe}, …), but {recipe} is a {} recipe", mode.join(", ")));
         }
-        let arity = query::attr(&recipe, "signature").first().and_then(|s| g::parse_signature(s).ok()).map(|s| s.call_arity());
         let given = args.len().saturating_sub(2);
         if args.len() < 3 {
             why.push(format!("{label}: {name}({recipe}, OUT, INPUT…) names its output node and inputs"));

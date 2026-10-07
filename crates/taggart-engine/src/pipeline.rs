@@ -8,12 +8,13 @@ use taggart_model::io::{
 };
 use taggart_model::{codec, Claim, ClaimId, Modality, Term, Verdict, Write, FULL_CONFIDENCE, STORE_SCOPE, SYSTEM_PRINCIPAL};
 use taggart_ports::{
-    Assertion, Backend, BlobPort, Edge, Effect, FactPort, LawUse, LogPort, LogRecord, ProjectionPort, ProposalId,
+    Assertion, Backend, BlobPort, Edge, Effect, FactPort, LawArtifact, LawUse, LogPort, LogRecord, ProjectionPort, ProposalId,
     QueuePort, Seq, SupportKind,
 };
 
 use taggart_host::{entry, Entry};
 
+use crate::extract::ExtractHost;
 use crate::require::Requirement;
 use crate::schema::{self, BootView, ClaimView, LawDef, Matcher};
 use crate::{Blocked, Engine, EngineError, Held, LoadedLaw};
@@ -399,7 +400,7 @@ impl<B: Backend> Engine<B> {
         let mut seen = BTreeSet::new();
         let shapes = types
             .iter()
-            .flat_map(|t| view.about(t).into_iter().map(move |(id, c)| (t, id, c)))
+            .flat_map(|t| view.about_relation(t, "EXPECTS").into_iter().map(move |(id, c)| (t, id, c)))
             .filter(|(_, _, c)| !c.via_has && !c.negated && c.relation == "EXPECTS" && matches!(c.modality, Modality::Must | Modality::Should))
             .filter_map(|(t, id, c)| {
                 let claim = id.or_else(|| self.key(&c).ok().map(|k| k.id))?;
@@ -676,7 +677,7 @@ impl<B: Backend> Engine<B> {
 
     /// The laws that admitted a write: those that judged its proposal since
     /// `start`, the key law, and the commit laws, with their artifacts.
-    fn admitting_laws(&self, proposal: ProposalId, start: Seq) -> Vec<LawUse> {
+    fn admitting_laws(&self, proposal: ProposalId, start: Seq) -> Vec<LawArtifact> {
         let mut labels: BTreeSet<String> = self
             .stores
             .log
@@ -692,13 +693,10 @@ impl<B: Backend> Engine<B> {
                 labels.insert(law.def.label.clone());
             }
         }
-        labels
-            .into_iter()
-            .filter_map(|law| {
-                let fingerprint = self.laws.get(&law)?.def.pin.as_ref().ok()?.fingerprint.clone();
-                Some(LawUse { law, fingerprint })
-            })
-            .collect()
+        LawArtifact::group(labels.into_iter().filter_map(|law| {
+            let fingerprint = self.laws.get(&law)?.def.pin.as_ref().ok()?.fingerprint.clone();
+            Some(LawUse { law, fingerprint })
+        }))
     }
 
     fn commit(&mut self, proposal: ProposalId, write: &Write, key: &KeyOutput, capped: bool, start: Seq) -> Result<(), String> {
@@ -772,7 +770,7 @@ impl<B: Backend> Engine<B> {
         }
         let effect = Effect {
             key: key.key.clone(),
-            stored: (!write.retract).then(|| write.claim.clone()),
+            stores: !write.retract,
             assertion,
             superseded,
             removed,
@@ -821,8 +819,8 @@ impl<B: Backend> Engine<B> {
     /// Applies what a commit did to the fact store, then brings liveness in
     /// line: at commit, and again, from the record alone, on replay.
     pub(crate) fn apply_effect(&mut self, id: &ClaimId, seq: Seq, effect: &Effect) -> Result<(), taggart_ports::PortError> {
-        if let Some(claim) = &effect.stored {
-            self.stores.facts.upsert_claim(id, &effect.key, claim, seq);
+        if effect.stores {
+            self.stores.facts.upsert_claim(id, &effect.key, &effect.assertion.claim, seq);
         }
         self.stores.facts.assert(id, effect.assertion.clone())?;
         for (o, a) in &effect.superseded {
@@ -865,7 +863,7 @@ impl<B: Backend> Engine<B> {
         let old: Vec<ClaimId> = self
             .stores
             .facts
-            .about(&key.key.subject)
+            .with_subject_relation(&key.key.subject, &key.key.relation)
             .into_iter()
             .filter(|o| o != &key.id)
             .filter(|o| {
@@ -898,6 +896,12 @@ impl<B: Backend> Engine<B> {
         if self.depth > 0 || self.settling {
             return;
         }
+        self.settle_unsynced();
+        self.sync();
+    }
+
+    /// Settles as [`Engine::settle`] does, without syncing.
+    pub(crate) fn settle_unsynced(&mut self) {
         self.settling = true;
         loop {
             if self.activation_pending {
@@ -911,6 +915,10 @@ impl<B: Backend> Engine<B> {
             }
             if let Some(rule) = self.reeval.pop_first() {
                 self.full_eval(&rule);
+                continue;
+            }
+            if !self.unless_delta.is_empty() {
+                self.unless_pass();
                 continue;
             }
             if !self.changed.is_empty() || !self.touched.is_empty() {
@@ -928,15 +936,36 @@ impl<B: Backend> Engine<B> {
             break;
         }
         self.settling = false;
-        self.sync();
     }
 
     /// Retries unresolved laws whose backoff has passed. A law that resolves is
     /// logged as released, and the proposals it blocked re-enter in intake order.
     /// Then the writes `law/review` holds re-enter in rank order: a refilled
     /// budget or new evidence releases them. Last, attached producers get
-    /// what is due to them on `react`.
+    /// what is due to them on `react`. Queued extractions stay queued for a
+    /// host that runs extractors ([`Engine::run_jobs_with`]).
     pub fn run_jobs(&mut self) -> Vec<SubmitOutcome> {
+        self.run_jobs_in(None)
+    }
+
+    /// [`Engine::run_jobs`], and after the law retries, the extractions
+    /// queued on new revisions, each run through `extract`.
+    pub fn run_jobs_with(&mut self, extract: &mut ExtractHost<'_, B>) -> Vec<SubmitOutcome> {
+        self.run_jobs_in(Some(extract))
+    }
+
+    fn run_jobs_in(&mut self, extract: Option<&mut ExtractHost<'_, B>>) -> Vec<SubmitOutcome> {
+        let mut out = self.retry_laws();
+        if let Some(extract) = extract {
+            out.extend(self.drain_extractions(extract));
+            self.settle();
+        }
+        out.extend(self.finish_jobs());
+        out
+    }
+
+    /// The first part of [`Engine::run_jobs`]: the law retries.
+    pub fn retry_laws(&mut self) -> Vec<SubmitOutcome> {
         let mut out = Vec::new();
         while let Some(job) = self.stores.queue.lease(Some("law-retry"), self.now) {
             let label = String::from_utf8_lossy(&job.payload).into_owned();
@@ -981,7 +1010,14 @@ impl<B: Backend> Engine<B> {
             self.depth -= 1;
         }
         self.settle();
-        out.extend(self.release_reviews());
+        out
+    }
+
+    /// The last part of [`Engine::run_jobs`]: held writes re-enter, then
+    /// producers get what is due to them.
+    pub fn finish_jobs(&mut self) -> Vec<SubmitOutcome> {
+        self.settle();
+        let mut out = self.release_reviews();
         self.settle();
         out.extend(self.deliver_reactions());
         out

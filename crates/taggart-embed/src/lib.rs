@@ -34,6 +34,17 @@ pub fn pinned() -> Vec<Pinned> {
     parse_lock(LOCK)
 }
 
+/// One hash for the pinned model: of its files' hashes, in lock order. A
+/// vector cached under it is the one the model gives.
+pub fn model_sha() -> String {
+    let mut h = Sha256::new();
+    for p in pinned() {
+        h.update(p.sha256.as_bytes());
+        h.update(b"\n");
+    }
+    hex::encode(h.finalize())
+}
+
 /// A lock's files: one `name sha256 url` per line, `#` comments.
 pub fn parse_lock(text: &str) -> Vec<Pinned> {
     text.lines()

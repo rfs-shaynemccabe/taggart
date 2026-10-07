@@ -10,7 +10,7 @@
 //! and a norm on a scope reaches its parts. A positive norm inherits on the
 //! subject only; a negative one on both ends.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeSet, HashSet, VecDeque};
 
 use taggart_model::io::{Cell, ConfrontInput, ConfrontOutput, Side};
 use taggart_model::{Claim, ClaimId, Derivation, KeyObject, Modality, Term, Write};
@@ -92,9 +92,15 @@ impl<B: Backend> Engine<B> {
 
     fn walk(&self, node: &str, up: bool) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::from([node.to_string()]);
         let mut frontier = VecDeque::from([node.to_string()]);
         while let Some(n) = frontier.pop_front() {
-            for id in self.stores.facts.about(&n) {
+            let ids: Vec<ClaimId> = if up {
+                HIERARCHY.iter().flat_map(|r| self.stores.facts.with_subject_relation(&n, r)).collect()
+            } else {
+                HIERARCHY.iter().flat_map(|r| self.stores.facts.with_object(&n, r)).collect()
+            };
+            for id in ids {
                 let Some(s) = self.usable(&id) else { continue };
                 let established = matches!(s.key.modality, Modality::Observed | Modality::Must);
                 let KeyObject::Node(o) = &s.key.object else { continue };
@@ -106,7 +112,7 @@ impl<B: Backend> Engine<B> {
                     false if *o == n => s.key.subject.clone(),
                     _ => continue,
                 };
-                if next != node && !out.contains(&next) {
+                if seen.insert(next.clone()) {
                     out.push(next.clone());
                     frontier.push_back(next);
                 }
@@ -130,10 +136,12 @@ impl<B: Backend> Engine<B> {
 
     /// Visible norms on `relation` about `node`, with their objects.
     fn norms_about(&self, node: &str, relation: &str) -> Vec<(ClaimId, StoredClaim, String)> {
-        self.stores
-            .facts
-            .about(node)
-            .into_iter()
+        self.norms_among(self.stores.facts.with_subject_relation(node, relation), node, relation)
+    }
+
+    /// The visible norms on `relation` about `node` among `ids`, with their objects.
+    fn norms_among(&self, ids: Vec<ClaimId>, node: &str, relation: &str) -> Vec<(ClaimId, StoredClaim, String)> {
+        ids.into_iter()
             .filter_map(|id| {
                 let s = self.stores.facts.claim(&id)?;
                 let KeyObject::Node(o) = s.key.object.clone() else { return None };
@@ -159,7 +167,15 @@ impl<B: Backend> Engine<B> {
         let objects: Vec<String> = std::iter::once(t.object.clone()).chain(self.above(&t.object)).collect();
         let mut out = Vec::new();
         for a in std::iter::once(t.subject.clone()).chain(self.above(&t.subject)) {
-            for (id, s, o) in self.norms_about(&a, &t.relation) {
+            // Of the subject's own norms only those about what its object is under reach it,
+            // so they are found by triple: a busy subject has many claims on the relation.
+            let norms = if a == t.subject {
+                let ids = objects[1..].iter().flat_map(|o| self.stores.facts.with_triple(&a, &t.relation, o)).collect();
+                self.norms_among(ids, &a, &t.relation)
+            } else {
+                self.norms_about(&a, &t.relation)
+            };
+            for (id, s, o) in norms {
                 let on_triple = a == t.subject && o == t.object;
                 let reaches = if s.key.modality.is_negative() { objects.contains(&o) } else { a != t.subject && o == t.object };
                 if reaches && !on_triple {
@@ -176,7 +192,7 @@ impl<B: Backend> Engine<B> {
     pub(crate) fn norm_triples(&self, node: &str) -> Vec<Triple> {
         let mut out = Vec::new();
         for a in self.above(node) {
-            let ids = self.stores.facts.about(&a);
+            let ids = self.stores.facts.with_subject(&a);
             let relations: BTreeSet<String> =
                 ids.iter().filter_map(|id| self.stores.facts.claim(id)).map(|s| s.key.relation).collect();
             for relation in relations.into_iter().filter(|r| self.inherits(r)) {
@@ -201,7 +217,7 @@ impl<B: Backend> Engine<B> {
             for y in std::iter::once(t.subject.clone()).chain(self.below(&t.subject)) {
                 out.extend(self.norm_triples(&y));
                 out.extend(self.triples_about(&y, None));
-                out.extend(self.confronts.keys().filter(|k| k.subject == y).cloned());
+                out.extend(self.confronts_about(&y));
             }
         } else if s.key.modality.is_normative() && self.inherits(&t.relation) {
             let negative = s.key.modality.is_negative();
@@ -209,10 +225,11 @@ impl<B: Backend> Engine<B> {
             if negative {
                 subjects.push(t.subject.clone());
             }
-            let objects: Vec<String> = std::iter::once(t.object.clone()).chain(self.below(&t.object)).collect();
+            let objects: HashSet<String> = std::iter::once(t.object.clone()).chain(self.below(&t.object)).collect();
+            let under: HashSet<&String> = subjects.iter().collect();
             let fits = |x: &Triple| {
                 x.relation == t.relation
-                    && subjects.contains(&x.subject)
+                    && under.contains(&x.subject)
                     && if negative { objects.contains(&x.object) } else { x.object == t.object }
             };
             if !negative {
@@ -224,6 +241,12 @@ impl<B: Backend> Engine<B> {
         out
     }
 
+    /// Triples with outcomes whose subject is `node`.
+    fn confronts_about(&self, node: &str) -> Vec<Triple> {
+        let from = Triple { subject: node.to_string(), relation: String::new(), object: String::new() };
+        self.confronts.range(from..).map(|(t, _)| t).take_while(|t| t.subject == node).cloned().collect()
+    }
+
     /// Live, non-suggested claims on a triple, then the norms it inherits,
     /// plus an observed absence if one applies. The second value holds the
     /// inherited norms' ids.
@@ -231,7 +254,7 @@ impl<B: Backend> Engine<B> {
         let mut sides: Vec<Side> = self
             .stores
             .facts
-            .about(&t.subject)
+            .with_triple(&t.subject, &t.relation, &t.object)
             .into_iter()
             .filter_map(|id| {
                 let s = self.stores.facts.claim(&id)?;

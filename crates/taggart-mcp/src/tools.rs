@@ -5,8 +5,10 @@
 //! the protocol's own refusals and hints. `stamp` is in no schema and is
 //! refused: an agent's shim does not stamp (README section 10.2).
 
+use std::collections::BTreeMap;
+
 use serde_json::{json, Map, Value};
-use taggart_wire::{decode_request, Class, Error, ErrorCode, Request, Response};
+use taggart_wire::{decode_request, Class, Error, ErrorCode, Outcome, Reply, Report, Request, Response, Status};
 
 pub struct Tool {
     pub name: &'static str,
@@ -33,7 +35,7 @@ impl Tool {
             "annotations": {
                 "readOnlyHint": self.class == Class::Read,
                 "destructiveHint": self.name == "retract",
-                "idempotentHint": self.class == Class::Read,
+                "idempotentHint": self.class == Class::Read || self.name == "extract",
                 "openWorldHint": false,
             },
         })
@@ -82,10 +84,10 @@ fn view() -> Value {
 fn page() -> Value {
     json!({
         "type": "object",
-        "description": "How much to return; everything when left out. A result is {items, total, next_cursor}.",
+        "description": "How much to return: 500 items when left out, at most 5000. A result is {items, total, next_cursor}, and `complete: false` when total counts only what has been found so far.",
         "properties": {
             "limit": { "type": "integer", "minimum": 1 },
-            "cursor": { "type": "string", "description": "The next_cursor of the page before" },
+            "cursor": { "type": "string", "description": "The next_cursor of the page before, unchanged" },
         },
         "additionalProperties": false,
     })
@@ -128,8 +130,12 @@ fn claim_input() -> Value {
 
 fn content() -> Value {
     json!({
-        "description": "Bytes: {text} for text, {base64} for anything else",
-        "oneOf": [one_key("text", json!({ "type": "string" })), one_key("base64", json!({ "type": "string" }))],
+        "description": "Bytes: {text} for text, {base64} for anything else, or {chunks} for more than one call carries: the sha256s `put_chunk` gave, in order",
+        "oneOf": [
+            one_key("text", json!({ "type": "string" })),
+            one_key("base64", json!({ "type": "string" })),
+            one_key("chunks", json!({ "type": "array", "items": { "type": "string" } })),
+        ],
     })
 }
 
@@ -148,7 +154,7 @@ pub fn all() -> Vec<Tool> {
         Tool {
             name: "find",
             class: Read,
-            description: "Claims with an exact subject, relation and object, each with its belief and projection. Each position is exact: a node, a relation the dialect declares, or a literal's text.",
+            description: "Claims with an exact subject, relation and object, each with its belief and projection, including `#suggested` claims, whose tags say so. Each position is exact: a node, a relation the dialect declares, or a literal's text.",
             params: || {
                 vec![
                     ("view", view(), false),
@@ -228,6 +234,12 @@ pub fn all() -> Vec<Tool> {
             class: Read,
             description: "What law/closure flagged in the root kernel at bootstrap: terms declared but never read, and terms read but never declared.",
             params: || vec![("page", page(), false)],
+        },
+        Tool {
+            name: "taint",
+            class: Read,
+            description: "The blast radius of a suspect source: the live claims it asserts, and everything that rests on them. Name the source, or `source@sha256:<fingerprint>` (a prefix will do) for only what one artifact of it wrote, as `why` shows it.",
+            params: || vec![("source", string("A source, or source@sha256:<fingerprint>"), true), ("page", page(), false)],
         },
         Tool {
             name: "degraded",
@@ -344,6 +356,12 @@ pub fn all() -> Vec<Tool> {
             },
         },
         Tool {
+            name: "put_chunk",
+            class: Write,
+            description: "Holds part of a large content on this connection and returns its sha256; name the parts, in order, as {chunks} content in `record_revision` or `refresh`, which then lets go of them. Safe to send again.",
+            params: || vec![("content", content(), true)],
+        },
+        Tool {
             name: "record_revision",
             class: Write,
             description: "Records a revision of a node with its content; without `rev`, the next rN after the node's last.",
@@ -352,7 +370,7 @@ pub fn all() -> Vec<Tool> {
         Tool {
             name: "extract",
             class: Write,
-            description: "Runs an extractor over a node's head revision, as the artifact it pins, and commits what it finds; what it no longer finds is retracted.",
+            description: "Runs an extractor over a node's head revision, as the artifact it pins, and commits what it finds; what it no longer finds is retracted once the run finishes. Safe to send again. It is an operation: this tool waits for it a while, then answers `started` with the operation to `wait` on, `pause`, `resume` or `cancel`; sending it again while it runs answers the same operation. Returns a summary: counts by status and by committed relation, and in full only the outcomes that did not commit as written and the retractions (up to 50 of each). Read the committed claims with `about` or `query`.",
             params: || vec![("extractor", node("An extractor, such as extractor:lsp"), true), ("node", node("A node with a revision"), true)],
         },
         Tool {
@@ -361,13 +379,78 @@ pub fn all() -> Vec<Tool> {
             description: "Settles a scope now, for a session.",
             params: || vec![("session", string("A session"), true), ("scope", string("A scope"), true)],
         },
-        Tool { name: "run_jobs", class: Govern, description: "Runs the store's queued jobs now.", params: Vec::new },
+        Tool {
+            name: "run_jobs",
+            class: Govern,
+            description: "Runs the store's queued jobs now: law retries, queued extractions, held writes and deliveries. It is an operation; like `extract`, this tool waits for it a while, then answers `started` with the operation to `wait` on.",
+            params: Vec::new,
+        },
+        Tool {
+            name: "operations",
+            class: Read,
+            description: "The store's operations (extract, run_jobs, retain, replay), newest first: running, paused, and those that finished lately, with their progress and answers.",
+            params: || vec![("page", page(), false)],
+        },
+        Tool {
+            name: "operation",
+            class: Read,
+            description: "One operation: its status, progress, the notes it raised, and once it finished its answer or why it failed.",
+            params: || vec![("id", op_id(), true)],
+        },
+        Tool {
+            name: "pause",
+            class: Write,
+            description: "Pauses an operation you started. An extraction paused long enough is stopped, and `resume` continues it from its last committed batch.",
+            params: || vec![("id", op_id(), true)],
+        },
+        Tool { name: "resume", class: Write, description: "Resumes a paused operation you started.", params: || vec![("id", op_id(), true)] },
+        Tool {
+            name: "cancel",
+            class: Write,
+            description: "Cancels an operation you started. What its committed batches wrote stays; nothing it would have retracted is.",
+            params: || vec![("id", op_id(), true)],
+        },
     ]
 }
 
-/// The tools a session at `tier` lists.
+fn op_id() -> Value {
+    json!({ "type": "integer", "minimum": 1, "description": "An operation's id, from `started` or `operations`" })
+}
+
+/// The tool that waits on an operation. The shim answers it by polling
+/// `operation`, so it is not in [`all`].
+pub fn wait() -> Tool {
+    Tool {
+        name: "wait",
+        class: Class::Read,
+        description: "Waits for an operation to finish, up to `timeout_ms` (25000 when left out), sending progress notifications when the call asks for them. Answers the operation's answer once it finished, or `operation` with its progress when it is still running.",
+        params: || vec![("id", op_id(), true), ("timeout_ms", json!({ "type": "integer", "minimum": 0, "maximum": 600000 }), false)],
+    }
+}
+
+/// How Taggart works and how an agent uses it: the `help` tool's answer and
+/// the `taggart://guide` resource.
+pub const GUIDE: &str = include_str!("guide.md");
+
+/// The one tool the shim answers itself. It is no operation, so it is not
+/// in [`all`] and never reaches the daemon.
+pub fn help() -> Tool {
+    Tool {
+        name: "help",
+        class: Class::Read,
+        description: "How Taggart works and how to use this server: claims and modalities, node names, where claims come from, finding the store's dialect, recipes for reading and writing, outcomes and errors, and what to trust. Call it first.",
+        params: Vec::new,
+    }
+}
+
+/// The `help` tool's result.
+pub fn guide() -> Value {
+    json!({ "content": [{ "type": "text", "text": GUIDE }], "isError": false })
+}
+
+/// The tools a session at `tier` lists: `help`, then the operations.
 pub fn listed(tier: Class) -> Vec<Tool> {
-    all().into_iter().filter(|t| t.class <= tier).collect()
+    [help(), wait()].into_iter().chain(all().into_iter().filter(|t| t.class <= tier)).collect()
 }
 
 /// Why a call cannot be sent.
@@ -433,7 +516,11 @@ pub fn payload(response: Response, note: Option<&str>) -> Result<Value, Error> {
     if let Some(e) = response.error {
         return Err(e);
     }
-    let mut out = match response.result.map(|r| serde_json::to_value(r).expect("a reply serializes")) {
+    let reply = response.result.map(|r| match r {
+        Reply::Report(report) => json!({ "type": "extract_summary", "value": summary(&report) }),
+        r => serde_json::to_value(r).expect("a reply serializes"),
+    });
+    let mut out = match reply {
         Some(Value::Object(m)) => m,
         _ => Map::new(),
     };
@@ -449,6 +536,41 @@ pub fn payload(response: Response, note: Option<&str>) -> Result<Value, Error> {
         out.insert("replayed".into(), Value::Bool(true));
     }
     Ok(Value::Object(out))
+}
+
+/// How many outcomes of each kind a summary lists in full.
+const LISTED: usize = 50;
+
+/// An extractor run, sized for an agent: an extractor commits thousands of
+/// claims, which `about` and `query` read back, so only counts are given for
+/// them. What did not commit as written, and what was retracted, is listed.
+fn summary(r: &Report) -> Value {
+    let status = |o: &Outcome| serde_json::to_value(o.status).expect("a status serializes");
+    let mut by_status: BTreeMap<String, usize> = BTreeMap::new();
+    let mut by_relation: BTreeMap<String, usize> = BTreeMap::new();
+    for o in &r.outcomes {
+        *by_status.entry(status(o).as_str().unwrap_or_default().to_string()).or_default() += 1;
+        if let (true, Some(c)) = (o.is_committed(), &o.claim) {
+            *by_relation.entry(c.relation.clone()).or_default() += 1;
+        }
+    }
+    let unusual: Vec<&Outcome> = r.outcomes.iter().filter(|o| o.status != Status::Committed).collect();
+    json!({
+        "extractor": r.extractor,
+        "node": r.node,
+        "rev": r.rev,
+        "outcomes": r.outcomes.len(),
+        "by_status": by_status,
+        "committed_by_relation": by_relation,
+        "not_as_written": unusual.iter().take(LISTED).collect::<Vec<_>>(),
+        "not_as_written_omitted": unusual.len().saturating_sub(LISTED),
+        "retracted": r.retracted.iter().take(LISTED).collect::<Vec<_>>(),
+        "retracted_omitted": r.retracted.len().saturating_sub(LISTED),
+        "next": [
+            { "op": "about", "why": format!("every claim about one node, such as a module under {}", r.node) },
+            { "op": "query", "why": "claims matching a pattern, such as `?m DEPENDS-ON ?d`" },
+        ],
+    })
 }
 
 /// A tool result for an error.
@@ -513,6 +635,10 @@ mod tests {
         assert!(names(Class::Read).contains(&"why") && !names(Class::Read).contains(&"write"));
         assert!(names(Class::Write).contains(&"retract") && !names(Class::Write).contains(&"settle"));
         assert!(names(Class::Govern).contains(&"run_jobs"));
+        for tier in [Class::Read, Class::Write, Class::Govern] {
+            assert_eq!(names(tier)[0], "help");
+        }
+        assert!(!all().iter().any(|t| t.name == "help"), "help is no operation");
     }
 
     #[test]
@@ -534,6 +660,34 @@ mod tests {
         let e = refused("find", json!({ "view": { "as_of": "2026-10-01" }, "subject": "a", "relation": "R", "object": "b" }), Class::Read);
         assert!(e.hint.unwrap().contains("log sequence number"));
         assert_eq!(request("drop_everything", json!({}), Class::Govern), Err(Refusal::Unknown("drop_everything".into())));
+    }
+
+    #[test]
+    fn an_extract_reply_is_summarized() {
+        let outcome = taggart_wire::examples()
+            .into_iter()
+            .find_map(|r| match r.result {
+                Some(Reply::Report(r)) => r.outcomes.into_iter().next(),
+                _ => None,
+            })
+            .unwrap();
+        let with = |status| Outcome { status, ..outcome.clone() };
+        let mut outcomes: Vec<Outcome> = (0..120).map(|_| with(Status::Committed)).collect();
+        outcomes.extend((0..60).map(|_| with(Status::Refused)));
+        outcomes.push(with(Status::CommittedWithChanges));
+        let report = Report { extractor: "extractor:e".into(), node: "app:a".into(), rev: "r2".into(), outcomes, retracted: vec![with(Status::Committed)] };
+        let r = result(Response::ok(1, Reply::Report(report)), None);
+        let s = &r["structuredContent"];
+        assert_eq!(s["type"], "extract_summary");
+        let v = &s["value"];
+        assert_eq!((v["rev"].as_str(), v["outcomes"].as_u64()), (Some("r2"), Some(181)));
+        assert_eq!(v["by_status"], json!({ "committed": 120, "refused": 60, "committed_with_changes": 1 }));
+        assert_eq!(v["committed_by_relation"], json!({ "REQUIRES": 121 }), "only what committed is counted by relation");
+        assert_eq!(v["not_as_written"].as_array().unwrap().len(), LISTED, "what did not commit as written is listed, up to a cap");
+        assert_eq!(v["not_as_written"][0]["status"], "refused");
+        assert_eq!(v["not_as_written_omitted"], 11);
+        assert_eq!((v["retracted"].as_array().unwrap().len(), v["retracted_omitted"].as_u64()), (1, Some(0)));
+        assert!(r["content"][0]["text"].as_str().unwrap().len() < 40_000, "the summary is small");
     }
 
     #[test]

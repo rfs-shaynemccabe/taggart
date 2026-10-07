@@ -6,7 +6,8 @@
 ///
 /// Claims cross the boundary as claim text in the store's dialect, which the
 /// host parses, so the contract is the same in every language. The same
-/// contract runs over JSON lines for process sources (`taggart-source/1`).
+/// contract runs over JSON lines for process sources (`taggart-source/3`,
+/// which adds batches to `taggart-source/2`).
 package taggart:source@1.0.0;
 
 /// Reads one revision of an artifact node and reports what it finds.
@@ -121,8 +122,57 @@ interface producer {
     stale: func(c: refresh-contract, config: option<list<u8>>) -> result<output, string>;
 }
 
+/// What a batched extractor reports through as it goes (`taggart-source/3`).
+interface emitter {
+    record rev-point {
+        node: string,
+        rev: string,
+    }
+
+    record produced {
+        node: string,
+        rev: string,
+        parents: list<string>,
+        content: list<u8>,
+        inputs: list<rev-point>,
+    }
+
+    record output {
+        claims: string,
+        revisions: list<produced>,
+    }
+
+    /// Commits a batch; an extraction that stops continues after it, from
+    /// `checkpoint`. An error means the host wants the extraction to stop:
+    /// return it.
+    emit-batch: func(batch: output, checkpoint: string) -> result<_, string>;
+}
+
+/// An extractor that reports in batches, each with a checkpoint, and can
+/// continue from one.
+interface batched-extractor {
+    use emitter.{output};
+
+    record revision {
+        node: string,
+        rev: string,
+        parents: list<string>,
+        content: list<u8>,
+    }
+
+    /// `resume` is the checkpoint of the last batch committed, when the
+    /// extraction continues one that stopped. What it returns is the last
+    /// batch.
+    extract: func(input: revision, config: option<list<u8>>, resume: option<string>) -> result<output, string>;
+}
+
 world extractor-package {
     export extractor;
+}
+
+world batched-extractor-package {
+    import emitter;
+    export batched-extractor;
 }
 
 world producer-package {

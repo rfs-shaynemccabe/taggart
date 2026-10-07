@@ -1,9 +1,9 @@
 > :install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
-installed dialect/code: 91 of 91 claims committed
+installed dialect/code: 96 of 96 claims committed
 > :install kernel/cluster ../../taggart-cluster-laws/kernel-cluster.tg
-installed kernel/cluster: 73 of 73 claims committed
+installed kernel/cluster: 77 of 77 claims committed
 > :install kernel/generative ../../taggart-generative-laws/kernel-generative.tg
-installed kernel/generative: 195 of 195 claims committed
+installed kernel/generative: 205 of 205 claims committed
 > :install dialect/summaries ../../taggart-testkit/fixtures/dialect-summaries.tg
 installed dialect/summaries: 69 of 69 claims committed
 > :sources
@@ -44,31 +44,44 @@ extractor:lsp on app:shop@r1:
 %19 committed mod:app:shop/src/auth/password.ts PROVIDES cap:app:shop/src/auth/password.ts#verifyPassword @src:mod:app:shop/src/auth/password.ts@{{hash}}#L14-L17 [f2bc8bf3]
 %20 committed cap:app:shop/src/auth/session.ts#Session IS Capability @src:mod:app:shop/src/auth/session.ts@{{hash}}#L8-L14 [1be6fbba]
 %21 committed mod:app:shop/src/auth/session.ts PROVIDES cap:app:shop/src/auth/session.ts#Session @src:mod:app:shop/src/auth/session.ts@{{hash}}#L8-L14 [e1395f5d]
-%22 committed cap:app:shop/src/auth/session.ts#User IS Capability @src:mod:app:shop/src/auth/session.ts@{{hash}}#L3-L6 [a298515c]
-%23 committed mod:app:shop/src/auth/session.ts PROVIDES cap:app:shop/src/auth/session.ts#User @src:mod:app:shop/src/auth/session.ts@{{hash}}#L3-L6 [0c949d42]
-%24 committed cap:app:shop/src/auth/session.ts#login IS Capability @src:mod:app:shop/src/auth/session.ts@{{hash}}#L16-L21 [0f65533a]
-%25 committed mod:app:shop/src/auth/session.ts PROVIDES cap:app:shop/src/auth/session.ts#login @src:mod:app:shop/src/auth/session.ts@{{hash}}#L16-L21 [cdc2e9bc]
-%26 committed cap:app:shop/src/auth/token.ts#issueToken IS Capability @src:mod:app:shop/src/auth/token.ts@{{hash}}#L4-L8 [b05033cd]
-%27 committed mod:app:shop/src/auth/token.ts PROVIDES cap:app:shop/src/auth/token.ts#issueToken @src:mod:app:shop/src/auth/token.ts@{{hash}}#L4-L8 [d6ef8de6]
-%28 committed cap:app:shop/src/auth/token.ts#verifyToken IS Capability @src:mod:app:shop/src/auth/token.ts@{{hash}}#L10-L17 [db829597]
-%29 committed mod:app:shop/src/auth/token.ts PROVIDES cap:app:shop/src/auth/token.ts#verifyToken @src:mod:app:shop/src/auth/token.ts@{{hash}}#L10-L17 [0287d4bf]
-%30 committed cap:app:shop/src/billing/invoice.ts#Invoice IS Capability @src:mod:app:shop/src/billing/invoice.ts@{{hash}}#L9-L24 [41f67cc3]
-%31 committed mod:app:shop/src/billing/invoice.ts PROVIDES cap:app:shop/src/billing/invoice.ts#Invoice @src:mod:app:shop/src/billing/invoice.ts@{{hash}}#L9-L24 [11455aae]
-%32 committed cap:app:shop/src/billing/invoice.ts#LineItem IS Capability @src:mod:app:shop/src/billing/invoice.ts@{{hash}}#L3-L7 [92457924]
-%33 committed mod:app:shop/src/billing/invoice.ts PROVIDES cap:app:shop/src/billing/invoice.ts#LineItem @src:mod:app:shop/src/billing/invoice.ts@{{hash}}#L3-L7 [253e609d]
-%34 committed cap:app:shop/src/billing/payments.ts#Payment IS Capability @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L3-L7 [ba6fed08]
-%35 committed mod:app:shop/src/billing/payments.ts PROVIDES cap:app:shop/src/billing/payments.ts#Payment @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L3-L7 [e7067434]
-%36 committed cap:app:shop/src/billing/payments.ts#PaymentLedger IS Capability @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L9-L22 [f64bf7cd]
-%37 committed mod:app:shop/src/billing/payments.ts PROVIDES cap:app:shop/src/billing/payments.ts#PaymentLedger @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L9-L22 [95e42d56]
-%38 committed cap:app:shop/src/billing/tax.ts#taxFor IS Capability @src:mod:app:shop/src/billing/tax.ts@{{hash}}#L11-L13 [0596de90]
-%39 committed mod:app:shop/src/billing/tax.ts PROVIDES cap:app:shop/src/billing/tax.ts#taxFor @src:mod:app:shop/src/billing/tax.ts@{{hash}}#L11-L13 [4153e6ca]
-%40 committed cap:app:shop/src/billing/tax.ts#taxRate IS Capability @src:mod:app:shop/src/billing/tax.ts@{{hash}}#L7-L9 [d7692670]
-%41 committed mod:app:shop/src/billing/tax.ts PROVIDES cap:app:shop/src/billing/tax.ts#taxRate @src:mod:app:shop/src/billing/tax.ts@{{hash}}#L7-L9 [a0472a92]
-%42 committed mod:app:shop/src/auth/session.ts REQUIRES cap:app:shop/src/auth/password.ts#PasswordHash @src:mod:app:shop/src/auth/session.ts@{{hash}}#L5-L5 [912aa394]
-%43 committed mod:app:shop/src/auth/session.ts REQUIRES cap:app:shop/src/auth/password.ts#verifyPassword @src:mod:app:shop/src/auth/session.ts@{{hash}}#L17-L17 [e7beb63f]
-%44 committed mod:app:shop/src/auth/token.ts REQUIRES cap:app:shop/src/auth/session.ts#Session @src:mod:app:shop/src/auth/token.ts@{{hash}}#L4-L4 [cd5cb1b5]
-%45 committed mod:app:shop/src/billing/invoice.ts REQUIRES cap:app:shop/src/billing/tax.ts#taxFor @src:mod:app:shop/src/billing/invoice.ts@{{hash}}#L22-L22 [eac3f195]
-%46 committed mod:app:shop/src/billing/payments.ts REQUIRES cap:app:shop/src/billing/invoice.ts#Invoice @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L4-L4 [2abc597d]
+%22 committed cap:app:shop/src/auth/session.ts#Session.expired IS Capability @src:mod:app:shop/src/auth/session.ts@{{hash}}#L11-L13 [a863979f]
+%23 committed mod:app:shop/src/auth/session.ts PROVIDES cap:app:shop/src/auth/session.ts#Session.expired @src:mod:app:shop/src/auth/session.ts@{{hash}}#L11-L13 [703d5e0e]
+%24 committed cap:app:shop/src/auth/session.ts#User IS Capability @src:mod:app:shop/src/auth/session.ts@{{hash}}#L3-L6 [a298515c]
+%25 committed mod:app:shop/src/auth/session.ts PROVIDES cap:app:shop/src/auth/session.ts#User @src:mod:app:shop/src/auth/session.ts@{{hash}}#L3-L6 [0c949d42]
+%26 committed cap:app:shop/src/auth/session.ts#login IS Capability @src:mod:app:shop/src/auth/session.ts@{{hash}}#L16-L21 [0f65533a]
+%27 committed mod:app:shop/src/auth/session.ts PROVIDES cap:app:shop/src/auth/session.ts#login @src:mod:app:shop/src/auth/session.ts@{{hash}}#L16-L21 [cdc2e9bc]
+%28 committed cap:app:shop/src/auth/token.ts#issueToken IS Capability @src:mod:app:shop/src/auth/token.ts@{{hash}}#L4-L8 [b05033cd]
+%29 committed mod:app:shop/src/auth/token.ts PROVIDES cap:app:shop/src/auth/token.ts#issueToken @src:mod:app:shop/src/auth/token.ts@{{hash}}#L4-L8 [d6ef8de6]
+%30 committed cap:app:shop/src/auth/token.ts#verifyToken IS Capability @src:mod:app:shop/src/auth/token.ts@{{hash}}#L10-L17 [db829597]
+%31 committed mod:app:shop/src/auth/token.ts PROVIDES cap:app:shop/src/auth/token.ts#verifyToken @src:mod:app:shop/src/auth/token.ts@{{hash}}#L10-L17 [0287d4bf]
+%32 committed cap:app:shop/src/billing/invoice.ts#Invoice IS Capability @src:mod:app:shop/src/billing/invoice.ts@{{hash}}#L9-L24 [41f67cc3]
+%33 committed mod:app:shop/src/billing/invoice.ts PROVIDES cap:app:shop/src/billing/invoice.ts#Invoice @src:mod:app:shop/src/billing/invoice.ts@{{hash}}#L9-L24 [11455aae]
+%34 committed cap:app:shop/src/billing/invoice.ts#Invoice.add IS Capability @src:mod:app:shop/src/billing/invoice.ts@{{hash}}#L12-L14 [0f6b1369]
+%35 committed mod:app:shop/src/billing/invoice.ts PROVIDES cap:app:shop/src/billing/invoice.ts#Invoice.add @src:mod:app:shop/src/billing/invoice.ts@{{hash}}#L12-L14 [8d9b86a1]
+%36 committed cap:app:shop/src/billing/invoice.ts#Invoice.subtotal IS Capability @src:mod:app:shop/src/billing/invoice.ts@{{hash}}#L16-L18 [167ad84e]
+%37 committed mod:app:shop/src/billing/invoice.ts PROVIDES cap:app:shop/src/billing/invoice.ts#Invoice.subtotal @src:mod:app:shop/src/billing/invoice.ts@{{hash}}#L16-L18 [d00fddc6]
+%38 committed cap:app:shop/src/billing/invoice.ts#Invoice.total IS Capability @src:mod:app:shop/src/billing/invoice.ts@{{hash}}#L20-L23 [bc8dcd25]
+%39 committed mod:app:shop/src/billing/invoice.ts PROVIDES cap:app:shop/src/billing/invoice.ts#Invoice.total @src:mod:app:shop/src/billing/invoice.ts@{{hash}}#L20-L23 [c08a425f]
+%40 committed cap:app:shop/src/billing/invoice.ts#LineItem IS Capability @src:mod:app:shop/src/billing/invoice.ts@{{hash}}#L3-L7 [92457924]
+%41 committed mod:app:shop/src/billing/invoice.ts PROVIDES cap:app:shop/src/billing/invoice.ts#LineItem @src:mod:app:shop/src/billing/invoice.ts@{{hash}}#L3-L7 [253e609d]
+%42 committed cap:app:shop/src/billing/payments.ts#Payment IS Capability @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L3-L7 [ba6fed08]
+%43 committed mod:app:shop/src/billing/payments.ts PROVIDES cap:app:shop/src/billing/payments.ts#Payment @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L3-L7 [e7067434]
+%44 committed cap:app:shop/src/billing/payments.ts#PaymentLedger IS Capability @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L9-L22 [f64bf7cd]
+%45 committed mod:app:shop/src/billing/payments.ts PROVIDES cap:app:shop/src/billing/payments.ts#PaymentLedger @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L9-L22 [95e42d56]
+%46 committed cap:app:shop/src/billing/payments.ts#PaymentLedger.balanceDue IS Capability @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L18-L21 [25ae2e59]
+%47 committed mod:app:shop/src/billing/payments.ts PROVIDES cap:app:shop/src/billing/payments.ts#PaymentLedger.balanceDue @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L18-L21 [8d0e0121]
+%48 committed cap:app:shop/src/billing/payments.ts#PaymentLedger.recordPayment IS Capability @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L12-L16 [0b1622d3]
+%49 committed mod:app:shop/src/billing/payments.ts PROVIDES cap:app:shop/src/billing/payments.ts#PaymentLedger.recordPayment @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L12-L16 [e51d0afb]
+%50 committed cap:app:shop/src/billing/tax.ts#taxFor IS Capability @src:mod:app:shop/src/billing/tax.ts@{{hash}}#L11-L13 [0596de90]
+%51 committed mod:app:shop/src/billing/tax.ts PROVIDES cap:app:shop/src/billing/tax.ts#taxFor @src:mod:app:shop/src/billing/tax.ts@{{hash}}#L11-L13 [4153e6ca]
+%52 committed cap:app:shop/src/billing/tax.ts#taxRate IS Capability @src:mod:app:shop/src/billing/tax.ts@{{hash}}#L7-L9 [d7692670]
+%53 committed mod:app:shop/src/billing/tax.ts PROVIDES cap:app:shop/src/billing/tax.ts#taxRate @src:mod:app:shop/src/billing/tax.ts@{{hash}}#L7-L9 [a0472a92]
+%54 committed mod:app:shop/src/auth/session.ts REQUIRES cap:app:shop/src/auth/password.ts#PasswordHash @src:mod:app:shop/src/auth/session.ts@{{hash}}#L5-L5 [912aa394]
+%55 committed mod:app:shop/src/auth/session.ts REQUIRES cap:app:shop/src/auth/password.ts#verifyPassword @src:mod:app:shop/src/auth/session.ts@{{hash}}#L17-L17 [e7beb63f]
+%56 committed mod:app:shop/src/auth/token.ts REQUIRES cap:app:shop/src/auth/session.ts#Session @src:mod:app:shop/src/auth/token.ts@{{hash}}#L4-L4 [cd5cb1b5]
+%57 committed mod:app:shop/src/billing/invoice.ts REQUIRES cap:app:shop/src/billing/tax.ts#taxFor @src:mod:app:shop/src/billing/invoice.ts@{{hash}}#L22-L22 [eac3f195]
+%58 committed mod:app:shop/src/billing/payments.ts REQUIRES cap:app:shop/src/billing/invoice.ts#Invoice @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L4-L4 [2abc597d]
+%59 committed mod:app:shop/src/billing/payments.ts REQUIRES cap:app:shop/src/billing/invoice.ts#Invoice.total @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L20-L20 [58460a4c]
 > :extract extractor:cluster app:shop
 extractor:cluster on app:shop@r1:
 %1 committed cluster:app:shop/src/auth/token.ts LIKELY IS Cluster [20f11ecb]
@@ -103,35 +116,36 @@ extractor:cluster on app:shop@r1:
 %13 Summary[mod:app:shop/src/billing/payments.ts] missing (recipe/file-summary), offered
 %14 Summary[mod:app:shop/src/billing/tax.ts] missing (recipe/file-summary), offered
 > :jobs
-17 proposals from jobs
-%1 committed producer:inference LIKELY REFRESHES Findings[mod:app:shop/src/auth/password.ts] @basis:{{hash}} @rev:g{{hash}} [d6825259]
-%2 committed producer:inference LIKELY REFRESHES Findings[mod:app:shop/src/auth/session.ts] @basis:{{hash}} @rev:g{{hash}} [1e0c3bee]
-%3 committed mod:app:shop/src/auth/session.ts LIKELY USES pattern:repository [d536ee0a]
-%4 committed producer:inference LIKELY REFRESHES Findings[mod:app:shop/src/auth/token.ts] @basis:{{hash}} @rev:g{{hash}} [eff0dd96]
-%5 committed producer:inference LIKELY REFRESHES Findings[mod:app:shop/src/billing/invoice.ts] @basis:{{hash}} @rev:g{{hash}} [73450920]
-%6 committed mod:app:shop/src/billing/invoice.ts LIKELY USES pattern:repository [ef8f0ff8]
-%7 committed producer:inference LIKELY REFRESHES Findings[mod:app:shop/src/billing/payments.ts] @basis:{{hash}} @rev:g{{hash}} [4ac4b541]
-%8 committed mod:app:shop/src/billing/payments.ts LIKELY USES pattern:repository [c45794a0]
-%9 committed producer:inference LIKELY REFRESHES Findings[mod:app:shop/src/billing/tax.ts] @basis:{{hash}} @rev:g{{hash}} [8e791bc8]
-%10 committed producer:inference LIKELY REFRESHES Summary[mod:app:shop/src/auth/password.ts] @basis:{{hash}} @rev:g{{hash}} [b4d678cc]
-%11 committed producer:inference LIKELY REFRESHES Summary[mod:app:shop/src/auth/session.ts] @basis:{{hash}} @rev:g{{hash}} [ae76bcf6]
-%12 committed producer:inference LIKELY REFRESHES Summary[mod:app:shop/src/auth/token.ts] @basis:{{hash}} @rev:g{{hash}} [1a7abc75]
-%13 committed producer:inference LIKELY REFRESHES Summary[mod:app:shop/src/billing/invoice.ts] @basis:{{hash}} @rev:g{{hash}} [994de4d8]
-%14 committed producer:inference LIKELY REFRESHES Summary[mod:app:shop/src/billing/payments.ts] @basis:{{hash}} @rev:g{{hash}} [cf7a6968]
-%15 committed producer:inference LIKELY REFRESHES Summary[mod:app:shop/src/billing/tax.ts] @basis:{{hash}} @rev:g{{hash}} [8f5c2f53]
-%16 committed producer:inference LIKELY REFRESHES Domain[cluster:app:shop/src/auth/token.ts] @basis:{{hash}} @rev:g{{hash}} [4ce9df8a]
-%17 committed producer:inference LIKELY REFRESHES Domain[cluster:app:shop/src/billing/invoice.ts] @basis:{{hash}} @rev:g{{hash}} [bb4c4432]
+18 proposals from jobs
+%1 committed doc:app:shop/tsconfig.json IS Document @src:doc:app:shop/tsconfig.json@{{hash}}#L1-L10 [9c42e05a]
+%2 committed producer:inference LIKELY REFRESHES Findings[mod:app:shop/src/auth/password.ts] @basis:{{hash}} @rev:g{{hash}} [7a6900da]
+%3 committed producer:inference LIKELY REFRESHES Findings[mod:app:shop/src/auth/session.ts] @basis:{{hash}} @rev:g{{hash}} [e075861e]
+%4 committed mod:app:shop/src/auth/session.ts LIKELY USES pattern:repository [d536ee0a]
+%5 committed producer:inference LIKELY REFRESHES Findings[mod:app:shop/src/auth/token.ts] @basis:{{hash}} @rev:g{{hash}} [eb361e91]
+%6 committed producer:inference LIKELY REFRESHES Findings[mod:app:shop/src/billing/invoice.ts] @basis:{{hash}} @rev:g{{hash}} [aa32eb1f]
+%7 committed mod:app:shop/src/billing/invoice.ts LIKELY USES pattern:repository [ef8f0ff8]
+%8 committed producer:inference LIKELY REFRESHES Findings[mod:app:shop/src/billing/payments.ts] @basis:{{hash}} @rev:g{{hash}} [6bdaba2c]
+%9 committed mod:app:shop/src/billing/payments.ts LIKELY USES pattern:repository [c45794a0]
+%10 committed producer:inference LIKELY REFRESHES Findings[mod:app:shop/src/billing/tax.ts] @basis:{{hash}} @rev:g{{hash}} [12820bb2]
+%11 committed producer:inference LIKELY REFRESHES Summary[mod:app:shop/src/auth/password.ts] @basis:{{hash}} @rev:g{{hash}} [cab86269]
+%12 committed producer:inference LIKELY REFRESHES Summary[mod:app:shop/src/auth/session.ts] @basis:{{hash}} @rev:g{{hash}} [bdbc87b1]
+%13 committed producer:inference LIKELY REFRESHES Summary[mod:app:shop/src/auth/token.ts] @basis:{{hash}} @rev:g{{hash}} [12e71ed7]
+%14 committed producer:inference LIKELY REFRESHES Summary[mod:app:shop/src/billing/invoice.ts] @basis:{{hash}} @rev:g{{hash}} [66f6e002]
+%15 committed producer:inference LIKELY REFRESHES Summary[mod:app:shop/src/billing/payments.ts] @basis:{{hash}} @rev:g{{hash}} [9e1a2a4a]
+%16 committed producer:inference LIKELY REFRESHES Summary[mod:app:shop/src/billing/tax.ts] @basis:{{hash}} @rev:g{{hash}} [6057bad2]
+%17 committed producer:inference LIKELY REFRESHES Domain[cluster:app:shop/src/auth/token.ts] @basis:{{hash}} @rev:g{{hash}} [4ce9df8a]
+%18 committed producer:inference LIKELY REFRESHES Domain[cluster:app:shop/src/billing/invoice.ts] @basis:{{hash}} @rev:g{{hash}} [bb4c4432]
 > :stale
 (none)
 > :fresh Summary[mod:app:shop/src/billing/tax.ts]
 Summary[mod:app:shop/src/billing/tax.ts] is fresh (derive by recipe/file-summary) at basis {{hash}}
    inputs: mod:app:shop/src/billing/tax.ts@{{hash}}
-   refreshed@g{{hash}} by producer:inference at basis {{hash}} (seq 9932)
+   refreshed@g{{hash}} by producer:inference at basis {{hash}} (seq 10379)
    no refresh is offered
 > :fresh Domain[cluster:app:shop/src/billing/invoice.ts]
 Domain[cluster:app:shop/src/billing/invoice.ts] is fresh (integrate by recipe/domain) at basis {{hash}}
    inputs: Summary[mod:app:shop/src/billing/payments.ts]@g{{hash}}, Summary[mod:app:shop/src/billing/tax.ts]@g{{hash}}, Summary[mod:app:shop/src/billing/invoice.ts]@g{{hash}}
-   refreshed@g{{hash}} by producer:inference at basis {{hash}} (seq 9960)
+   refreshed@g{{hash}} by producer:inference at basis {{hash}} (seq 10407)
    no refresh is offered
    verification is due: nobody has reconstructed its inputs from it
 > :? ?m LIKELY USES ?p

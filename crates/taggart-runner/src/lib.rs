@@ -22,11 +22,11 @@ pub mod wasi;
 
 use std::path::{Path, PathBuf};
 
-pub use adapter::RunnerProducer;
+pub use adapter::{output, parse_claims, RunnerProducer};
 pub use cache::Cache;
-pub use exec::{Limits, SourceKind, SourceRunner};
+pub use exec::{Batch, Batches, Limits, Output, Produced, Revision, SourceKind, SourceRunner};
 pub use process::ProcessRunner;
-pub use sources::{SourceStatus, Sources};
+pub use sources::{Lent, SourceStatus, Sources};
 pub use wasi::{WasiHost, WasiRunner};
 pub use fetch::Fetcher;
 pub use laws::{LawResolver, ResolvedSource, Vendored};
@@ -58,6 +58,8 @@ pub struct Resolved {
     /// The `taggart.json` entry the specifier selects.
     pub entry_name: String,
     pub entry: Entry,
+    /// The artifact's state directory ([`Cache::state`]).
+    pub state: PathBuf,
 }
 
 impl Resolved {
@@ -96,7 +98,8 @@ impl Resolver {
         let manifest = Manifest::read(&dir).map_err(ResolveError::Manifest)?;
         let (name, entry) = manifest.entry(spec.entry.as_deref()).map_err(ResolveError::Manifest)?;
         let (entry_name, entry) = (name.to_string(), entry.clone());
-        Ok(Resolved { spec, dir, manifest, entry_name, entry })
+        let state = self.cache.state(&spec.fingerprint);
+        Ok(Resolved { spec, dir, manifest, entry_name, entry, state })
     }
 }
 

@@ -87,15 +87,17 @@ impl Daemon {
 
 impl Transport for Daemon {
     /// Sends `request`, connecting first if need be. If the daemon has gone
-    /// away, a read is sent again over a new connection; anything else may
-    /// have been done before it went, so it is not.
+    /// away, a request that is safe to send twice is sent again over a new
+    /// connection; anything else may have been done before it went, so it is
+    /// not.
     fn call(&mut self, request: Request) -> Result<Response, String> {
         let first = self.connect()?.call(request.clone());
         let Err(e) = first else { return first };
         self.client = None;
-        if request.class() != Class::Read {
+        if !request.retry_safe() {
+            let check = request.landed_by().unwrap_or("read what it would have changed");
             return Err(format!(
-                "{e}; `{}` may or may not have taken effect: read what it would have changed before sending it again \
+                "{e}; `{}` may or may not have taken effect: {check} before sending it again \
                  (a request_key is remembered only while the daemon runs)",
                 request.op()
             ));

@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+base64 = "0.22"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wit-bindgen = { version = "0.62", default-features = false, features = ["macros", "realloc"], optional = true }
@@ -16,4 +17,5 @@ wit-bindgen = { version = "0.62", default-features = false, features = ["macros"
 # A component exports one world, so a WASI build enables exactly one of these.
 [features]
 extractor = ["dep:wit-bindgen"]
+batched-extractor = ["dep:wit-bindgen"]
 producer = ["dep:wit-bindgen"]

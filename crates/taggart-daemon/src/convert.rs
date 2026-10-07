@@ -12,6 +12,7 @@ pub fn resolved(r: &Resolved) -> wire::Resolved {
         belief: r.belief.clone(),
         projection: r.projection.clone(),
         freshness: r.freshness.clone(),
+        stamps: r.stamps.iter().cloned().collect(),
     }
 }
 

@@ -8,7 +8,9 @@
 //! `TAGGART_BENCH_MODULES` (default 400) sets the store's size,
 //! `TAGGART_BENCH_DELAY_MS` (default 0) a model call's latency, and
 //! `TAGGART_BENCH_CONCURRENCY` (default 1) how many refreshes run at once.
-//! The engine's own time per refresh is reported at concurrency 1 only.
+//! The engine's own time per refresh is reported at concurrency 1 only, as
+//! is how it moves from the first to the last [`WINDOW`] refreshes of the
+//! cold run, which must stay within [`DRIFT`] times.
 //! `TAGGART_BENCH_BACKEND=sqlite` runs the store in a SQLite file instead of
 //! in memory, with `TAGGART_BENCH_CACHE_WINDOW` as its cache window.
 
@@ -78,24 +80,34 @@ REQUIRES MUST ASSERTED-BY producer:bench @modality:empirical
 
 const FINGERPRINT: &str = "5555555555555555555555555555555555555555555555555555555555555555";
 const GROUP_SIZE: usize = 40;
+const WINDOW: usize = 100;
+const DRIFT: f64 = 1.5;
 
 fn env(name: &str, default: u64) -> u64 {
     std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
 }
 
 /// Answers every contract with a summary of its inputs, and no findings,
-/// after `delay`. Adds the time it spent to `busy`.
+/// after `delay`. Adds the time it spent to `busy`, and when it started and
+/// finished, and whether it integrated, to `spans`.
 #[derive(Clone)]
 struct Bench {
     delay: Duration,
     concurrency: usize,
     calls: Arc<AtomicU64>,
     busy: Arc<AtomicU64>,
+    spans: Arc<Mutex<Vec<(Instant, Instant, bool)>>>,
 }
 
 impl Bench {
     fn answer(&self, c: &RefreshContract) -> ProducerOutput {
         let start = Instant::now();
+        let out = self.answer_now(c, start);
+        self.spans.lock().unwrap().push((start, Instant::now(), c.mode == "integrate"));
+        out
+    }
+
+    fn answer_now(&self, c: &RefreshContract, start: Instant) -> ProducerOutput {
         std::thread::sleep(self.delay);
         let content = match c.mode.as_str() {
             "analyze" => Vec::new(),
@@ -186,6 +198,7 @@ fn bench<B: Backend>(mut h: Harness<B>, cached: impl Fn(&Harness<B>) -> usize) {
         concurrency: env("TAGGART_BENCH_CONCURRENCY", 1) as usize,
         calls: Arc::default(),
         busy: Arc::default(),
+        spans: Arc::default(),
     };
 
     h.engine.verify_incremental(false);
@@ -210,6 +223,7 @@ fn bench<B: Backend>(mut h: Harness<B>, cached: impl Fn(&Harness<B>) -> usize) {
     let cold = start.elapsed();
     let cold_calls = producer.calls.swap(0, Ordering::Relaxed);
     let cold_busy = Duration::from_micros(producer.busy.swap(0, Ordering::Relaxed));
+    let spans = std::mem::take(&mut *producer.spans.lock().unwrap());
     assert!(h.engine.stale_nodes().is_empty(), "{:?}", h.engine.stale_nodes().first());
 
     let start = Instant::now();
@@ -229,6 +243,20 @@ fn bench<B: Backend>(mut h: Harness<B>, cached: impl Fn(&Harness<B>) -> usize) {
         print!(", engine {:.1} ms per refresh", per(cold.saturating_sub(cold_busy), cold_calls));
     }
     println!();
+    if producer.concurrency == 1 {
+        // A refresh's engine time runs from the one before it finishing to it starting.
+        let gaps = |integrate: bool| -> Vec<Duration> {
+            spans.windows(2).filter(|w| w[1].2 == integrate).map(|w| w[1].0.saturating_duration_since(w[0].1)).collect()
+        };
+        let mean = |g: &[Duration]| g.iter().sum::<Duration>().as_secs_f64() * 1000.0 / g.len().max(1) as f64;
+        let (modules, integrates) = (gaps(false), gaps(true));
+        println!("engine per integrate refresh: {:.2} ms over {}", mean(&integrates), integrates.len());
+        if modules.len() > 2 * WINDOW {
+            let (first, last) = (mean(&modules[..WINDOW]), mean(&modules[modules.len() - WINDOW..]));
+            println!("engine per module refresh: first {WINDOW} {first:.2} ms, last {WINDOW} {last:.2} ms ({:.2}x)", last / first);
+            assert!(last <= first * DRIFT, "the engine's time per module refresh grew from {first:.2} ms to {last:.2} ms");
+        }
+    }
     println!(
         "edit: observed in {:.0} ms, {stale} stale, {edit_calls} refreshes in {:.0} ms wall, producer busy {:.0} ms",
         observed.as_secs_f64() * 1000.0,

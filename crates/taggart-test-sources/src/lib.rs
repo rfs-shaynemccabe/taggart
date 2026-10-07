@@ -7,8 +7,11 @@
 //!   with the template filled from the delivered claim: `{subject}`,
 //!   `{relation}`, `{object}`, `{source}` and `{seq}`. Without a config, or
 //!   for a retraction, it proposes nothing.
+//! - `batch-text`: `claim-text` in batches, one per line of claim text, each
+//!   checkpointed by how many lines it has sent. Its config, if any, is how
+//!   many milliseconds to wait before each batch.
 
-use taggart_source_sdk::{Delivery, Extractor, Output, Producer, Revision};
+use taggart_source_sdk::{Delivery, Emitter, Extractor, Input, Output, Producer, Revision};
 
 pub struct ClaimText;
 
@@ -16,6 +19,25 @@ impl Extractor for ClaimText {
     fn extract(input: Revision, _: Option<&[u8]>) -> Result<Output, String> {
         let text = String::from_utf8(input.content).map_err(|_| format!("{}@{} is not text", input.node, input.rev))?;
         Ok(Output::claims(text))
+    }
+}
+
+pub struct BatchText;
+
+impl Extractor for BatchText {
+    fn extract_batched(input: Input, config: Option<&[u8]>, emit: &mut Emitter<'_>) -> Result<Output, String> {
+        let r = &input.revision;
+        let text = std::str::from_utf8(&r.content).map_err(|_| format!("{}@{} is not text", r.node, r.rev))?;
+        let delay = config.and_then(|c| std::str::from_utf8(c).ok()?.trim().parse::<u64>().ok()).unwrap_or(0);
+        let skip = input.resume().map_or(Ok(0), |c| c.parse::<usize>().map_err(|_| format!("`{c}` is not a checkpoint of mine")))?;
+        let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+        for (i, line) in lines.iter().enumerate().skip(skip) {
+            if delay > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+            }
+            emit.batch(Output::claims(*line), (i + 1).to_string())?;
+        }
+        Ok(Output::default())
     }
 }
 
@@ -50,6 +72,9 @@ impl Producer for Echo {
 
 #[cfg(feature = "wasi-claim-text")]
 taggart_source_sdk::export_source!(extractor: ClaimText);
+
+#[cfg(feature = "wasi-batch-text")]
+taggart_source_sdk::export_source!(batched_extractor: BatchText);
 
 #[cfg(feature = "wasi-echo")]
 taggart_source_sdk::export_source!(producer: Echo);

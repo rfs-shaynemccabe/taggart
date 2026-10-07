@@ -6,7 +6,9 @@
 //! is embedded from its path and text, cut at the model's token limit. Then:
 //!
 //! - each file's `top_k` nearest files by cosine similarity, which keeps
-//!   the graph at n times k edges;
+//!   the graph at n times k edges: exactly, comparing every pair, below
+//!   [`HNSW_FROM`] files, and from there approximately, from a
+//!   deterministic HNSW graph ([`hnsw`]);
 //! - the mutual-kNN graph: an edge where each file is among the other's
 //!   nearest, kept when its similarity is at least the mean of all mutual
 //!   edges, so a small tree does not collapse into one cluster;
@@ -23,15 +25,25 @@
 //! - `mod:A LIKELY IN cluster:M` for each member.
 //!
 //! The same tree and the same model give the same claims, in the same order.
+//! Each file's vector is cached by the model and the text ([`Cached`]), so a
+//! run re-embeds only the files that changed.
 
 use std::collections::BTreeMap;
 use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use taggart_lsp_extractor::{module_of, Language, Names};
 use taggart_ports::{cosine, EmbedPort};
 use taggart_source_sdk::Revision;
+
+pub mod hnsw;
+
+/// From this many files on, nearest files come from [`hnsw`] rather than
+/// from every pair.
+pub const HNSW_FROM: usize = 2000;
 
 /// What `HAS config:` may set.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -101,13 +113,17 @@ pub fn cluster(vectors: &[Vec<f32>], top_k: usize) -> Clustering {
     let n = vectors.len();
     let k = top_k.min(n.saturating_sub(1));
     let sim = |i: usize, j: usize| cosine(&vectors[i], &vectors[j]);
-    let nearest: Vec<Vec<usize>> = (0..n)
-        .map(|i| {
-            let mut others: Vec<(usize, f32)> = (0..n).filter(|&j| j != i).map(|j| (j, sim(i, j))).collect();
-            others.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-            others.into_iter().take(k).map(|(j, _)| j).collect()
-        })
-        .collect();
+    let nearest: Vec<Vec<usize>> = if n >= HNSW_FROM {
+        hnsw::top_k(vectors, k)
+    } else {
+        (0..n)
+            .map(|i| {
+                let mut others: Vec<(usize, f32)> = (0..n).filter(|&j| j != i).map(|j| (j, sim(i, j))).collect();
+                others.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+                others.into_iter().take(k).map(|(j, _)| j).collect()
+            })
+            .collect()
+    };
     let mutual: Vec<(usize, usize, f32)> = (0..n)
         .flat_map(|i| nearest[i].iter().filter(move |&&j| i < j).map(move |&j| (i, j)))
         .filter(|&(i, j)| nearest[j].contains(&i))
@@ -193,6 +209,56 @@ pub fn claims(files: &[File], names: &Names, c: &Clustering) -> String {
     lines.join("\n")
 }
 
+/// An embedder whose vectors are kept on disk under `dir`, each named by the
+/// sha256 of the model's hash and the text, so a vector read back is the one
+/// the model gives for that text. A file that cannot be read or written is
+/// embedded again.
+pub struct Cached<'a> {
+    inner: &'a (dyn EmbedPort + Sync),
+    dir: PathBuf,
+    model: String,
+    pub hits: AtomicUsize,
+}
+
+impl<'a> Cached<'a> {
+    pub fn new(inner: &'a (dyn EmbedPort + Sync), dir: &Path, model_sha: &str) -> Cached<'a> {
+        Cached { inner, dir: dir.to_path_buf(), model: model_sha.to_string(), hits: AtomicUsize::new(0) }
+    }
+
+    fn path(&self, text: &str) -> PathBuf {
+        let mut h = Sha256::new();
+        h.update(self.model.as_bytes());
+        h.update([0]);
+        h.update(text.as_bytes());
+        let key = hex::encode(h.finalize());
+        self.dir.join(&key[..2]).join(key)
+    }
+}
+
+impl EmbedPort for Cached<'_> {
+    fn model(&self) -> String {
+        self.inner.model()
+    }
+
+    fn embed(&self, text: &str) -> Result<Vec<f32>, String> {
+        let path = self.path(text);
+        if let Ok(bytes) = std::fs::read(&path) {
+            if !bytes.is_empty() && bytes.len() % 4 == 0 {
+                self.hits.fetch_add(1, Ordering::Relaxed);
+                return Ok(bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect());
+            }
+        }
+        let vector = self.inner.embed(text)?;
+        let bytes: Vec<u8> = vector.iter().flat_map(|x| x.to_le_bytes()).collect();
+        if let Some(dir) = path.parent() {
+            let tmp = path.with_extension(format!("tmp{}-{:?}", std::process::id(), std::thread::current().id()));
+            let _ = std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&tmp, &bytes)).and_then(|_| std::fs::rename(&tmp, &path));
+            let _ = std::fs::remove_file(&tmp);
+        }
+        Ok(vector)
+    }
+}
+
 /// Runs over one revision: its content must be a ustar archive of the tree.
 pub fn extract(input: &Revision, embedder: &(dyn EmbedPort + Sync), params: &Params) -> Result<String, String> {
     if input.content.get(257..262) != Some(b"ustar".as_slice()) {
@@ -203,6 +269,7 @@ pub fn extract(input: &Revision, embedder: &(dyn EmbedPort + Sync), params: &Par
     }
     let files = files(&input.content)?;
     let vectors = embed_all(embedder, &files)?;
+    taggart_source_sdk::progress(format!("clustering {} files", files.len()));
     Ok(claims(&files, &Names::new(&input.node, Language::TypeScript), &cluster(&vectors, params.top_k)))
 }
 
@@ -211,7 +278,19 @@ pub fn extract(input: &Revision, embedder: &(dyn EmbedPort + Sync), params: &Par
 fn embed_all(embedder: &(dyn EmbedPort + Sync), files: &[File]) -> Result<Vec<Vec<f32>>, String> {
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(files.len().max(1));
     let next = AtomicUsize::new(0);
+    let embedded = AtomicUsize::new(0);
+    let finished = std::sync::atomic::AtomicBool::new(false);
     let done = std::thread::scope(|s| {
+        s.spawn(|| {
+            let mut reported = std::time::Instant::now();
+            while !finished.load(Ordering::Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                if reported.elapsed() >= std::time::Duration::from_secs(5) {
+                    reported = std::time::Instant::now();
+                    taggart_source_sdk::progress(format!("embedded {} of {} files", embedded.load(Ordering::Relaxed), files.len()));
+                }
+            }
+        });
         let workers: Vec<_> = (0..threads)
             .map(|_| {
                 s.spawn(|| {
@@ -220,14 +299,17 @@ fn embed_all(embedder: &(dyn EmbedPort + Sync), files: &[File]) -> Result<Vec<Ve
                         let i = next.fetch_add(1, Ordering::Relaxed);
                         let Some(f) = files.get(i) else { return Ok(out) };
                         out.push((i, embedder.embed(&f.text)?));
+                        embedded.fetch_add(1, Ordering::Relaxed);
                     }
                 })
             })
             .collect();
-        workers
+        let done = workers
             .into_iter()
             .map(|w| w.join().map_err(|_| "an embedding thread panicked".to_string())?)
-            .collect::<Result<Vec<Vec<(usize, Vec<f32>)>>, String>>()
+            .collect::<Result<Vec<Vec<(usize, Vec<f32>)>>, String>>();
+        finished.store(true, Ordering::Relaxed);
+        done
     })?;
     let mut vectors: Vec<(usize, Vec<f32>)> = done.into_iter().flatten().collect();
     vectors.sort_by_key(|(i, _)| *i);
@@ -271,6 +353,28 @@ mod tests {
     }
 
     #[test]
+    fn a_large_tree_clusters_the_same_way_every_time() {
+        let mut x = 3u64;
+        let vectors: Vec<Vec<f32>> = (0..HNSW_FROM)
+            .map(|i| {
+                let mut v: Vec<f32> = (0..8)
+                    .map(|_| {
+                        x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                        (x >> 40) as f32 / (1u64 << 24) as f32 * 0.2
+                    })
+                    .collect();
+                v[i % 4] += 1.0;
+                unit(&v)
+            })
+            .collect();
+        let a = cluster(&vectors, 10);
+        assert_eq!(a, cluster(&vectors, 10));
+        assert!(!a.clusters.is_empty());
+        let group = |i: usize| i % 4;
+        assert!(a.edges.iter().all(|&(i, j, _)| group(i) == group(j)), "an edge joins two groups");
+    }
+
+    #[test]
     fn claims_use_extractor_lsp_module_ids() {
         let files = vec![
             File { module: "src/a b.ts".into(), text: String::new() },
@@ -288,6 +392,37 @@ mod tests {
              mod:app:shop/src/a_b.ts LIKELY IN cluster:app:shop/src/c.rs\n\
              mod:app:shop/src/a_b.ts LIKELY SIMILAR-TO mod:app:shop/src/c.rs @score:0.88"
         );
+    }
+
+    /// Counts its calls; a text's vector is its length and first byte.
+    #[derive(Default)]
+    struct Counting(AtomicUsize);
+
+    impl EmbedPort for Counting {
+        fn model(&self) -> String {
+            "counting".into()
+        }
+
+        fn embed(&self, text: &str) -> Result<Vec<f32>, String> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(unit(&[text.len() as f32, text.bytes().next().unwrap_or(0) as f32, 0.5]))
+        }
+    }
+
+    #[test]
+    fn cached_vectors_are_the_model_s_and_keyed_by_model_and_text() {
+        let dir = std::env::temp_dir().join(format!("taggart-cluster-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let inner = Counting::default();
+        let cached = Cached::new(&inner, &dir, "model-a");
+        let first = cached.embed("export const tax = 0.2").unwrap();
+        assert_eq!(cached.embed("export const tax = 0.2").unwrap(), first, "read back bit for bit");
+        assert_eq!((inner.0.load(Ordering::Relaxed), cached.hits.load(Ordering::Relaxed)), (1, 1));
+        cached.embed("export const rate = 0.2").unwrap();
+        assert_eq!(inner.0.load(Ordering::Relaxed), 2, "another text is embedded");
+        Cached::new(&inner, &dir, "model-b").embed("export const tax = 0.2").unwrap();
+        assert_eq!(inner.0.load(Ordering::Relaxed), 3, "another model starts cold");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

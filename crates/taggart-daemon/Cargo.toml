@@ -17,9 +17,15 @@ taggart-lawbuild = { workspace = true }
 taggart-kernel = { workspace = true }
 taggart-runner = { workspace = true }
 taggart-sqlite = { workspace = true }
+taggart-bus = { workspace = true }
 serde_json = "1"
-libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+base64 = "0.22"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "signal", "time", "sync", "macros"] }
 taggart-embed = { workspace = true, features = ["model"], optional = true }
 
 [features]
 embed = ["dep:taggart-embed"]
+
+[dev-dependencies]
+tempfile = "3"

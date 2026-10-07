@@ -205,6 +205,7 @@ pub enum Command {
     Blocked,
     Review(String),
     Closure,
+    Taint(String),
     Degraded,
     Calls,
     View(ViewArg),
@@ -232,6 +233,13 @@ pub enum Command {
     Fresh(String),
     Stale,
     Refresh { node: String, basis: String, content: String },
+    Ops,
+    Op(u64),
+    Pause(u64),
+    Resume(u64),
+    Cancel(u64),
+    /// An operation's command with a trailing `&`: started, not waited on.
+    Background(Box<Command>),
 }
 
 /// Every command, its usage, and what it does, for `:help`.
@@ -261,6 +269,7 @@ pub const HELP: &[(&str, &str)] = &[
     (":blocked", "writes waiting on an unresolved law"),
     (":review QUEUE", "held writes in a review queue"),
     (":closure", "what law/closure flagged at bootstrap"),
+    (":taint SOURCE[@sha256:FP]", "the live claims a source (or one artifact of it) asserts, and everything resting on them"),
     (":degraded", "nodes only their pins keep alive"),
     (":calls", "generic call heads that fired"),
     (":view head | branch NAME | as-of SEQ", "the view :find, :get, :about and :why read in"),
@@ -287,6 +296,12 @@ pub const HELP: &[(&str, &str)] = &[
     (":fresh NODE", "a derived node's freshness, and the refresh contract the current source is offered"),
     (":stale", "derived nodes that are stale or missing, and whether a refresh is offered"),
     (":refresh NODE BASIS", "refresh NODE at BASIS (- for the one it advertises) as the current source, with the content block that follows"),
+    ("COMMAND &", ":extract, :jobs, :retain and :replay are operations: with a trailing &, start one and go on without waiting"),
+    (":ops", "operations: running, paused, and those that finished lately"),
+    (":op ID", "an operation: its status, progress, and its answer once it finished"),
+    (":pause ID", "pause an operation; an extractor kept waiting too long is stopped, and :resume continues from its last batch"),
+    (":resume ID", "resume a paused operation"),
+    (":cancel ID", "cancel an operation; what its finished batches committed stays"),
 ];
 
 /// A command's usage and what it does, by its name (`:find`); `:q` is `:quit`.
@@ -370,7 +385,16 @@ pub fn parse(block: &Block) -> Result<Command, String> {
     if !block.body.is_empty() && !block.takes_content() {
         return Err(format!("{word} takes no content block"));
     }
-    let args = words(args_text);
+    let mut args = words(args_text);
+    if args.last().is_some_and(|w| w == "&") {
+        args.pop();
+        let rest = args.join(" ");
+        let inner = parse(&Block { head: format!("{word} {rest}"), ..block.clone() })?;
+        return match inner {
+            Command::Extract { .. } | Command::Jobs | Command::Retain | Command::Replay => Ok(Command::Background(Box::new(inner))),
+            _ => Err(format!("{word} is not an operation; only :extract, :jobs, :retain and :replay run in the background")),
+        };
+    }
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     let bad = || Err(usage(&word));
     let content = || dedent(&block.body);
@@ -402,6 +426,7 @@ pub fn parse(block: &Block) -> Result<Command, String> {
         (":blocked", []) => Command::Blocked,
         (":review", [q]) => Command::Review(q.to_string()),
         (":closure", []) => Command::Closure,
+        (":taint", [source]) => Command::Taint(source.to_string()),
         (":degraded", []) => Command::Degraded,
         (":calls", []) => Command::Calls,
         (":view", ["head"]) => Command::View(ViewArg::Head),
@@ -455,6 +480,16 @@ pub fn parse(block: &Block) -> Result<Command, String> {
         (":fresh", [n]) => Command::Fresh(n.to_string()),
         (":stale", []) => Command::Stale,
         (":refresh", [node, basis]) => Command::Refresh { node: node.to_string(), basis: basis.to_string(), content: content() },
+        (":ops", []) => Command::Ops,
+        (":op" | ":pause" | ":resume" | ":cancel", [id]) => {
+            let id = id.parse().map_err(|_| format!("`{id}` is not an operation id; :ops lists them"))?;
+            match word.as_str() {
+                ":op" => Command::Op(id),
+                ":pause" => Command::Pause(id),
+                ":resume" => Command::Resume(id),
+                _ => Command::Cancel(id),
+            }
+        }
         (w, _) if help(w).is_some() => return bad(),
         (w, _) => return Err(format!("unknown command `{w}`; try :help")),
     };

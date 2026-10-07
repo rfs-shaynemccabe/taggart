@@ -25,7 +25,7 @@ fn operator(socket: &Path) -> Client {
 }
 
 fn ok(c: &mut Client, r: Request) -> Reply {
-    c.call(r).unwrap().into_result().unwrap_or_else(|e| panic!("{e}"))
+    c.call_finished(r).unwrap().into_result().unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn install(c: &mut Client, label: &str, text: String) {

@@ -24,6 +24,7 @@ npm-debug.log*
 *.vsix
 
 # Local stores, logs, profiling
+/.taggart/
 *.sqlite
 *.sqlite-journal
 *.sqlite-wal

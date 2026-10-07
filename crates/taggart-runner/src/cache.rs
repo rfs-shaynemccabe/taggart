@@ -28,6 +28,12 @@ impl Cache {
         self.root.join("artifacts").join(fingerprint)
     }
 
+    /// Where a process source of this artifact may keep what it learns
+    /// between runs, so a new artifact starts with none of it.
+    pub fn state(&self, fingerprint: &str) -> PathBuf {
+        self.root.join("state").join(fingerprint)
+    }
+
     /// A verified artifact, if the cache has it.
     pub fn lookup(&self, fingerprint: &str) -> Option<PathBuf> {
         let dir = self.artifact(fingerprint);

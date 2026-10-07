@@ -23,6 +23,11 @@ case the object must exist too
     mod:a MUST PROVIDES cap:y
   expect reject `cap:y does not exist`
 
+case every missing node is named
+  write user:owner
+    mod:b MUST PROVIDES cap:y
+  expect reject `mod:b and cap:y do not exist: declare them`
+
 case an IS introduces its subject but needs its type
   write user:owner
     cap:z MUST IS Nonsense

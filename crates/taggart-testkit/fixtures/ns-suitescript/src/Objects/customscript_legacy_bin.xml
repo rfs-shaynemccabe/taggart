@@ -1,0 +1,5 @@
+<clientscript scriptid="customscript_legacy_bin">
+  <name>Legacy Bin</name>
+  <fieldchangedfunction>legacy_fieldChanged</fieldchangedfunction>
+  <scriptfile>[/SuiteScripts/legacy/bin_cs.js]</scriptfile>
+</clientscript>

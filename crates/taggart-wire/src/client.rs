@@ -22,6 +22,37 @@ const RESTART: Duration = Duration::from_secs(1);
 /// Something that answers requests: a socket, or a daemon in process.
 pub trait Transport {
     fn call(&mut self, request: Request) -> Result<Response, String>;
+
+    /// Calls, and when the request starts an operation, polls it until it
+    /// finishes: the response is then the operation's answer, or why it
+    /// failed, with the notes it raised.
+    fn call_finished(&mut self, request: Request) -> Result<Response, String> {
+        let started = self.call(request)?;
+        let Some(crate::Reply::Started(op)) = &started.result else { return Ok(started) };
+        let (id, mut notes) = (op.id, started.notes.clone());
+        let mut pause = Duration::from_millis(1);
+        loop {
+            let mut polled = self.call(Request::Operation { id })?;
+            notes.append(&mut polled.notes);
+            let op = match polled.result {
+                Some(crate::Reply::Operation(op)) if op.status.finished() => op,
+                Some(crate::Reply::Operation(_)) => {
+                    std::thread::sleep(pause);
+                    pause = (pause * 2).min(Duration::from_millis(100));
+                    continue;
+                }
+                _ => return Ok(polled),
+            };
+            notes.extend(op.notes);
+            let mut done = match (op.status, op.result, op.error) {
+                (crate::OpStatus::Done, Some(reply), _) => Response::ok(started.id, *reply),
+                (_, _, Some(e)) => Response::err(started.id, e),
+                (status, ..) => Response::err(started.id, crate::Error::engine(format!("operation {id} was {}", status.name()))),
+            };
+            done.notes = notes;
+            return Ok(done);
+        }
+    }
 }
 
 pub struct Client {

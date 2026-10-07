@@ -28,7 +28,7 @@ pub enum LogRecord {
     Commit {
         proposal: ProposalId,
         claim: ClaimId,
-        laws: Vec<LawUse>,
+        laws: Vec<LawArtifact>,
         #[serde(default)]
         effect: Option<Box<Effect>>,
     },
@@ -45,6 +45,66 @@ pub enum LogRecord {
     /// The law root: at bootstrap and whenever the active law set changes.
     /// `prev` is the root before, so the records chain.
     Laws { root: String, prev: Option<String>, leaves: Vec<LawLeaf> },
+}
+
+/// What a log record is, without its content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum LogKind {
+    Genesis,
+    Revision,
+    Proposal,
+    Verdict,
+    Commit,
+    Withdrawn,
+    Blocked,
+    Release,
+    Ref,
+    Laws,
+}
+
+impl LogKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LogKind::Genesis => "genesis",
+            LogKind::Revision => "revision",
+            LogKind::Proposal => "proposal",
+            LogKind::Verdict => "verdict",
+            LogKind::Commit => "commit",
+            LogKind::Withdrawn => "withdrawn",
+            LogKind::Blocked => "blocked",
+            LogKind::Release => "release",
+            LogKind::Ref => "ref",
+            LogKind::Laws => "laws",
+        }
+    }
+}
+
+impl LogRecord {
+    pub fn kind(&self) -> LogKind {
+        match self {
+            LogRecord::Genesis { .. } => LogKind::Genesis,
+            LogRecord::Revision(_) => LogKind::Revision,
+            LogRecord::Proposal { .. } => LogKind::Proposal,
+            LogRecord::Verdict { .. } => LogKind::Verdict,
+            LogRecord::Commit { .. } => LogKind::Commit,
+            LogRecord::Withdrawn(_) => LogKind::Withdrawn,
+            LogRecord::Blocked { .. } => LogKind::Blocked,
+            LogRecord::Release { .. } => LogKind::Release,
+            LogRecord::Ref { .. } => LogKind::Ref,
+            LogRecord::Laws { .. } => LogKind::Laws,
+        }
+    }
+
+    /// The proposal a record is about, if any.
+    pub fn proposal(&self) -> Option<ProposalId> {
+        match self {
+            LogRecord::Proposal { id, .. } => Some(*id),
+            LogRecord::Verdict { proposal, .. } | LogRecord::Commit { proposal, .. } | LogRecord::Blocked { proposal, .. } => {
+                Some(*proposal)
+            }
+            _ => None,
+        }
+    }
 }
 
 /// One active law, as the law root commits to it.
@@ -69,6 +129,41 @@ pub struct LawUse {
     pub fingerprint: String,
 }
 
+/// The laws that admitted a commit from one artifact: a component exports
+/// many laws, so its fingerprint is written once for all of them.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct LawArtifact {
+    pub fingerprint: String,
+    pub labels: Vec<String>,
+}
+
+impl LawArtifact {
+    /// `uses` grouped by fingerprint, each group's labels sorted.
+    pub fn group(uses: impl IntoIterator<Item = LawUse>) -> Vec<LawArtifact> {
+        let mut by: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+        for u in uses {
+            by.entry(u.fingerprint).or_default().push(u.law);
+        }
+        by.into_iter()
+            .map(|(fingerprint, mut labels)| {
+                labels.sort();
+                labels.dedup();
+                LawArtifact { fingerprint, labels }
+            })
+            .collect()
+    }
+
+    /// Each law in `groups`, by label.
+    pub fn uses(groups: &[LawArtifact]) -> Vec<LawUse> {
+        let mut out: Vec<LawUse> = groups
+            .iter()
+            .flat_map(|g| g.labels.iter().map(|l| LawUse { law: l.clone(), fingerprint: g.fingerprint.clone() }))
+            .collect();
+        out.sort();
+        out
+    }
+}
+
 /// A revision of an artifact node, with its content hash and parents (D1).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Revision {
@@ -91,8 +186,9 @@ pub struct Revision {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Effect {
     pub key: ClaimKey,
-    /// The claim text stored under the key; none for a retraction.
-    pub stored: Option<Claim>,
+    /// Whether the assertion's claim becomes the text stored under the key;
+    /// not for a retraction.
+    pub stores: bool,
     pub assertion: Assertion,
     /// Other claims' values the write superseded, with the retraction
     /// asserted on each.
@@ -184,4 +280,24 @@ pub struct Job {
     pub attempts: u32,
     pub not_before: u64,
     pub leased: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn law_uses_group_by_artifact_and_expand_back() {
+        let using = |law: &str, fingerprint: &str| LawUse { law: law.into(), fingerprint: fingerprint.into() };
+        let uses = vec![using("law/b", "f1"), using("law/c", "f2"), using("law/a", "f1"), using("law/a", "f1")];
+        let groups = LawArtifact::group(uses);
+        assert_eq!(
+            groups,
+            vec![
+                LawArtifact { fingerprint: "f1".into(), labels: vec!["law/a".into(), "law/b".into()] },
+                LawArtifact { fingerprint: "f2".into(), labels: vec!["law/c".into()] },
+            ]
+        );
+        assert_eq!(LawArtifact::uses(&groups), vec![using("law/a", "f1"), using("law/b", "f1"), using("law/c", "f2")]);
+    }
 }

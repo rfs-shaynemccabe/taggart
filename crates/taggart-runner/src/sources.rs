@@ -4,8 +4,9 @@
 //! specifier and config) against what it has resolved. A new or changed pin
 //! is resolved and verified; a producer is attached to the engine as exactly
 //! the artifact it pins; a pin that does not resolve or verify disables the
-//! source and raises a `health:` warning. Extractors run only when asked
-//! ([`Sources::extract`]), never per revision automatically.
+//! source and raises a `health:` warning. Extractors run when asked
+//! ([`Sources::extract`]), and on the revisions their `HAS input:` matches
+//! when the engine's jobs run with it as their host.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -20,8 +21,26 @@ use crate::{Registry, Resolved, Resolver, WasiHost};
 enum State {
     /// Verified. An extractor keeps its runner here; a producer's is attached
     /// to the engine.
-    Ready { resolved: Resolved, runner: Option<Box<dyn SourceRunner>>, kind: &'static str },
+    Ready { resolved: Resolved, runner: Held, kind: &'static str },
     Disabled(String),
+}
+
+/// Where a ready source's runner is.
+enum Held {
+    Here(Box<dyn SourceRunner>),
+    /// Lent for a run on another thread ([`Sources::lend`]).
+    Lent,
+    /// A producer's, attached to the engine.
+    Attached,
+}
+
+/// An extractor's runner, lent for a run on another thread, with what the
+/// run's writes are stamped with. Give it back with [`Sources::give_back`].
+pub struct Lent {
+    pub extractor: String,
+    pub runner: Box<dyn SourceRunner>,
+    pub fingerprint: String,
+    pub version: Option<String>,
 }
 
 struct Slot {
@@ -152,13 +171,13 @@ impl Sources {
         };
         let kind = runner.kind();
         match decl.kind {
-            SourceKind::Extractor => State::Ready { resolved, runner: Some(runner), kind },
+            SourceKind::Extractor => State::Ready { resolved, runner: Held::Here(runner), kind },
             SourceKind::Producer => {
                 let (again, wasi, limits, pool) = (resolved.clone(), self.wasi.clone(), self.limits, name.clone());
                 let start = move || exec::start(&again, &pool, SourceKind::Producer, config.clone(), &wasi, limits);
                 let producer = RunnerProducer::new(name, runner).pooled(self.limits.producer_concurrency, Box::new(start));
                 match engine.attach_producer(name, resolved.fingerprint(), Box::new(producer)) {
-                    Ok(()) => State::Ready { resolved, runner: None, kind },
+                    Ok(()) => State::Ready { resolved, runner: Held::Attached, kind },
                     Err(why) => State::Disabled(why),
                 }
             }
@@ -171,7 +190,8 @@ impl Sources {
     pub fn extract<B: Backend>(&mut self, engine: &mut Engine<B>, extractor: &str, node: &str, rev: Option<&str>) -> Result<RunReport, String> {
         let slot = self.slots.get_mut(extractor).ok_or_else(|| format!("{extractor} is not a declared source"))?;
         let (resolved, runner) = match &mut slot.state {
-            State::Ready { resolved, runner: Some(runner), .. } => (resolved, runner),
+            State::Ready { resolved, runner: Held::Here(runner), .. } => (resolved, runner),
+            State::Ready { runner: Held::Lent, .. } => return Err(format!("{extractor} is running elsewhere; try again when it is done")),
             State::Ready { .. } => return Err(format!("{extractor} is a producer, not an extractor")),
             State::Disabled(why) => return Err(format!("{extractor} is disabled: {why}")),
         };
@@ -199,7 +219,57 @@ impl Sources {
                 engine.raise_health(&format!("{extractor} wrote {}@{}, which could not be recorded: {e}", p.node, p.rev));
             }
         }
-        Ok(engine.run_extractor(extractor, &fingerprint, node, &r.rev, out.claims))
+        Ok(engine.run_extractor_as(extractor, &fingerprint, resolved.spec.version(), node, &r.rev, out.claims))
+    }
+
+    /// Whether `extractor` is a declared extractor that is ready to run,
+    /// here or lent.
+    pub fn can_extract(&self, extractor: &str) -> Result<(), String> {
+        match &self.slots.get(extractor).ok_or_else(|| format!("{extractor} is not a declared source"))?.state {
+            State::Ready { runner: Held::Here(_) | Held::Lent, .. } => Ok(()),
+            State::Ready { .. } => Err(format!("{extractor} is a producer, not an extractor")),
+            State::Disabled(why) => Err(format!("{extractor} is disabled: {why}")),
+        }
+    }
+
+    /// Lends a ready extractor's runner for a run on another thread.
+    /// `Ok(None)` when it is already lent.
+    pub fn lend(&mut self, extractor: &str) -> Result<Option<Lent>, String> {
+        let slot = self.slots.get_mut(extractor).ok_or_else(|| format!("{extractor} is not a declared source"))?;
+        match &mut slot.state {
+            State::Ready { resolved, runner: held @ Held::Here(_), .. } => {
+                let Held::Here(runner) = std::mem::replace(held, Held::Lent) else { unreachable!() };
+                let (fingerprint, version) = (resolved.fingerprint().to_string(), resolved.spec.version().map(str::to_string));
+                Ok(Some(Lent { extractor: extractor.to_string(), runner, fingerprint, version }))
+            }
+            State::Ready { runner: Held::Lent, .. } => Ok(None),
+            State::Ready { .. } => Err(format!("{extractor} is a producer, not an extractor")),
+            State::Disabled(why) => Err(format!("{extractor} is disabled: {why}")),
+        }
+    }
+
+    /// Takes back a lent runner. If the source changed meanwhile, it is
+    /// dropped, and the source's new runner stays.
+    pub fn give_back(&mut self, lent: Lent) {
+        let Some(slot) = self.slots.get_mut(&lent.extractor) else { return };
+        if let State::Ready { resolved, runner: held @ Held::Lent, .. } = &mut slot.state {
+            if resolved.fingerprint() == lent.fingerprint {
+                *held = Held::Here(lent.runner);
+            }
+        }
+    }
+
+    /// The revision of `node` an extractor reads: `rev`, or the head.
+    pub fn revision<B: Backend>(engine: &Engine<B>, node: &str, rev: Option<&str>) -> Result<Revision, String> {
+        let log = &engine.stores().log;
+        let info = match rev {
+            Some(r) => log.revision(node, r),
+            None => log.head_revision(node),
+        }
+        .ok_or_else(|| format!("{node} has no revision{}", rev.map(|r| format!(" {r}")).unwrap_or_default()))?;
+        let r = info.revision;
+        let content = engine.stores().blobs.get(&r.content_hash).ok_or_else(|| format!("{node}@{} has no content", r.rev))?;
+        Ok(Revision { node: node.to_string(), rev: r.rev.clone(), parents: r.parents.clone(), content })
     }
 
     /// Runs every ready extractor over the head of `node`.
@@ -207,7 +277,7 @@ impl Sources {
         let names: Vec<String> = self
             .slots
             .iter()
-            .filter(|(_, s)| matches!(s.state, State::Ready { runner: Some(_), .. }))
+            .filter(|(_, s)| matches!(s.state, State::Ready { runner: Held::Here(_), .. }))
             .map(|(n, _)| n.clone())
             .collect();
         names.into_iter().map(|n| (n.clone(), self.extract(engine, &n, node, None))).collect()
@@ -227,7 +297,11 @@ impl Sources {
             .map(|s| {
                 let (fingerprint, disabled, runs_as, running) = match &s.state {
                     State::Ready { resolved, runner, kind } => {
-                        (Some(resolved.fingerprint().to_string()), None, Some(*kind), runner.as_ref().is_none_or(|r| r.running()))
+                        let running = match runner {
+                            Held::Here(r) => r.running(),
+                            Held::Lent | Held::Attached => true,
+                        };
+                        (Some(resolved.fingerprint().to_string()), None, Some(*kind), running)
                     }
                     State::Disabled(why) => (None, Some(why.clone()), None, false),
                 };

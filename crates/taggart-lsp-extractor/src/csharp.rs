@@ -206,7 +206,7 @@ pub fn setup(root: &Path, files: &[String]) -> Result<Setup, String> {
     write("tree.sln", &solution(&loaded))?;
     let sln = dir.join("tree.sln").to_string_lossy().into_owned();
     let settings = json!({ "csharp": { "solutionPathOverride": sln } });
-    Ok(Setup { options: settings.clone(), settings, args: vec!["--solution".into(), sln], settle: true, projects: layout.owner })
+    Ok(Setup { options: settings.clone(), settings, args: vec!["--solution".into(), sln], settle: true, projects: layout.owner, ..Setup::default() })
 }
 
 /// The type declarations among a top-level `DocumentSymbol` and, for a

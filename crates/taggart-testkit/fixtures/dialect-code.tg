@@ -16,8 +16,8 @@ HiddenDependency MUST IS Type
   EXTENDS Finding
 
 IMPLEMENTS MUST IS Relation
-  HAS gloss: "S fulfils the contract of interface O"
-  RANGE Interface
+  HAS gloss: "S fulfils the contract of interface O, or is one script's declaration of global O"
+  RANGE Interface, Capability
 REQUIRES MUST IS Relation
   HAS gloss: "Module or document S needs capability or package O"
   DOMAIN Module, Document
@@ -49,18 +49,22 @@ project MUST IS ContextKey
 extractor:lsp MUST IS Extractor
   HAS implementation: `file://target/sources/lsp-process@sha256:{{lsp-process}}`
   HAS anchor: artifact
+  HAS input: `Tree`
   EMITS IS, REQUIRES, PROVIDES, IMPLEMENTS
 extractor:lsp-rust MUST IS Extractor
   HAS implementation: `file://target/sources/lsp-rust-process@sha256:{{lsp-rust-process}}`
   HAS anchor: artifact
+  HAS input: `Tree`
   EMITS IS, REQUIRES, PROVIDES, IMPLEMENTS
 extractor:lsp-csharp MUST IS Extractor
   HAS implementation: `file://target/sources/lsp-csharp-process@sha256:{{lsp-csharp-process}}`
   HAS anchor: artifact
+  HAS input: `Tree`
   EMITS IS, REQUIRES, PROVIDES, IMPLEMENTS
 extractor:lsp-json MUST IS Extractor
   HAS implementation: `file://target/sources/lsp-json-process@sha256:{{lsp-json-process}}`
   HAS anchor: artifact
+  HAS input: `Tree`
   EMITS IS, REQUIRES, PROVIDES, LINKS-TO
 agent:bob MUST IS Agent
 agent:eve MUST IS Agent

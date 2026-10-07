@@ -1,4 +1,4 @@
-//! `taggart [--owner PRINCIPAL] [--no-genesis] [--root DIR] [--registry URL] [--embed] [--refresh-concurrency N] [--prebuilt] [--store FILE [--no-daemon]] [--batch] [SCRIPT...]`
+//! `taggart [--owner PRINCIPAL] [--no-genesis] [--root DIR] [--registry URL] [--embed] [--refresh-concurrency N] [--prebuilt] [--store FILE [--no-daemon] [--upgrade-kernel]] [--batch] [SCRIPT...]`
 //!
 //! A REPL over a store. Without `--store`, the store is SQLite in memory,
 //! booted in this process. With `--store FILE`, the REPL is a client of the
@@ -35,7 +35,7 @@ use session::Session;
 use taggart_daemon::Options;
 
 const USAGE: &str = "usage: taggart [--owner PRINCIPAL] [--no-genesis] [--root DIR] [--registry URL] [--embed] \
-     [--refresh-concurrency N] [--prebuilt] [--store FILE [--no-daemon]] [--batch] [SCRIPT...]";
+     [--refresh-concurrency N] [--prebuilt] [--store FILE [--no-daemon] [--upgrade-kernel]] [--batch] [SCRIPT...]";
 
 struct Args {
     options: Options,

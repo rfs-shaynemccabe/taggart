@@ -1,13 +1,44 @@
 //! Reads: the `resolve` hook, lookups, and explanations.
 
+use std::collections::{BTreeMap, HashSet};
+
 use taggart_host::entry;
 use taggart_model::io::{AssertionView, Belief, Projection, ResolveInput, RevPoint, ViewFilter};
 use taggart_model::query::FreshnessInfo;
 use taggart_model::{Claim, ClaimId, ClaimKey, KeyObject, Modality, Term, Verdict};
-use taggart_ports::{Backend, FactPort, LawUse, LogPort, LogRecord, ProjectionPort, Seq, Support};
+use taggart_ports::{Assertion, Backend, FactPort, LawArtifact, LawUse, LogPort, LogRecord, ProjectionPort, Seq, StoredClaim, Support, SupportKind};
 
 use crate::schema;
 use crate::Engine;
+
+/// Each source's tool on its latest assertion in `series`, if that is live.
+fn stamps(series: &[Assertion]) -> Vec<(String, String)> {
+    let mut latest: BTreeMap<&str, &Assertion> = BTreeMap::new();
+    for a in series {
+        latest.insert(&a.source, a);
+    }
+    (latest.into_iter())
+        .filter(|(_, a)| !a.retracted && a.confidence > 0)
+        .filter_map(|(s, a)| Some((s.to_string(), a.context.as_ref()?.tool.clone()?)))
+        .collect()
+}
+
+/// [`Engine::taint`]'s breadth-first walk, which can stop and go on.
+#[derive(Clone, Debug, Default)]
+pub struct TaintWalk {
+    /// The claims found, in the order [`Engine::taint`] lists them.
+    pub found: Vec<ClaimId>,
+    /// The next found claim whose dependents are still to be read.
+    next: usize,
+    seen: HashSet<ClaimId>,
+}
+
+impl TaintWalk {
+    /// Whether every claim is found.
+    pub fn done(&self) -> bool {
+        self.next >= self.found.len()
+    }
+}
 
 /// The view a read is made in: a branch ref, a point in the log, or both.
 /// The default is the head of the whole log.
@@ -41,6 +72,9 @@ pub struct Resolved {
     pub projection: Projection,
     /// The subject's freshness, if a recipe derives it (kernel/generative).
     pub freshness: Option<FreshnessInfo>,
+    /// Each source's tool on its latest live assertion, for an extractor
+    /// its version and fingerprint ([`crate::stamp`]).
+    pub stamps: Vec<(String, String)>,
 }
 
 /// Why a claim is what it is: its supports, the verdicts on the proposals
@@ -52,6 +86,8 @@ pub struct Why {
     pub explanation: Vec<String>,
     /// The laws that admitted each commit of the claim.
     pub laws: Vec<LawUse>,
+    /// As [`Resolved::stamps`].
+    pub stamps: Vec<(String, String)>,
 }
 
 impl<B: Backend> Engine<B> {
@@ -75,6 +111,7 @@ impl<B: Backend> Engine<B> {
             return None;
         }
         let stored = self.stores.facts.claim(id)?;
+        let stamps = stamps(&series);
         let heads: Option<Vec<RevPoint>> =
             view.branch.as_ref().map(|b| self.stores.log.ref_heads(b, view.as_of).unwrap_or_default());
         let series = series
@@ -100,7 +137,7 @@ impl<B: Backend> Engine<B> {
         let belief: Belief = self.computing_for::<entry::Belief>(Some("rank"), &subject, &input).ok()?;
         let projection: Projection = self.computing_for::<entry::Projection>(Some("projection"), &subject, &input).ok()?;
         let freshness = self.freshness(&subject);
-        Some(Resolved { id: id.clone(), key: stored.key, claim: stored.claim, belief, projection, freshness })
+        Some(Resolved { id: id.clone(), key: stored.key, claim: stored.claim, belief, projection, freshness, stamps })
     }
 
     /// Visible live claims on `subject RELATION object`. The relation may be an
@@ -133,7 +170,7 @@ impl<B: Backend> Engine<B> {
         let relation = schema::canonical(&self.view(), relation);
         self.stores
             .facts
-            .about(subject)
+            .with_subject_relation(subject, &relation)
             .into_iter()
             .filter(|id| {
                 self.stores.facts.claim(id).is_some_and(|s| {
@@ -168,17 +205,22 @@ impl<B: Backend> Engine<B> {
         let mut proposals = Vec::new();
         let mut verdicts = Vec::new();
         let mut laws = Vec::new();
-        for (_, record) in self.stores.log.since(0) {
-            if let LogRecord::Commit { proposal, claim, laws: used, .. } = record {
-                if &claim == id {
+        // Each assertion lands at a commit; one superseding another claim
+        // lands at that claim's commit, so the commit's claim is checked.
+        let mut seqs: Vec<Seq> = self.stores.facts.series(id).iter().map(|a| a.seq).collect();
+        seqs.sort();
+        seqs.dedup();
+        for seq in seqs {
+            if let Some(LogRecord::Commit { proposal, claim, laws: used, .. }) = self.stores.log.get(seq) {
+                if &claim == id && !proposals.contains(&proposal) {
                     proposals.push(proposal);
-                    laws.extend(used.into_iter().filter(|u| !laws.contains(u)).collect::<Vec<_>>());
+                    laws.extend(LawArtifact::uses(&used).into_iter().filter(|u| !laws.contains(u)).collect::<Vec<_>>());
                 }
             }
         }
-        for (_, record) in self.stores.log.since(0) {
-            if let LogRecord::Verdict { proposal, law, verdict } = record {
-                if proposals.contains(&proposal) {
+        for proposal in &proposals {
+            for (_, record) in self.stores.log.for_proposal(*proposal) {
+                if let LogRecord::Verdict { law, verdict, .. } = record {
                     verdicts.push((law, verdict));
                 }
             }
@@ -188,6 +230,124 @@ impl<B: Backend> Engine<B> {
             verdicts,
             explanation: self.explanations.get(id).cloned().unwrap_or_default(),
             laws,
+            stamps: stamps(&self.stores.facts.series(id)),
+        }
+    }
+
+    /// The taint closure of `selector`, a source or `source@sha256:<fingerprint>`
+    /// (a prefix will do): the claims the source asserts, and of those only the
+    /// ones its latest assertion stamps with the fingerprint, then everything
+    /// that rests on them, transitively. Seeds first, each in id order, then
+    /// what rests on them in the order it is reached.
+    pub fn taint(&self, selector: &str) -> Vec<ClaimId> {
+        let mut walk = self.taint_walk(selector);
+        self.taint_more(&mut walk, usize::MAX);
+        walk.found
+    }
+
+    /// The start of [`Engine::taint`]'s walk: its seeds, found so far.
+    pub fn taint_walk(&self, selector: &str) -> TaintWalk {
+        let (source, fingerprint) = match selector.split_once("@sha256:") {
+            Some((s, fp)) => (s, Some(fp)),
+            None => (selector, None),
+        };
+        let mut seeds: Vec<ClaimId> = (self.stores.facts.supported_via(SupportKind::Asserted, source).into_iter())
+            .filter(|id| {
+                let Some(fp) = fingerprint else { return true };
+                let latest = self.stores.facts.series(id).into_iter().rev().find(|a| a.source == source);
+                latest
+                    .and_then(|a| a.context)
+                    .and_then(|c| c.tool)
+                    .is_some_and(|t| crate::stamped_fingerprint(&t).is_some_and(|f| f.starts_with(fp)))
+            })
+            .collect();
+        seeds.sort();
+        seeds.dedup();
+        let seen = seeds.iter().cloned().collect();
+        TaintWalk { found: seeds, next: 0, seen }
+    }
+
+    /// Walks on until `walk` has found `until` claims or found them all.
+    pub fn taint_more(&self, walk: &mut TaintWalk, until: usize) {
+        while walk.found.len() < until && walk.next < walk.found.len() {
+            let id = walk.found[walk.next].clone();
+            walk.next += 1;
+            for s in self.stores.facts.dependents(&id) {
+                if walk.seen.insert(s.claim.clone()) {
+                    walk.found.push(s.claim);
+                }
+            }
+        }
+    }
+
+    /// [`Engine::find_all_in`] a page at a time: of the candidates after key
+    /// `after`, the first `want` visible live claims, each with its key, and
+    /// whether any is left after them. A key orders the candidates and never
+    /// changes ([`FactPort::with_subject_relation_after`]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn find_after_in(
+        &self,
+        view: &ReadView,
+        subject: &str,
+        relation: &str,
+        object: &str,
+        show_suggested: bool,
+        after: Option<u64>,
+        want: usize,
+    ) -> (Vec<(u64, Resolved)>, bool) {
+        if let Some(of) = schema::relation_info(&self.view(), relation).and_then(|i| i.inverse) {
+            return self.find_after_in(view, object, &of, subject, show_suggested, after, want);
+        }
+        let relation = schema::canonical(&self.view(), relation);
+        let matches = |s: &StoredClaim| {
+            s.key.subject == subject
+                && s.key.relation == relation
+                && match &s.key.object {
+                    KeyObject::Node(o) | KeyObject::Value(o) => o == object,
+                    KeyObject::Attr => s.claim.object.canonical() == object,
+                }
+        };
+        let page = |after, n| self.stores.facts.with_subject_relation_after(subject, &relation, after, n);
+        self.visible_after(view, page, matches, show_suggested, after, want)
+    }
+
+    /// The claims about `node` visible and live in `view` a page at a time,
+    /// as [`Engine::find_after_in`] pages them.
+    pub fn about_after_in(&self, view: &ReadView, node: &str, after: Option<u64>, want: usize) -> (Vec<(u64, Resolved)>, bool) {
+        let page = |after, n| self.stores.facts.about_after(node, after, n);
+        self.visible_after(view, page, |_| true, true, after, want)
+    }
+
+    /// Reads keyed candidates from `page` until `want` of them that `keep`
+    /// accepts resolve visible and live, and one more shows the list goes on.
+    fn visible_after(
+        &self,
+        view: &ReadView,
+        page: impl Fn(Option<u64>, usize) -> Vec<(u64, ClaimId)>,
+        keep: impl Fn(&StoredClaim) -> bool,
+        show_suggested: bool,
+        mut after: Option<u64>,
+        want: usize,
+    ) -> (Vec<(u64, Resolved)>, bool) {
+        let chunk = (want + 1).clamp(16, 1024);
+        let mut out = Vec::new();
+        loop {
+            let candidates = page(after, chunk);
+            let exhausted = candidates.len() < chunk;
+            for (key, id) in candidates {
+                after = Some(key);
+                if !self.stores.facts.claim(&id).is_some_and(|s| keep(&s)) {
+                    continue;
+                }
+                let Some(r) = self.resolve_in(view, &id, show_suggested).filter(|r| r.belief.live && r.projection.visible) else { continue };
+                if out.len() == want {
+                    return (out, true);
+                }
+                out.push((key, r));
+            }
+            if exhausted {
+                return (out, false);
+            }
         }
     }
 

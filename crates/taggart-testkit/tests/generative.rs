@@ -630,3 +630,78 @@ fn a_missing_prompt_disables_its_recipes_and_a_new_prompt_stales_them() {
     assert!(after.offered, "{after:?}");
     assert_ne!(after.basis, before.basis, "the prompt's hash is part of the recipe hash");
 }
+
+const CURRIED: &str = "domain:billing MUST IS Domain
+recipe/summarize-in-domain MUST IS Recipe
+  HAS spec: \"Summarize the module for the domain\"
+  HAS mode: derive
+  HAS signature: `Domain, Module -> FileSummary`
+  HAS output: FileSummary
+  HAS reads: `content`
+recipe/summarize-for-billing MUST IS Recipe
+  HAS curries: recipe/summarize-in-domain
+  HAS binds: domain:billing
+rule/billing MUST IS Rule
+  HAS rule: `?m IS Module => Billing[?m] LIKELY IS FileSummary, derive(recipe/summarize-for-billing, Billing[?m], ?m)`
+";
+
+/// The summaries dialect, a recipe curried over `domain:billing`, and `mod:a`.
+fn curried() -> Harness {
+    let mut h = harness();
+    install(&mut h, "dialect/billing", CURRIED);
+    h.commit("domain:billing", "billing: invoices, tax and refunds");
+    module(&mut h, "mod:a", "; computes invoice tax totals");
+    h
+}
+
+#[test]
+fn a_curried_recipe_derives_from_one_input_and_its_contract_reads_the_bound_one_first() {
+    let mut h = curried();
+    let d = h.get("Billing[mod:a]", Observed, "DERIVES-FROM", "mod:a").expect("the derivation");
+    assert_eq!(d.claim.context("recipe"), Some("recipe/summarize-for-billing"));
+    let f = fresh(&h, "Billing[mod:a]");
+    assert_eq!((f.state.as_str(), f.offered, f.mode.as_str()), ("missing", true, "derive"), "{f:?}");
+    assert_eq!(f.inputs, [RevPoint::new("domain:billing", "r1"), RevPoint::new("mod:a", "r1")]);
+
+    let c = h.engine.contract(AGENT, "Billing[mod:a]").unwrap();
+    assert_eq!(c.recipe, "recipe/summarize-for-billing");
+    assert_eq!(c.spec, "Summarize the module for the domain", "the base recipe's contract");
+    let inputs: Vec<(&str, String)> = c.inputs.iter().map(|i| (i.node.as_str(), String::from_utf8_lossy(&i.content).into_owned())).collect();
+    assert_eq!(inputs[0], ("domain:billing", "billing: invoices, tax and refunds\n".to_string()));
+    assert_eq!(inputs[1].0, "mod:a");
+    let out = h.engine.refresh(AGENT, "Billing[mod:a]", &c.basis, &answer(&c)).unwrap();
+    assert!(out[0].is_committed(), "{out:#?}");
+    assert_eq!(fresh(&h, "Billing[mod:a]").state, "fresh");
+}
+
+#[test]
+fn a_new_revision_of_the_bound_node_stales_what_the_curried_recipe_derived() {
+    let mut h = curried();
+    refresh_all(&mut h);
+    let before = fresh(&h, "Billing[mod:a]");
+    assert_eq!(before.state, "fresh");
+    h.commit("domain:billing", "billing: invoices, tax, refunds and dunning");
+    let after = fresh(&h, "Billing[mod:a]");
+    assert_eq!((after.state.as_str(), after.offered), ("stale", true), "{after:?}");
+    assert_ne!(after.basis, before.basis);
+    assert_eq!(fresh(&h, "Summary[mod:a]").state, "fresh", "the uncurried summary does not read domain:billing");
+}
+
+#[test]
+fn the_contract_law_refuses_currying_a_fold_or_one_input_and_widening() {
+    let mut h = harness();
+    install(&mut h, "dialect/billing", CURRIED);
+    let refused = |h: &mut Harness, text: &str, why: &str| {
+        let outs = h.install("dialect/more", text);
+        let o = outs.iter().find(|o| !o.is_committed()).unwrap_or_else(|| panic!("{text} was admitted: {outs:#?}"));
+        assert_eq!(o.law(), Some("law/recipe-contract"), "{o:#?}");
+        assert!(o.why().iter().any(|w| w.contains(why)), "{o:#?}");
+    };
+    refused(&mut h, "recipe/x MUST IS Recipe\n  HAS curries: recipe/domain\n  HAS binds: domain:billing\n", "a fold");
+    refused(&mut h, "recipe/y MUST IS Recipe\n  HAS curries: recipe/file-summary\n  HAS binds: domain:billing\n", "takes one input");
+    refused(
+        &mut h,
+        "recipe/z MUST IS Recipe\n  HAS curries: recipe/summarize-in-domain\n  HAS binds: domain:billing\n  HAS input-cap: 64k tokens\n",
+        "takes its `input-cap`",
+    );
+}

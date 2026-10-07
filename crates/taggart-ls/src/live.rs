@@ -198,10 +198,18 @@ fn read(client: &mut Client) -> Option<(Dialect, String, u64)> {
     let head = head(client)?;
     let mut names = BTreeSet::new();
     for pattern in DECLARED {
-        let Reply::Matches(page) = call(client, Request::Query { pattern: pattern.to_string(), stamp: false, page: Page::default() })? else {
-            return None;
-        };
-        names.extend(page.items.into_iter().flat_map(|row| row.bindings.into_values()));
+        let mut cursor = None;
+        loop {
+            let page = Page { limit: None, cursor };
+            let Reply::Matches(page) = call(client, Request::Query { pattern: pattern.to_string(), stamp: false, page })? else {
+                return None;
+            };
+            names.extend(page.items.into_iter().flat_map(|row| row.bindings.into_values()));
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                break;
+            }
+        }
     }
     let mut text = String::new();
     for name in names {

@@ -100,6 +100,44 @@ fn unless_suppresses_and_releases() {
 }
 
 #[test]
+fn unless_reaches_only_the_firings_it_matches() {
+    let mut h = Harness::code();
+    h.observe("mod:a", "mod:a IS Module");
+    h.say_one("agent:bob", "mod:a LIKELY REQUIRES cap:y");
+    h.say_one("agent:bob", "mod:a LIKELY REQUIRES cap:z");
+    let y = "Finding(rule/hidden-dependency:mod:a,cap:y)";
+    let z = "Finding(rule/hidden-dependency:mod:a,cap:z)";
+    assert!(h.holds(y, Empirical, "IS", "HiddenDependency") && h.holds(z, Empirical, "IS", "HiddenDependency"));
+
+    h.observe("mod:a", "mod:a IS Module\nmod:a REQUIRES cap:y");
+    assert!(!h.holds(y, Empirical, "IS", "HiddenDependency"), "suppressed by its own observation");
+    assert!(h.holds(z, Empirical, "IS", "HiddenDependency"), "untouched by another's");
+
+    h.observe("mod:a", "mod:a IS Module");
+    assert!(h.holds(y, Empirical, "IS", "HiddenDependency") && h.holds(z, Empirical, "IS", "HiddenDependency"));
+}
+
+#[test]
+fn many_unless_claims_at_once_are_evaluated_in_full() {
+    let mut h = Harness::code();
+    h.observe("mod:a", "mod:a IS Module");
+    let caps: Vec<String> = (0..70).map(|i| format!("cap:c{i}")).collect();
+    let declared: Vec<String> = caps.iter().map(|c| format!("{c} MUST IS Capability")).collect();
+    h.declare(&declared.join("\n"));
+    for c in &caps {
+        h.say_one("agent:bob", &format!("mod:a LIKELY REQUIRES {c}"));
+    }
+    let finding = |c: &str| format!("Finding(rule/hidden-dependency:mod:a,{c})");
+    assert!(caps.iter().all(|c| h.holds(&finding(c), Empirical, "IS", "HiddenDependency")), "all found");
+    let observed: String = caps.iter().map(|c| format!("\nmod:a REQUIRES {c}")).collect();
+    h.observe("mod:a", &format!("mod:a IS Module{observed}"));
+    assert!(caps.iter().all(|c| !h.holds(&finding(c), Empirical, "IS", "HiddenDependency")), "all suppressed");
+
+    h.observe("mod:a", "mod:a IS Module");
+    assert!(caps.iter().all(|c| h.holds(&finding(c), Empirical, "IS", "HiddenDependency")), "all released");
+}
+
+#[test]
 fn shared_heads_and_generic_calls() {
     let mut h = Harness::code();
     h.install(

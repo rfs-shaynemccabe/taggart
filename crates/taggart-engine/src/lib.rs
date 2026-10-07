@@ -14,8 +14,10 @@ mod confront;
 mod conformance;
 mod continuity;
 mod eval;
+mod extract;
 mod generative;
 mod open;
+pub mod ops;
 mod pattern;
 pub mod pin;
 mod pipeline;
@@ -40,11 +42,12 @@ use taggart_host::{entry, Call, Entry, Host, Package, QueryProvider};
 use taggart_model::io::{Cell, DeclKind, Declaration, KeyInput, KeyOutput};
 use taggart_model::{Claim, ClaimId, Rule, Write};
 use taggart_ports::memory::Memory;
-use taggart_ports::{Assertion, Backend, Edge, EmbedPort, Effect, LogPort, LogRecord, ProposalId, Stores, SupportKind};
+use taggart_ports::{Assertion, Backend, Edge, EmbedPort, Effect, LogKind, LogPort, LogRecord, ProposalId, Stores, SupportKind};
 
-pub use artifacts::{RunReport, SourceDecl, SourceKind};
+pub use artifacts::{stamp, stamped_fingerprint, PendingRun, RunReport, SourceDecl, SourceKind};
 pub use confront::Triple;
 pub use eval::RecordedCall;
+pub use extract::{ExtractHost, LeasedExtraction, Skipped};
 pub use pattern::Row;
 pub use pin::{law_pins, DirSource, LawPinDecl, LawSource, MemorySource, Pin};
 pub use pipeline::{Check, SubmitOutcome};
@@ -52,11 +55,11 @@ pub use generative::{RefreshContract, RefreshInput, VocabularyEntry};
 pub use react::{Delivery, Produced, Producer, ProducerOutput};
 pub use replay::Replayed;
 pub use require::{Requirement, Unmet};
-pub use resolve::{ReadView, Resolved, Why};
+pub use resolve::{ReadView, Resolved, TaintWalk, Why};
 pub use retention::Retention;
 pub use root::{LeafDiff, Proof, Root};
 pub use social::DAY;
-pub use upgrade::Readmission;
+pub use upgrade::{KernelUpgrade, Readmission};
 
 use crate::eval::ActiveRule;
 use crate::queries::{BootQueries, Queries};
@@ -68,6 +71,10 @@ pub enum EngineError {
     KernelParse(String),
     #[error("kernel declaration error: {0}")]
     Kernel(String),
+    /// The store runs `had`, not `want` (label, text sha256);
+    /// [`Engine::open_upgrading`] upgrades it.
+    #[error("the store was bootstrapped from {} (kernel text sha256:{}), not {} (sha256:{})", had.0, had.1, want.0, want.1)]
+    KernelChanged { had: (String, String), want: (String, String) },
     #[error("root law {law} cannot be loaded: {reason}")]
     KernelLaw { law: String, reason: String },
     #[error("no law serves hook {hook}{}", part.as_ref().map(|p| format!(" part {p}")).unwrap_or_default())]
@@ -93,6 +100,9 @@ pub(crate) struct LoadedLaw {
     /// The error is an artifact or suite that is not available yet.
     pub missing: bool,
 }
+
+/// A root kernel's hooks and laws, by name.
+pub(crate) type RootLaws = (BTreeMap<String, HookDef>, BTreeMap<String, LoadedLaw>);
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Blocked {
@@ -156,6 +166,8 @@ pub struct Engine<B: Backend = Memory> {
     pub(crate) explanations: HashMap<ClaimId, Vec<String>>,
     pub(crate) delta: VecDeque<ClaimId>,
     pub(crate) reeval: BTreeSet<String>,
+    /// Claims that opened or closed under a rule's `UNLESS` relation, by rule.
+    pub(crate) unless_delta: VecDeque<(String, ClaimId)>,
     pub(crate) changed: BTreeSet<ClaimId>,
     pub(crate) touched: BTreeSet<Triple>,
     pub(crate) activation_pending: bool,
@@ -169,6 +181,12 @@ pub struct Engine<B: Backend = Memory> {
     /// `schema::types` and `schema::relation_info` answers at the live view,
     /// valid while the facts and projection generations are the recorded ones.
     pub(crate) schema_memo: RefCell<eval::SchemaMemo>,
+    /// `schema::laws` answers at the live view, each valid while what it read
+    /// is unchanged.
+    pub(crate) law_memo: RefCell<eval::LawMemo>,
+    /// What each declared extractor runs on, valid while the facts and
+    /// projection generations are the recorded ones.
+    pub(crate) extract_memo: RefCell<Option<((u64, u64), Vec<extract::Declared>)>>,
     /// The claims of the install in progress, keyed or not.
     pub(crate) batch: Option<Vec<Claim>>,
     /// Nodes whose declaration the install in progress refused: law and why.
@@ -200,6 +218,9 @@ pub struct Engine<B: Backend = Memory> {
     pub(crate) dirty: BTreeSet<(&'static str, String)>,
     /// A digest of each snapshot entry as last synced.
     pub(crate) persisted: HashMap<&'static str, u64>,
+    /// A reader beside the store's writer ([`Engine::open_reader`]): it
+    /// writes nothing, not even the blobs and jobs loading a law writes.
+    pub(crate) read_only: bool,
 }
 
 impl<B: Backend> Engine<B> {
@@ -273,33 +294,7 @@ impl<B: Backend> Engine<B> {
         let claims = Self::kernel_claims(kernel, text)?;
         let mut engine = Self::empty(stores, host, source, kernel, text, packages, conformance);
 
-        let view = BootView(&claims);
-        engine.hooks = schema::hooks(&view, kernel).map_err(EngineError::Kernel)?;
-        schema::check_hook_order(&engine.hooks).map_err(EngineError::Kernel)?;
-        let mut laws = Vec::new();
-        for def in schema::laws(&view).map_err(EngineError::Kernel)? {
-            let law = engine.fetch_law(def);
-            if let Some(reason) = &law.error {
-                return Err(EngineError::KernelLaw { law: law.def.label.clone(), reason: reason.clone() });
-            }
-            laws.push(law);
-        }
-        for mut law in laws {
-            engine.verify(&mut law);
-            if let Some(reason) = &law.error {
-                return Err(EngineError::KernelLaw { law: law.def.label.clone(), reason: reason.clone() });
-            }
-            engine.laws.insert(law.def.label.clone(), law);
-        }
-        if engine.conformance {
-            let laws = engine.laws.clone();
-            for law in laws.values() {
-                engine
-                    .own_requirements(law, &laws)
-                    .map_err(|u| EngineError::Requirement { law: u.law, requires: u.requires, why: u.why })?;
-            }
-        }
-
+        (engine.hooks, engine.laws) = engine.root_laws(kernel, &claims)?;
         for claim in &claims {
             let key: KeyOutput = engine
                 .computing_with::<entry::Key>(Some("key"), &KeyInput { claim: claim.clone() }, &mut BootQueries(&claims))
@@ -310,6 +305,41 @@ impl<B: Backend> Engine<B> {
         engine.settle();
         engine.closure = engine.check_closure(&claims);
         Ok(engine)
+    }
+
+    /// A root kernel's hooks and laws, from its claims: each law must
+    /// resolve, pass its conformance suite, and meet its requirements.
+    pub(crate) fn root_laws(
+        &mut self,
+        kernel: &str,
+        claims: &[Claim],
+    ) -> Result<RootLaws, EngineError> {
+        let view = BootView(claims);
+        let hooks = schema::hooks(&view, kernel).map_err(EngineError::Kernel)?;
+        schema::check_hook_order(&hooks).map_err(EngineError::Kernel)?;
+        let mut fetched = Vec::new();
+        for def in schema::laws(&view).map_err(EngineError::Kernel)? {
+            let law = self.fetch_law(def);
+            if let Some(reason) = &law.error {
+                return Err(EngineError::KernelLaw { law: law.def.label.clone(), reason: reason.clone() });
+            }
+            fetched.push(law);
+        }
+        let mut laws = BTreeMap::new();
+        for mut law in fetched {
+            self.verify(&mut law);
+            if let Some(reason) = &law.error {
+                return Err(EngineError::KernelLaw { law: law.def.label.clone(), reason: reason.clone() });
+            }
+            laws.insert(law.def.label.clone(), law);
+        }
+        if self.conformance {
+            for law in laws.values() {
+                self.own_requirements(law, &laws)
+                    .map_err(|u| EngineError::Requirement { law: u.law, requires: u.requires, why: u.why })?;
+            }
+        }
+        Ok((hooks, laws))
     }
 
     /// An engine over `stores` with nothing loaded.
@@ -348,6 +378,7 @@ impl<B: Backend> Engine<B> {
             explanations: HashMap::new(),
             delta: VecDeque::new(),
             reeval: BTreeSet::new(),
+            unless_delta: VecDeque::new(),
             changed: BTreeSet::new(),
             touched: BTreeSet::new(),
             activation_pending: false,
@@ -358,6 +389,8 @@ impl<B: Backend> Engine<B> {
             warnings: Vec::new(),
             lineage_memo: RefCell::default(),
             schema_memo: RefCell::default(),
+            law_memo: RefCell::default(),
+            extract_memo: RefCell::default(),
             batch: None,
             refused_nodes: BTreeMap::new(),
             demoted_nodes: BTreeMap::new(),
@@ -373,6 +406,7 @@ impl<B: Backend> Engine<B> {
             gen: generative::State::default(),
             dirty: BTreeSet::new(),
             persisted: HashMap::new(),
+            read_only: false,
         }
     }
 
@@ -410,7 +444,7 @@ impl<B: Backend> Engine<B> {
         let edge = Edge { claim: key.id.clone(), kind: SupportKind::Asserted, via: self.kernel.clone(), because: Vec::new() };
         let effect = Effect {
             key: key.key.clone(),
-            stored: Some(claim.clone()),
+            stores: true,
             assertion: assertion.clone(),
             superseded: Vec::new(),
             removed: Vec::new(),
@@ -512,8 +546,10 @@ impl<B: Backend> Engine<B> {
         };
         match self.host.load(&bytes, &pin.fingerprint) {
             Ok(pkg) => {
-                self.stores.blobs.put(bytes);
-                let _ = self.stores.blobs.pin(&pin.fingerprint, &def.label);
+                if !self.read_only {
+                    self.stores.blobs.put(bytes);
+                    let _ = self.stores.blobs.pin(&pin.fingerprint, &def.label);
+                }
                 self.packages.insert(pin.fingerprint.clone(), pkg.clone());
                 LoadedLaw { def, package: Some(pkg), error: None, missing: false }
             }
@@ -527,7 +563,7 @@ impl<B: Backend> Engine<B> {
     /// matches until the artifact is available again.
     pub fn evict_artifact(&mut self, fingerprint: &str) -> Result<(), EngineError> {
         use taggart_ports::BlobPort;
-        for (seq, r) in self.stores.log.since(0) {
+        for (seq, r) in self.stores.log.of_kind(LogKind::Commit) {
             if let LogRecord::Commit { laws, .. } = r {
                 if laws.iter().any(|l| l.fingerprint == fingerprint) {
                     self.stores.blobs.unpin(fingerprint, &format!("commit:{seq}"));
@@ -557,7 +593,7 @@ impl<B: Backend> Engine<B> {
     /// An unresolved law whose artifact or suite may arrive later: retried.
     pub(crate) fn missing(&mut self, def: LawDef, error: String) -> LoadedLaw {
         use taggart_ports::QueuePort;
-        if self.retrying.insert(def.label.clone()) {
+        if self.retrying.insert(def.label.clone()) && !self.read_only {
             self.stores.queue.enqueue("law-retry", def.label.clone().into_bytes(), self.now);
         }
         LoadedLaw { def, package: None, error: Some(error), missing: true }
@@ -750,7 +786,11 @@ impl Engine<Memory> {
     /// An independent copy of this store and its loaded laws, with no law
     /// source of its own.
     pub(crate) fn fork(&self) -> Engine<Memory> {
-        self.detached(self.stores.clone())
+        let fork = self.detached(self.stores.clone());
+        // A cloned store keeps its node generations and liveness, so every
+        // cached law still checks against the same claims.
+        *fork.law_memo.borrow_mut() = self.law_memo.borrow().clone();
+        fork
     }
 }
 
@@ -784,6 +824,7 @@ impl<B: Backend> Engine<B> {
             explanations: self.explanations.clone(),
             delta: self.delta.clone(),
             reeval: self.reeval.clone(),
+            unless_delta: self.unless_delta.clone(),
             changed: self.changed.clone(),
             touched: self.touched.clone(),
             activation_pending: self.activation_pending,
@@ -794,6 +835,8 @@ impl<B: Backend> Engine<B> {
             warnings: self.warnings.clone(),
             lineage_memo: RefCell::default(),
             schema_memo: RefCell::default(),
+            law_memo: RefCell::default(),
+            extract_memo: RefCell::default(),
             batch: None,
             refused_nodes: BTreeMap::new(),
             demoted_nodes: BTreeMap::new(),
@@ -809,6 +852,7 @@ impl<B: Backend> Engine<B> {
             gen: self.gen.clone(),
             dirty: BTreeSet::new(),
             persisted: HashMap::new(),
+            read_only: false,
         }
     }
 }

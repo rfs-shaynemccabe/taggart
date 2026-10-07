@@ -16,6 +16,7 @@ members = [
     "crates/taggart-lawbuild",
     "crates/taggart-kernel",
     "crates/taggart-wire",
+    "crates/taggart-bus",
     "crates/taggart-daemon",
     "crates/taggart-cli",
     "crates/taggart-source-sdk",
@@ -43,6 +44,7 @@ default-members = [
     "crates/taggart-lawbuild",
     "crates/taggart-kernel",
     "crates/taggart-wire",
+    "crates/taggart-bus",
     "crates/taggart-daemon",
     "crates/taggart-cli",
     "crates/taggart-source-sdk",
@@ -76,6 +78,7 @@ taggart-kernel = { path = "crates/taggart-kernel" }
 taggart-source-sdk = { path = "crates/taggart-source-sdk" }
 taggart-runner = { path = "crates/taggart-runner" }
 taggart-wire = { path = "crates/taggart-wire" }
+taggart-bus = { path = "crates/taggart-bus" }
 taggart-daemon = { path = "crates/taggart-daemon" }
 taggart-embed = { path = "crates/taggart-embed", default-features = false }
 

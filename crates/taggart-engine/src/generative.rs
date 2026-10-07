@@ -163,6 +163,9 @@ pub(crate) struct Recipe {
     pub prompt: Option<Result<String, String>>,
     pub schema: Option<String>,
     pub hash: String,
+    /// A curried recipe's bound node (`HAS binds:`): its base's first input,
+    /// read before the inputs a rule gives.
+    pub bound: Option<String>,
 }
 
 /// A derived node: a rule's output, or an interior node of a fold's tree.
@@ -279,6 +282,9 @@ impl<B: Backend> Engine<B> {
             return Err(format!("{label} is not a declared Recipe"));
         }
         let latest = |name: &str| schema::latest_attr(&view, label, name);
+        if let Some(base) = latest("curries") {
+            return self.curried(label, &base, latest("binds"));
+        }
         let mode = latest("mode").ok_or_else(|| format!("{label} declares no mode"))?;
         let spec = latest("spec").ok_or_else(|| format!("{label} declares no spec"))?;
         let spec = if spec.starts_with("blob:") { self.pinned_text(&spec).map_err(|e| format!("{label}'s spec: {e}"))? } else { spec };
@@ -336,7 +342,28 @@ impl<B: Backend> Engine<B> {
             schema,
             hash: sha256_hex(hashed.as_bytes()),
             signature,
+            bound: None,
         })
+    }
+
+    /// A partially applied recipe (README 5.5): `base` with its first input
+    /// bound to `bound`. It is the base's contract over one input fewer, and
+    /// its hash is the base's and the bound node's, whose revision then
+    /// enters each basis as the first input read.
+    fn curried(&self, label: &str, base: &str, bound: Option<String>) -> Result<Recipe, String> {
+        let bound = bound.ok_or_else(|| format!("{label} curries {base} and binds nothing"))?;
+        if schema::latest_attr(&self.view(), base, "curries").is_some() {
+            return Err(format!("{label} curries {base}, which is itself curried"));
+        }
+        let mut r = self.recipe(base).map_err(|e| format!("{label} curries {base}: {e}"))?;
+        if r.signature.is_fold() || r.signature.inputs.len() < 2 {
+            return Err(format!("{label} curries {base}, which takes no input to spare"));
+        }
+        r.signature.inputs.remove(0);
+        r.hash = sha256_hex(format!("{}\u{1e}{bound}", r.hash).as_bytes());
+        r.label = label.to_string();
+        r.bound = Some(bound);
+        Ok(r)
     }
 
     // ------------------------------------------------------------ derived nodes
@@ -359,7 +386,8 @@ impl<B: Backend> Engine<B> {
         let d = self.compute_derivations();
         let mut readers: HashMap<String, BTreeSet<String>> = HashMap::new();
         for x in d.values() {
-            for i in &x.inputs {
+            let bound = self.recipe(&x.recipe).ok().and_then(|r| r.bound);
+            for i in bound.iter().chain(&x.inputs) {
                 readers.entry(i.clone()).or_default().insert(x.node.clone());
             }
         }
@@ -524,7 +552,7 @@ impl<B: Backend> Engine<B> {
         let mut out: Vec<RefreshView> = self
             .stores
             .facts
-            .about(node)
+            .with_object(node, REFRESHES)
             .into_iter()
             .filter_map(|id| {
                 let s = self.stores.facts.claim(&id)?;
@@ -580,7 +608,7 @@ impl<B: Backend> Engine<B> {
         let settled = self
             .stores
             .facts
-            .about(node)
+            .with_object(node, "SETTLED")
             .into_iter()
             .filter_map(|id| self.usable(&id))
             .filter(|s| s.key.relation == "SETTLED" && s.claim.object_id() == node)
@@ -623,11 +651,9 @@ impl<B: Backend> Engine<B> {
                     out.push('\n');
                 }
                 Read::Claims(rels) => {
-                    let mut lines: Vec<String> = self
-                        .stores
-                        .facts
-                        .about(node)
-                        .into_iter()
+                    let mut lines: Vec<String> = rels
+                        .iter()
+                        .flat_map(|r| self.stores.facts.with_subject_relation(node, r))
                         .filter_map(|id| self.usable(&id))
                         .filter(|s| s.key.subject == node && rels.iter().any(|r| *r == s.key.relation))
                         .filter(|s| !self.found_by(&s.id, derived))
@@ -666,7 +692,7 @@ impl<B: Backend> Engine<B> {
         let mut inputs = Vec::new();
         let mut waiting = Vec::new();
         let mut hashed = recipe.hash.clone();
-        for i in &d.inputs {
+        for i in recipe.bound.iter().chain(&d.inputs) {
             let rev = match all.get(i) {
                 Some(input) => {
                     let cutoff = self.recipe(&input.recipe).map(|r| r.cutoff).unwrap_or_default();
@@ -733,7 +759,7 @@ impl<B: Backend> Engine<B> {
         };
         let basis = self.basis(all, d, &recipe);
         let reconstructed = latest.as_ref().and_then(|r| r.rev.as_ref()).is_some_and(|rev| {
-            self.stores.facts.about(&d.node).into_iter().filter_map(|id| self.usable(&id)).any(|s| {
+            self.stores.facts.with_subject_relation(&d.node, "reconstructs").into_iter().filter_map(|id| self.usable(&id)).any(|s| {
                 s.key.subject == d.node && s.claim.via_has && s.key.relation == "reconstructs" && s.claim.context("rev") == Some(rev)
             })
         });
@@ -801,6 +827,26 @@ impl<B: Backend> Engine<B> {
     pub fn stale_nodes(&self) -> Vec<FreshnessInfo> {
         let all = self.derivations();
         all.values().map(|d| self.freshness_of(&all, d).0).filter(|f| f.state != "fresh").collect()
+    }
+
+    /// [`Engine::stale_nodes`] a page at a time: of the derived nodes after
+    /// `after`, in id order, the first `want` that are not fresh, and
+    /// whether one more is left after them.
+    pub fn stale_after(&self, after: Option<&str>, want: usize) -> (Vec<FreshnessInfo>, bool) {
+        let all = self.derivations();
+        let from = after.map_or(std::ops::Bound::Unbounded, |a| std::ops::Bound::Excluded(a.to_string()));
+        let mut out = Vec::new();
+        for d in all.range((from, std::ops::Bound::Unbounded)).map(|(_, d)| d) {
+            let f = self.freshness_of(&all, d).0;
+            if f.state == "fresh" {
+                continue;
+            }
+            if out.len() == want {
+                return (out, true);
+            }
+            out.push(f);
+        }
+        (out, false)
     }
 
     /// The refresh contract a producer would get for a node now: `None` if
@@ -880,7 +926,7 @@ impl<B: Backend> Engine<B> {
             let mut lines: Vec<String> = self
                 .stores
                 .facts
-                .about(i)
+                .with_subject(i)
                 .into_iter()
                 .filter_map(|id| self.usable(&id))
                 .filter(|s| s.key.subject == *i && s.key.relation != DERIVES_FROM)
@@ -1101,9 +1147,8 @@ impl<B: Backend> Engine<B> {
     pub fn prompts(&self) -> Vec<(String, String)> {
         let view = self.view();
         let mut out: Vec<(String, String)> = view
-            .with_relation("IS")
+            .with_object("IS", "Prompt")
             .into_iter()
-            .filter(|(_, c)| !c.via_has && c.object_id() == "Prompt")
             .filter_map(|(_, c)| {
                 let p = c.subject_id();
                 Some((p.clone(), schema::latest_attr(&view, &p, "text")?))

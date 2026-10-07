@@ -15,6 +15,11 @@ use crate::pin::Pin;
 pub trait ClaimView {
     /// Usable claims whose subject is `node`. Relations are canonical.
     fn about(&self, node: &str) -> Vec<(Option<ClaimId>, Claim)>;
+    /// [`ClaimView::about`] for one canonical relation (or attribute name),
+    /// which a view may find without reading the node's other claims.
+    fn about_relation(&self, node: &str, relation: &str) -> Vec<(Option<ClaimId>, Claim)> {
+        self.about(node).into_iter().filter(|(_, c)| c.relation == relation).collect()
+    }
     /// Usable claims with this canonical relation.
     fn with_relation(&self, relation: &str) -> Vec<(Option<ClaimId>, Claim)>;
     /// Usable claims with this canonical relation whose object is the node
@@ -40,6 +45,17 @@ pub trait ClaimView {
     }
     /// [`relation_info`] of `name`, cached on the same terms as [`ClaimView::memo_types`].
     fn memo_relation(&self, _name: &str, compute: &dyn Fn() -> Option<RelationInfo>) -> Option<RelationInfo> {
+        compute()
+    }
+    /// The nodes some `MUST IS Law` claim declares, cached on the same terms
+    /// as [`ClaimView::memo_types`]; they are read from the claims about [`LAW`].
+    fn memo_law_labels(&self, compute: &dyn Fn() -> Vec<String>) -> Vec<String> {
+        compute()
+    }
+    /// The laws `label` declares, cached on the same terms as
+    /// [`ClaimView::memo_types`]; they are read from the claims whose subject
+    /// is `label`.
+    fn memo_law(&self, _label: &str, compute: &dyn Fn() -> Result<Vec<LawDef>, String>) -> Result<Vec<LawDef>, String> {
         compute()
     }
 }
@@ -70,6 +86,12 @@ impl ClaimView for Layered<'_> {
     fn about(&self, node: &str) -> Vec<(Option<ClaimId>, Claim)> {
         let mut out = self.0.about(node);
         out.extend(BootView(self.1).about(node));
+        out
+    }
+
+    fn about_relation(&self, node: &str, relation: &str) -> Vec<(Option<ClaimId>, Claim)> {
+        let mut out = self.0.about_relation(node, relation);
+        out.extend(BootView(self.1).about_relation(node, relation));
         out
     }
 
@@ -109,12 +131,19 @@ pub fn attr_text(claims: &[Claim], name: &str) -> Option<String> {
     attr(claims, name).first().map(|t| text(t))
 }
 
+/// `attr_text(&declarations(view, node), name)`, reading only that attribute.
+pub fn declared_attr(view: &dyn ClaimView, node: &str, name: &str) -> Option<String> {
+    let decls: Vec<Claim> =
+        view.about_relation(node, name).into_iter().map(|(_, c)| c).filter(|c| c.modality == Modality::Must && !c.negated).collect();
+    attr_text(&decls, name)
+}
+
 /// The most recently asserted `node MUST HAS name:` value. A re-pin appends
 /// a new value rather than replacing the old one, from another install as
 /// easily as the same one, so the newest is current (README 4.9: the claim
 /// history is the lockfile).
 pub fn latest_attr(view: &dyn ClaimView, node: &str, name: &str) -> Option<String> {
-    view.about(node)
+    view.about_relation(node, name)
         .into_iter()
         .enumerate()
         .filter(|(_, (_, c))| c.modality == Modality::Must && !c.negated && c.via_has && c.relation == name)
@@ -124,7 +153,7 @@ pub fn latest_attr(view: &dyn ClaimView, node: &str, name: &str) -> Option<Strin
 
 /// Every usable `node HAS name: v`, at any modality, as text.
 pub fn attr_values(view: &dyn ClaimView, node: &str, name: &str) -> Vec<String> {
-    view.about(node).into_iter().filter(|(_, c)| c.via_has && c.relation == name).map(|(_, c)| text(&c.object)).collect()
+    view.about_relation(node, name).into_iter().filter(|(_, c)| c.via_has && c.relation == name).map(|(_, c)| text(&c.object)).collect()
 }
 
 fn attr_true(claims: &[Claim], name: &str) -> bool {
@@ -217,7 +246,7 @@ pub fn ancestors(view: &dyn ClaimView, node: &str, relation: &str) -> Vec<String
     let mut out: Vec<String> = Vec::new();
     let mut frontier = std::collections::VecDeque::from([node.to_string()]);
     while let Some(n) = frontier.pop_front() {
-        for (_, c) in view.about(&n) {
+        for (_, c) in view.about_relation(&n, &relation) {
             let established = matches!(c.modality, Modality::Observed | Modality::Must);
             if c.via_has || c.relation != relation || !established || !matches!(c.object, Term::Node(_)) {
                 continue;
@@ -265,13 +294,12 @@ pub fn owners(view: &dyn ClaimView, scope: &str) -> Vec<OwnerInfo> {
 /// What a source declares: the source's own declaration wins over a type's.
 pub fn source_info(view: &dyn ClaimView, source: &str) -> SourceInfo {
     let chain: Vec<String> = std::iter::once(source.to_string()).chain(types(view, source)).collect();
-    let first = |name: &str| chain.iter().find_map(|n| attr_text(&declarations(view, n), name));
-    let own = declarations(view, source);
-    let acts_for = attr_text(&own, "acts-for");
+    let first = |name: &str| chain.iter().find_map(|n| declared_attr(view, n, name));
+    let acts_for = declared_attr(view, source, "acts-for");
     let principal = if chain.iter().any(|t| t == "Principal") {
         Some(source.to_string())
     } else {
-        attr_text(&own, "principal").or_else(|| acts_for.clone())
+        declared_attr(view, source, "principal").or_else(|| acts_for.clone())
     };
     SourceInfo {
         deterministic: deterministic(view, source),
@@ -301,7 +329,7 @@ pub fn types(view: &dyn ClaimView, node: &str) -> Vec<String> {
 
 fn types_uncached(view: &dyn ClaimView, node: &str) -> Vec<String> {
     let mut direct: Vec<String> = view
-        .about(node)
+        .about_relation(node, "IS")
         .into_iter()
         .filter(|(_, c)| !c.via_has && c.relation == "IS" && matches!(c.object, Term::Node(_)))
         .map(|(_, c)| c.object_id())
@@ -385,12 +413,16 @@ pub fn owner(view: &dyn ClaimView) -> Option<String> {
 pub fn deterministic(view: &dyn ClaimView, source: &str) -> bool {
     std::iter::once(source.to_string())
         .chain(types(view, source))
-        .any(|n| attr_true(&declarations(view, &n), "deterministic"))
+        .any(|n| declared_attr(view, &n, "deterministic").is_some_and(|v| v == "true"))
 }
 
 /// The relations an extractor reports closed-world.
 pub fn emits(view: &dyn ClaimView, extractor: &str) -> Vec<String> {
-    objects(&declarations(view, extractor), "EMITS").iter().map(|r| canonical(view, r)).collect()
+    view.about_relation(extractor, "EMITS")
+        .into_iter()
+        .filter(|(_, c)| c.modality == Modality::Must && !c.negated && !c.via_has)
+        .map(|(_, c)| canonical(view, &c.object_id()))
+        .collect()
 }
 
 /// `R MUST ASSERTED-BY grantee @modality:m` claims for a canonical relation.
@@ -550,14 +582,35 @@ pub fn overrides(claims: &[Claim]) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
+/// The type every law is declared an instance of.
+pub const LAW: &str = "Law";
+
 pub fn laws(view: &dyn ClaimView) -> Result<Vec<LawDef>, String> {
     let mut out = Vec::new();
-    for (_, c) in view.with_object("IS", "Law") {
-        if c.modality != Modality::Must {
-            continue;
-        }
+    for label in view.memo_law_labels(&|| law_labels(view)) {
+        out.extend(view.memo_law(&label, &|| law_defs(view, &label))?);
+    }
+    out.sort_by(|a, b| (a.stratum, &a.label).cmp(&(b.stratum, &b.label)));
+    Ok(out)
+}
+
+fn law_labels(view: &dyn ClaimView) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (_, c) in view.with_object("IS", LAW) {
         let label = c.subject_id();
-        let decls = declarations(view, &label);
+        if c.modality == Modality::Must && !out.contains(&label) {
+            out.push(label);
+        }
+    }
+    out
+}
+
+/// A law for each `label MUST IS Law` claim, unless `label` is a core law.
+fn law_defs(view: &dyn ClaimView, label: &str) -> Result<Vec<LawDef>, String> {
+    let decls = declarations(view, label);
+    let mut out = Vec::new();
+    for c in decls.iter().filter(|c| c.relation == "IS" && has_object(c, LAW)) {
+        let label = label.to_string();
         if attr_text(&decls, "stability").as_deref() == Some("core") {
             continue;
         }
@@ -589,7 +642,6 @@ pub fn laws(view: &dyn ClaimView) -> Result<Vec<LawDef>, String> {
             label,
         });
     }
-    out.sort_by(|a, b| (a.stratum, &a.label).cmp(&(b.stratum, &b.label)));
     Ok(out)
 }
 
