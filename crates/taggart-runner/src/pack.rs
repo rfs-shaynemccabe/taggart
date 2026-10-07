@@ -1,4 +1,4 @@
-//! The canonical pack (README 4.9): an artifact directory as a deterministic
+//! The canonical pack (ARCHITECTURE 4.9): an artifact directory as a deterministic
 //! ustar archive, whose sha256 is the artifact's fingerprint.
 //!
 //! Entries are regular files only, sorted by `/`-separated path, with mtime,

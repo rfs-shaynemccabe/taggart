@@ -1,4 +1,4 @@
-//! taggartd's internal sockets (README section 10.2).
+//! taggartd's internal sockets (ARCHITECTURE section 10.2).
 //!
 //! The daemon's actors (connection tasks, the writer, the reader pool,
 //! extractor workers) share no state; they pass messages through these

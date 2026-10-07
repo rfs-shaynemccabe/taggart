@@ -2,8 +2,8 @@
 //! lines on stdin and stdout, or `taggart-source/2` if that is all it speaks.
 //!
 //! The process starts on the first call, in the artifact's directory, and
-//! inherits the environment: a producer owns its credentials (README 5.5).
-//! It is not sandboxed: it must keep out of the taggart workspace (README
+//! inherits the environment: a producer owns its credentials (ARCHITECTURE 5.5).
+//! It is not sandboxed: it must keep out of the taggart workspace (ARCHITECTURE
 //! D12), but nothing confines it yet. Each call has a timeout, which each
 //! `{"progress"}` line the process writes starts again; after it the process
 //! is killed. A process that dies mid-call is restarted once and the call

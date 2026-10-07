@@ -1,4 +1,4 @@
-//! Law conformance suites (README D14): golden cases a law must pass before
+//! Law conformance suites (ARCHITECTURE D14): golden cases a law must pass before
 //! it judges anything.
 //!
 //! A law declares its suite with `HAS conformance: sha256:<hex>`, a blob

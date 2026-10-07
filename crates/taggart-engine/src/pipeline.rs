@@ -159,7 +159,7 @@ impl<B: Backend> Engine<B> {
     pub(crate) fn process(&mut self, proposal: ProposalId, mut write: Write) -> SubmitOutcome {
         let start = self.stores.log.head();
         if write.claim.confidence == Some(0) {
-            // Retraction is an append at 0% (README 3.3).
+            // Retraction is an append at 0% (ARCHITECTURE 3.3).
             write.retract = true;
         }
         // Within an install, a refused declaration refuses the rest of what

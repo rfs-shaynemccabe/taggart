@@ -1,4 +1,4 @@
-//! Identity continuity and settlement (README 8.5).
+//! Identity continuity and settlement (ARCHITECTURE 8.5).
 //!
 //! `A CONTINUES-AS B` says B is A under a new identity (a rename, a move).
 //! `engine:continuity` copies what the open world says about A onto B:

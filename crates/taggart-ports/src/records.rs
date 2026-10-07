@@ -245,7 +245,7 @@ pub struct Assertion {
     pub valid_at: Option<RevPoint>,
     /// A retraction: the source withdraws the claim.
     pub retracted: bool,
-    /// What the source wrote under (README 8.4).
+    /// What the source wrote under (ARCHITECTURE 8.4).
     #[serde(default)]
     pub context: Option<WriteContext>,
 }
@@ -259,7 +259,7 @@ pub enum SupportKind {
     /// A source asserted the claim directly; `via` is the source.
     Asserted,
     /// A live `X PINS Y` keeps Y's existence claim alive; `because` is the
-    /// pin claim (README D14).
+    /// pin claim (ARCHITECTURE D14).
     Pin,
 }
 

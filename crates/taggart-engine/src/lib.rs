@@ -1,4 +1,4 @@
-//! The Taggart engine core (README section 12, D11, D12).
+//! The Taggart engine core (ARCHITECTURE section 12, D11, D12).
 //!
 //! Every write is a proposal. It is logged at intake, keyed by the `key` law,
 //! checked by `register` laws if it declares a rule or grant, judged by

@@ -1,4 +1,4 @@
-//! Confront detection (README 7.2).
+//! Confront detection (ARCHITECTURE 7.2).
 //!
 //! Claims that share a triple (subject, canonical relation, object) but have
 //! different keys meet in the confront cell for their two classes. A closed-world extractor that ran on the
@@ -6,7 +6,7 @@
 //! observed absence. Each triple's outcomes are recomputed when one of its
 //! claims changes, and diffed against the outcomes already written.
 //!
-//! Norms are inherited (README D6): a norm on a type reaches its instances,
+//! Norms are inherited (ARCHITECTURE D6): a norm on a type reaches its instances,
 //! and a norm on a scope reaches its parts. A positive norm inherits on the
 //! subject only; a negative one on both ends.
 
@@ -20,7 +20,7 @@ use crate::schema::{self};
 use crate::{Engine, SubmitOutcome};
 
 /// Norms reach down these: a type's instances (`IS`) and subtypes
-/// (`EXTENDS`), and a scope's parts (`PART-OF`) (README D6).
+/// (`EXTENDS`), and a scope's parts (`PART-OF`) (ARCHITECTURE D6).
 const HIERARCHY: [&str; 3] = ["IS", "EXTENDS", "PART-OF"];
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -159,7 +159,7 @@ impl<B: Backend> Engine<B> {
     /// Norms on the triple's relation that reach it from above: a positive
     /// norm on something its subject is under, about its object; a negative
     /// norm on its subject or something above it, about its object or
-    /// something above it (README D6).
+    /// something above it (ARCHITECTURE D6).
     fn inherited_norms(&self, t: &Triple) -> Vec<(ClaimId, StoredClaim)> {
         if !self.inherits(&t.relation) {
             return Vec::new();

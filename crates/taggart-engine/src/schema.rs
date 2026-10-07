@@ -140,7 +140,7 @@ pub fn declared_attr(view: &dyn ClaimView, node: &str, name: &str) -> Option<Str
 
 /// The most recently asserted `node MUST HAS name:` value. A re-pin appends
 /// a new value rather than replacing the old one, from another install as
-/// easily as the same one, so the newest is current (README 4.9: the claim
+/// easily as the same one, so the newest is current (ARCHITECTURE 4.9: the claim
 /// history is the lockfile).
 pub fn latest_attr(view: &dyn ClaimView, node: &str, name: &str) -> Option<String> {
     view.about_relation(node, name)

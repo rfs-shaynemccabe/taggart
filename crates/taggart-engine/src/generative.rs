@@ -1,4 +1,4 @@
-//! Generative derivation (kernel/generative, README 5.2 to 5.5).
+//! Generative derivation (kernel/generative, ARCHITECTURE 5.2 to 5.5).
 //!
 //! Taggart generates nothing. A rule head that calls a mode,
 //! `derive(recipe/r, Out, In)`, concludes `Out DERIVES-FROM In @recipe:r`
@@ -346,7 +346,7 @@ impl<B: Backend> Engine<B> {
         })
     }
 
-    /// A partially applied recipe (README 5.5): `base` with its first input
+    /// A partially applied recipe (ARCHITECTURE 5.5): `base` with its first input
     /// bound to `bound`. It is the base's contract over one input fewer, and
     /// its hash is the base's and the bound node's, whose revision then
     /// enters each basis as the first input read.

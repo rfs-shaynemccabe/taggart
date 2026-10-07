@@ -1,4 +1,4 @@
-//! `taggartd`: one store's single writer (README D12).
+//! `taggartd`: one store's single writer (ARCHITECTURE D12).
 //!
 //! [`Service`] holds the store and its engine and answers `taggart/1`
 //! requests. [`server::serve`] puts it on the store's Unix socket for any

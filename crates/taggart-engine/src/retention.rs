@@ -1,4 +1,4 @@
-//! Retention (README D14, D7).
+//! Retention (ARCHITECTURE D14, D7).
 //!
 //! A live `X PINS Y` keeps Y's existence claim alive on its own
 //! (`law/existence`): a human pin is `MUST`, an agent pin a `LIKELY` lease,

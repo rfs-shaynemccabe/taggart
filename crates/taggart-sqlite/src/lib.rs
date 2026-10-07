@@ -1,4 +1,4 @@
-//! The SQLite backend (README section 10.1, D10).
+//! The SQLite backend (ARCHITECTURE section 10.1, D10).
 //!
 //! Every port works on one connection to one file in WAL mode, inside a
 //! transaction that is always open: [`Backend::sync`] commits it and opens
@@ -42,7 +42,7 @@ const SCHEMA_VERSION: i64 = 3;
 pub struct SqliteOptions {
     /// How many reads and writes through the cached ports an entry stays
     /// cached without being touched. The default is where the bench stops
-    /// getting faster (README section 10.1).
+    /// getting faster (ARCHITECTURE section 10.1).
     pub cache_window: u64,
 }
 

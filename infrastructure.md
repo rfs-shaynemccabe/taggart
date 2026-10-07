@@ -1,6 +1,6 @@
 # Taggart as infrastructure: workflows, hosting, and first integration
 
-Status: open thread, set down for later. Nothing here is decided or built. It records a design discussion about three things: reusable GitHub workflows that set up and feed a store, what it takes to run Taggart as an AI Platform service (and how much of `AI-Platform/Terraform` carries over), and what a first integration with a real repository looks like. Section references are to `README.md`; D-numbers are its decision log (section 12.4). Related notes: `authoring-and-repair.md` (plan and apply for store configuration), `visualization.md`.
+Status: open thread, set down for later. Nothing here is decided or built. It records a design discussion about three things: reusable GitHub workflows that set up and feed a store, what it takes to run Taggart as an AI Platform service (and how much of `AI-Platform/Terraform` carries over), and what a first integration with a real repository looks like. Section references are to `ARCHITECTURE.md`; D-numbers are its decision log (section 12.4). Related notes: `authoring-and-repair.md` (plan and apply for store configuration), `visualization.md`.
 
 ---
 

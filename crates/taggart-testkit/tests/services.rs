@@ -1,4 +1,4 @@
-//! dialect/services and dialect/services-ext, written from the README and
+//! dialect/services and dialect/services-ext, written from ARCHITECTURE.md and
 //! kernel@1 alone.
 //!
 //! 1. Five services.

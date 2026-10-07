@@ -1,4 +1,4 @@
-//! Engine ports (README section 12.4, D10).
+//! Engine ports (ARCHITECTURE section 12.4, D10).
 //!
 //! The engine reaches storage only through these seven traits. The in-memory
 //! backend in [`memory`] is the reference; the SQLite backend will implement

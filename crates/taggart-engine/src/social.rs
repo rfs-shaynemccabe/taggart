@@ -1,4 +1,4 @@
-//! The social layer (README 8.4, 8.5): who answers for a claim's sources,
+//! The social layer (ARCHITECTURE 8.4, 8.5): who answers for a claim's sources,
 //! the review budget each principal draws on, and the holds `law/review`
 //! places when it runs out.
 

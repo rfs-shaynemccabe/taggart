@@ -1,4 +1,4 @@
-//! Implementation specifiers (README 4.9): what `HAS implementation:` names.
+//! Implementation specifiers (ARCHITECTURE 4.9): what `HAS implementation:` names.
 
 use taggart_engine::pin::specifier_fingerprint;
 

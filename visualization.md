@@ -1,6 +1,6 @@
 # Taggart store visualization: design thread
 
-Status: open thread, set down for later. Nothing here is decided or built. It records a design discussion about a graph view of a store: a node's content, its claims, and how it relates to other nodes, in a d3.js-style interactive graph. It also covers deep links an agent can put in a chat to show how it reached an answer. Section references are to `README.md`; D-numbers are its decision log (section 12.4). The repair planner mentioned below is in `authoring-and-repair.md`.
+Status: open thread, set down for later. Nothing here is decided or built. It records a design discussion about a graph view of a store: a node's content, its claims, and how it relates to other nodes, in a d3.js-style interactive graph. It also covers deep links an agent can put in a chat to show how it reached an answer. Section references are to `ARCHITECTURE.md`; D-numbers are its decision log (section 12.4). The repair planner mentioned below is in `authoring-and-repair.md`.
 
 ---
 

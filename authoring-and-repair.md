@@ -1,6 +1,6 @@
 # Taggart authoring language and store repair: design thread
 
-Status: open thread, set down for later. Nothing here is decided or built. It records a design discussion about a higher-level authoring surface over claims, and a planner that repairs a store toward a desired end state. Section references are to `README.md`; D-numbers are its decision log (section 12.4).
+Status: open thread, set down for later. Nothing here is decided or built. It records a design discussion about a higher-level authoring surface over claims, and a planner that repairs a store toward a desired end state. Section references are to `ARCHITECTURE.md`; D-numbers are its decision log (section 12.4).
 
 ---
 

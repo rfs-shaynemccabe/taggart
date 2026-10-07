@@ -1,4 +1,4 @@
-//! `taggart-mcp`: the MCP server agents reach a store through (README
+//! `taggart-mcp`: the MCP server agents reach a store through (ARCHITECTURE
 //! section 9, D12).
 //!
 //! A thin shim: MCP's JSON-RPC on stdin and stdout, and `taggart/1` to the

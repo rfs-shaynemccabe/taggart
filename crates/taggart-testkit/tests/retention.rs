@@ -1,4 +1,4 @@
-//! Retention pins, replay, and the react hook (README D7, D13, D14).
+//! Retention pins, replay, and the react hook (ARCHITECTURE D7, D13, D14).
 
 use std::collections::BTreeMap;
 

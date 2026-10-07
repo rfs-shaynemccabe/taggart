@@ -3,7 +3,7 @@
 //!
 //! A call goes through [`taggart_wire::decode_request`], so an agent gets
 //! the protocol's own refusals and hints. `stamp` is in no schema and is
-//! refused: an agent's shim does not stamp (README section 10.2).
+//! refused: an agent's shim does not stamp (ARCHITECTURE section 10.2).
 
 use std::collections::BTreeMap;
 

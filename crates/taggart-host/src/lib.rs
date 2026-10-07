@@ -1,4 +1,4 @@
-//! The wasmtime component host for law packages (README D12, D14, `grammar/host`).
+//! The wasmtime component host for law packages (ARCHITECTURE D12, D14, `grammar/host`).
 //!
 //! Loading a package:
 //! - checks the sha256 fingerprint over the exact bytes;

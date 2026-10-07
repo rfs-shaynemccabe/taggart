@@ -1,4 +1,4 @@
-//! Reopening a store (README D10): each scenario runs on a SQLite file three
+//! Reopening a store (ARCHITECTURE D10): each scenario runs on a SQLite file three
 //! times, kept open throughout, closed and reopened midway, and crashed
 //! midway. A reopened store is the one that closed, and what follows
 //! writes the same log as a store that never closed.

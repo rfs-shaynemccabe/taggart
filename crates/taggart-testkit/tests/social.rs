@@ -1,4 +1,4 @@
-//! The social layer (README 8.4, 8.5): independence partitions, review
+//! The social layer (ARCHITECTURE 8.4, 8.5): independence partitions, review
 //! budgets and holds, identity continuity, and settlement.
 
 use taggart_engine::DAY;
