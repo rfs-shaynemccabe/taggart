@@ -1,0 +1,1087 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taggart: shared, governed memory</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='9' cy='22' r='5' fill='%235cc8ff'/%3E%3Ccircle cx='23' cy='9' r='5' fill='%23b48cff'/%3E%3Cpath d='M12 19 L20 12' stroke='%23ffb547' stroke-width='3'/%3E%3C/svg%3E">
+<meta name="description" content="Taggart is shared, governed memory for agents and the people working with them. Starting with code.">
+<style>
+  :root {
+    --bg: #0b0f17;
+    --bg-2: #111827;
+    --panel: #151d2c;
+    --panel-2: #1b2538;
+    --line: #2a3650;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --faint: #5b6782;
+    --observed: #5cc8ff;
+    --empirical: #ffb547;
+    --normative: #b48cff;
+    --ok: #4ade80;
+    --bad: #f87171;
+    --accent: #7dd3fc;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+    --radius: 14px;
+    --max: 1180px;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 17px/1.6 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent); }
+  code, .mono { font-family: var(--mono); font-size: .88em; }
+  code { background: #1e2a40; padding: .1em .35em; border-radius: 5px; }
+  .wrap { max-width: var(--max); margin: 0 auto; padding: 0 28px; }
+
+  /* Claim classes, reused by every diagram */
+  .c-obs { color: var(--observed); }
+  .c-emp { color: var(--empirical); }
+  .c-norm { color: var(--normative); }
+  .c-ok { color: var(--ok); }
+  .c-bad { color: var(--bad); }
+  .c-muted { color: var(--muted); }
+
+  /* Sections */
+  section { padding: 110px 0; border-top: 1px solid #141c2b; }
+  section:first-of-type { border-top: 0; }
+  .eyebrow { font: 600 13px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--accent); margin: 0 0 14px; }
+  h1, h2, h3 { line-height: 1.15; margin: 0; }
+  h2 { font-size: clamp(30px, 4vw, 44px); letter-spacing: -.01em; }
+  h3 { font-size: 20px; }
+  .takeaway { font-size: clamp(18px, 2vw, 22px); color: var(--muted); max-width: 760px; margin: 18px 0 0; }
+  .eng {
+    margin-top: 28px; padding: 16px 18px; border-left: 3px solid var(--line);
+    background: #0f1522; border-radius: 0 10px 10px 0; color: var(--muted); font-size: 15px;
+  }
+  .eng strong { color: var(--text); font-weight: 600; }
+  .eng-label { font: 600 11px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); display: block; margin-bottom: 8px; }
+  figure { margin: 0; }
+  svg text { font-family: var(--sans); }
+  svg .mono { font-family: var(--mono); }
+
+  /* Hero */
+  .hero { padding: 90px 0 70px; }
+  .hero .wrap { display: grid; grid-template-columns: 1fr 1.25fr; gap: 40px; align-items: center; }
+  .hero h1 { font-size: clamp(38px, 5.2vw, 62px); letter-spacing: -.02em; }
+  .hero h1 em { font-style: normal; background: linear-gradient(90deg, var(--observed), var(--normative)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .hero .sub { margin: 22px 0 0; font: 600 15px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--empirical); }
+  .hero .framing { color: var(--muted); margin: 12px 0 0; max-width: 520px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 26px; font-size: 13px; color: var(--muted); }
+  .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 7px; vertical-align: -1px; background: currentColor; }
+  .legend .l-obs { color: var(--observed); } .legend .l-emp { color: var(--empirical); } .legend .l-norm { color: var(--normative); }
+  .legend span b { color: var(--muted); font-weight: 400; }
+  #hero-svg { width: 100%; height: auto; }
+  .src rect { fill: var(--panel); stroke: var(--line); }
+  .src text { fill: var(--text); font-size: 14px; }
+  .feed { fill: none; stroke: #33425f; stroke-width: 1.5; }
+  .flowing .feed { stroke-dasharray: 3 9; animation: flow 1.2s linear infinite; stroke: #4a5d82; }
+  @keyframes flow { to { stroke-dashoffset: -24; } }
+  .gnode circle { fill: var(--panel-2); stroke-width: 2; }
+  .gnode text { fill: var(--text); font-size: 13px; text-anchor: middle; }
+  .gedge { fill: none; stroke-width: 2.2; }
+  .elabel { font: 11px var(--mono); }
+
+  /* Why */
+  .problems { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 44px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px; }
+  .card h3 { margin-bottom: 8px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15.5px; }
+  #why-svg { width: 100%; height: auto; margin-top: 48px; }
+  .panel-box { fill: #10182a; stroke: var(--line); }
+  .mini circle { fill: var(--muted); }
+  .mini line { stroke: var(--faint); stroke-width: 1.5; }
+  .forgot { fill: var(--bad); font: 600 13px var(--mono); }
+  .shared-box { fill: #122036; stroke: var(--observed); stroke-width: 1.5; }
+  .connector { fill: none; stroke: var(--observed); stroke-width: 1.5; stroke-dasharray: 4 5; }
+
+  /* Compare */
+  .question {
+    display: inline-block; margin-top: 36px; padding: 12px 18px; border-radius: 999px;
+    background: #17233a; border: 1px solid var(--line); font-size: 18px;
+  }
+  .lanes { display: grid; grid-template-columns: 1fr 1fr 1.25fr; gap: 18px; margin-top: 26px; }
+  .lane { display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+  .lane header { padding: 14px 18px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+  .lane header h3 { font-size: 17px; }
+  .lane header span { font-size: 12px; color: var(--faint); font-family: var(--mono); }
+  .lane.taggart { border-color: #2f5a7a; box-shadow: 0 0 0 1px #1d3a52 inset, 0 20px 60px -30px #2b7bb3; }
+  .answer { padding: 16px 18px; font: 13px/1.7 var(--mono); flex: 1; }
+  .answer .row { display: block; white-space: pre-wrap; word-break: break-word; }
+  .answer .score { color: var(--faint); }
+  .lane footer { padding: 14px 18px; border-top: 1px solid var(--line); font-size: 14px; color: var(--muted); background: #121a28; }
+  .matrix-wrap { margin-top: 56px; overflow-x: auto; }
+  table.matrix { width: 100%; border-collapse: collapse; font-size: 15px; }
+  .matrix th, .matrix td { text-align: left; padding: 13px 14px; border-bottom: 1px solid #1f2a3f; vertical-align: top; }
+  .matrix thead th { font: 600 12px/1.2 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--faint); }
+  .matrix thead th.tg { color: var(--accent); }
+  .matrix td:first-child { color: var(--text); width: 26%; }
+  .matrix td { color: var(--muted); }
+  .matrix td.tg { color: var(--text); background: rgba(92, 200, 255, .04); }
+  .yes::before { content: "\2713  "; color: var(--ok); font-weight: 700; }
+  .part::before { content: "\25D0  "; color: var(--empirical); }
+  .no::before { content: "\2014  "; color: var(--faint); }
+  .fair { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 36px; }
+  .fair .card h3 { font-size: 16px; }
+
+  /* How */
+  .how-grid { display: grid; grid-template-columns: 360px 1fr; gap: 40px; margin-top: 50px; align-items: start; }
+  .how-steps { display: flex; flex-direction: column; gap: 22vh; padding: 6vh 0 18vh; }
+  .how-step { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px; transition: border-color .4s, opacity .4s; }
+  .how-step .num { font: 600 12px var(--mono); color: var(--faint); letter-spacing: .1em; }
+  .how-step h3 { margin: 6px 0 8px; }
+  .how-step p { margin: 0; color: var(--muted); font-size: 15.5px; }
+  .js-steps .how-step { opacity: .45; }
+  .js-steps .how-step.active { opacity: 1; border-color: #3b6c94; }
+  .how-sticky { position: sticky; top: 32px; }
+  #how-svg { width: 100%; height: auto; background: #0e1420; border: 1px solid var(--line); border-radius: var(--radius); }
+  #how-svg [data-at] { transition: opacity .5s; }
+  #how-svg[data-step] [data-at] { opacity: .18; }
+  #how-svg[data-step] [data-at].past { opacity: .5; }
+  #how-svg[data-step] [data-at].on { opacity: 1; }
+  .box { fill: var(--panel); stroke: var(--line); }
+  .box-hi { fill: #15243a; stroke: #3b6c94; }
+  .lbl { fill: var(--text); font-size: 17px; }
+  .lbl-s { fill: var(--muted); font-size: 13.5px; }
+  .cap { fill: var(--faint); font: 600 13px var(--mono); letter-spacing: .12em; text-transform: uppercase; }
+  .arrow { fill: none; stroke: #4a5d82; stroke-width: 1.6; marker-end: url(#arrowhead); }
+  .out-ok { fill: none; stroke: var(--ok); stroke-width: 2; marker-end: url(#ah-ok); }
+  .out-dem { fill: none; stroke: var(--empirical); stroke-width: 2; marker-end: url(#ah-dem); }
+  .out-bad { fill: none; stroke: var(--bad); stroke-width: 2; }
+  .anatomy { margin-top: 16px; padding: 14px; background: #0e1420; border: 1px solid var(--line); border-radius: 10px; font: 13px/1.5 var(--mono); }
+  .anatomy .parts { display: flex; flex-wrap: wrap; gap: 6px 8px; }
+  .anatomy .part-chip { display: inline-flex; flex-direction: column; gap: 3px; }
+  .anatomy .part-chip b { font-weight: 500; }
+  .anatomy .part-chip i { font-style: normal; font-size: 10.5px; color: var(--faint); font-family: var(--sans); letter-spacing: .04em; }
+  .outcomes { list-style: none; padding: 0; margin: 12px 0 0; font-size: 14.5px; }
+  .outcomes li { margin: 4px 0; color: var(--muted); }
+  .outcomes li b { font-weight: 600; }
+
+  /* Dialects */
+  .dialects { margin-top: 90px; }
+  .dialects-inner h3 { font-size: 26px; }
+  .dialect-stage { position: relative; margin-top: 26px; }
+  .dialect { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; display: grid; grid-template-columns: 1fr 1.1fr; gap: 26px; margin-bottom: 18px; }
+  .dialect h4 { margin: 0; font: 600 18px var(--mono); }
+  .tag { display: inline-block; margin-left: 10px; padding: 2px 9px; border-radius: 999px; font: 600 11px/1.6 var(--mono); letter-spacing: .06em; vertical-align: 2px; }
+  .tag.built { background: rgba(74, 222, 128, .12); color: var(--ok); }
+  .tag.possible { background: rgba(255, 181, 71, .12); color: var(--empirical); border: 1px dashed rgba(255, 181, 71, .5); }
+  .dialect p { color: var(--muted); font-size: 15px; margin: 10px 0 0; }
+  .dialect pre { margin: 14px 0 0; font: 12.5px/1.7 var(--mono); white-space: pre-wrap; word-break: break-word; color: var(--muted); }
+  .dialect svg { width: 100%; height: auto; }
+  .dots { display: none; gap: 8px; margin-top: 14px; }
+  .dots i { width: 9px; height: 9px; border-radius: 50%; background: var(--line); transition: background .3s; }
+  .dots i.on { background: var(--accent); }
+  /* Stepped mode: the wrapper is tall and the stage sticks while one dialect shows at a time */
+  .dialects.stepped { height: 300vh; }
+  .dialects.stepped .dialects-inner { position: sticky; top: 32px; }
+  .dialects.stepped .dialect-stage { min-height: 330px; }
+  .dialects.stepped .dialect { position: absolute; inset: 0 0 auto 0; margin: 0; opacity: 0; transform: translateY(14px); transition: opacity .5s, transform .5s; pointer-events: none; }
+  .dialects.stepped .dialect.on { opacity: 1; transform: none; pointer-events: auto; }
+  .dialects.stepped .dots { display: flex; }
+
+  /* Ripple */
+  .ripple { margin-top: 90px; }
+  .ripple-grid { display: grid; grid-template-columns: 1.5fr 1fr; gap: 30px; margin-top: 24px; align-items: center; }
+  #ripple-svg { width: 100%; height: auto; background: #0e1420; border: 1px solid var(--line); border-radius: var(--radius); }
+  .rnode rect { fill: var(--panel); stroke: var(--line); }
+  .rnode text { fill: var(--text); font-size: 16px; text-anchor: middle; }
+  .redge { fill: none; stroke: var(--observed); stroke-width: 2.2; }
+  .redge.derived { stroke-dasharray: 6 5; }
+  .rlabel { font: 13.5px var(--mono); fill: var(--observed); }
+  .ripple-steps { list-style: none; counter-reset: s; padding: 0; margin: 0; }
+  .ripple-steps li { counter-increment: s; padding: 10px 0 10px 40px; position: relative; color: var(--muted); font-size: 15px; transition: color .3s; }
+  .ripple-steps li::before { content: counter(s); position: absolute; left: 0; top: 10px; width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--line); text-align: center; font: 600 12px/24px var(--mono); color: var(--faint); transition: all .3s; }
+  .ripple-steps li.on { color: var(--text); }
+  .ripple-steps li.on::before { border-color: var(--accent); color: var(--accent); }
+  button.replay { margin-top: 12px; background: transparent; border: 1px solid var(--line); color: var(--muted); border-radius: 8px; padding: 6px 12px; font: 13px var(--sans); cursor: pointer; display: none; }
+  .js-motion button.replay { display: inline-block; }
+  button.replay:hover { color: var(--text); border-color: var(--accent); }
+
+  /* Day in the life */
+  section#day { padding-top: 70px; }
+  #day-pin { overflow: hidden; padding-top: 40px; }
+  .day-head { display: flex; justify-content: space-between; align-items: end; gap: 20px; flex-wrap: wrap; }
+  .day-progress { height: 3px; background: var(--line); border-radius: 3px; margin-top: 30px; position: relative; overflow: hidden; }
+  .day-progress i { position: absolute; inset: 0 auto 0 0; width: 0; background: linear-gradient(90deg, var(--observed), var(--normative)); }
+  .day-viewport { margin-top: 26px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 10px; }
+  .day-track { display: flex; gap: 22px; width: max-content; padding-right: 28px; }
+  .pinned .day-viewport { overflow: visible; }
+  .moment { width: min(470px, 82vw); flex: none; scroll-snap-align: start; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px; display: flex; flex-direction: column; gap: 12px; }
+  .moment .time { font: 600 13px var(--mono); color: var(--accent); }
+  .moment h3 { font-size: 19px; }
+  .moment p { margin: 0; color: var(--muted); font-size: 15px; }
+  .term { background: #0a0e16; border: 1px solid #1f2a3f; border-radius: 10px; padding: 12px 14px; font: 12px/1.65 var(--mono); color: var(--muted); white-space: pre-wrap; word-break: break-word; }
+  .term .who { color: var(--faint); }
+  .term .cmd { color: var(--text); }
+  .note { font-size: 13px; color: var(--faint); margin-top: 14px; }
+
+  /* Crawl walk run */
+  .ramp { width: 100%; height: 60px; margin-top: 40px; display: block; }
+  .stages { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+  .stage { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; }
+  .stage .lvl { font: 700 13px var(--mono); letter-spacing: .14em; text-transform: uppercase; }
+  .stage:nth-child(1) .lvl { color: var(--ok); }
+  .stage:nth-child(2) .lvl { color: var(--empirical); }
+  .stage:nth-child(3) .lvl { color: var(--normative); }
+  .stage h3 { margin: 6px 0 14px; font-size: 21px; }
+  .stage dl { margin: 0; }
+  .stage dt { font: 600 11px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--faint); margin-top: 14px; }
+  .stage dd { margin: 4px 0 0; color: var(--muted); font-size: 15px; }
+  .meter { display: flex; gap: 4px; margin-top: 6px; }
+  .meter i { height: 6px; flex: 1; border-radius: 3px; background: #243049; }
+  .meter.cost i.f { background: var(--accent); }
+  .meter.risk i.f { background: var(--empirical); }
+
+  /* Today */
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; margin-top: 40px; }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px; }
+  .stat b { display: block; font: 700 38px/1.1 var(--sans); letter-spacing: -.02em; }
+  .stat span { color: var(--muted); font-size: 14.5px; }
+  .built-list { columns: 2; gap: 40px; margin-top: 34px; color: var(--muted); font-size: 15.5px; padding-left: 20px; }
+  .built-list li { margin: 4px 0; break-inside: avoid; }
+  footer.end { padding: 50px 0 70px; color: var(--faint); font-size: 14px; border-top: 1px solid #141c2b; }
+
+  /* Small screens: stacked, unpinned */
+  @media (max-width: 900px) {
+    .hero .wrap, .how-grid, .ripple-grid, .dialect, .fair { grid-template-columns: 1fr; }
+    .lanes, .problems, .stages { grid-template-columns: 1fr; }
+    .stats { grid-template-columns: 1fr 1fr; }
+    .how-sticky { position: static; }
+    .how-steps { gap: 18px; padding: 0; }
+    .built-list { columns: 1; }
+  }
+  @media (max-width: 767px) {
+    section { padding: 72px 0; }
+    .matrix { font-size: 13.5px; min-width: 620px; }
+    .matrix th, .matrix td { padding: 10px 8px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ================= HERO ================= -->
+<section class="hero" id="top">
+  <div class="wrap">
+    <div class="hero-copy">
+      <p class="eyebrow">Taggart</p>
+      <h1>Shared, <em>governed</em> memory for agents and the people working with them.</h1>
+      <p class="sub">Starting with code</p>
+      <p class="framing">Code comes first because it is the easiest place to start: it is versioned, machine-readable, and has deterministic tools that can read it. Nothing in the model is specific to code. A store's vocabulary is a dialect, and a dialect is itself a set of claims, so the same memory can hold documents, decisions, and ownership.</p>
+      <div class="legend">
+        <span class="l-obs">Observed <b>found in the source</b></span>
+        <span class="l-emp">Empirical <b>believed on evidence</b></span>
+        <span class="l-norm">Normative <b>what ought to be</b></span>
+      </div>
+    </div>
+    <figure>
+      <svg id="hero-svg" viewBox="0 0 900 420" role="img" aria-label="Six kinds of source write claims into one shared graph">
+        <g class="sources">
+          <g class="src"><rect x="20" y="40" width="180" height="38" rx="9"/><text x="36" y="64">Language servers</text></g>
+          <g class="src"><rect x="20" y="102" width="180" height="38" rx="9"/><text x="36" y="126">Embedding model</text></g>
+          <g class="src"><rect x="20" y="164" width="180" height="38" rx="9"/><text x="36" y="188">LLM producer</text></g>
+          <g class="src"><rect x="20" y="226" width="180" height="38" rx="9"/><text x="36" y="250">Confluence</text></g>
+          <g class="src"><rect x="20" y="288" width="180" height="38" rx="9"/><text x="36" y="312">Agents</text></g>
+          <g class="src"><rect x="20" y="350" width="180" height="38" rx="9"/><text x="36" y="374">People</text></g>
+        </g>
+        <g class="feeds">
+          <path class="feed" d="M200 59 C 380 59, 420 110, 534 110"/>
+          <path class="feed" d="M200 121 C 380 121, 470 220, 624 220"/>
+          <path class="feed" d="M200 183 C 420 183, 560 80, 744 80"/>
+          <path class="feed" d="M200 245 C 420 245, 600 230, 794 230"/>
+          <path class="feed" d="M200 307 C 420 307, 560 350, 734 350"/>
+          <path class="feed" d="M200 369 C 340 369, 420 340, 514 340"/>
+        </g>
+        <g class="graph-edges">
+          <path class="gedge" stroke="var(--observed)" d="M584 104 L 744 84"/>
+          <path class="gedge" stroke="var(--empirical)" d="M636 198 L 574 132"/>
+          <path class="gedge" stroke="var(--observed)" stroke-dasharray="6 5" d="M666 200 L 756 100"/>
+          <path class="gedge" stroke="var(--empirical)" d="M774 330 L 810 254"/>
+          <path class="gedge" stroke="var(--normative)" d="M630 236 L 560 322"/>
+        </g>
+        <g class="elabels">
+          <text class="elabel" fill="var(--observed)" x="626" y="84">REQUIRES</text>
+          <text class="elabel" fill="var(--empirical)" x="502" y="172">LIKELY SIMILAR-TO</text>
+          <text class="elabel" fill="var(--observed)" x="718" y="160">DEPENDS-ON</text>
+          <text class="elabel" fill="var(--empirical)" x="800" y="300">CHILD-OF</text>
+          <text class="elabel" fill="var(--normative)" x="600" y="296">MUST-NOT REQUIRES</text>
+        </g>
+        <g class="graph-nodes">
+          <g class="gnode"><circle cx="560" cy="110" r="24" stroke="var(--observed)"/><text x="560" y="152">cart.ts</text></g>
+          <g class="gnode"><circle cx="770" cy="80" r="24" stroke="var(--observed)"/><text x="770" y="40">money.ts</text></g>
+          <g class="gnode"><circle cx="650" cy="220" r="24" stroke="var(--observed)"/><text x="694" y="250">order.ts</text></g>
+          <g class="gnode"><circle cx="820" cy="230" r="24" stroke="var(--empirical)"/><text x="820" y="196">Pick Order</text></g>
+          <g class="gnode"><circle cx="760" cy="350" r="24" stroke="var(--empirical)"/><text x="760" y="396">Design notes</text></g>
+          <g class="gnode"><circle cx="540" cy="340" r="24" stroke="var(--normative)"/><text x="540" y="386">toast.ts</text></g>
+        </g>
+      </svg>
+    </figure>
+  </div>
+</section>
+
+<!-- ================= 1. WHY ================= -->
+<section id="why">
+  <div class="wrap">
+    <p class="eyebrow">1 &middot; Why Taggart is necessary</p>
+    <h2>Every agent session starts from zero, and nobody can check what it remembers.</h2>
+    <p class="takeaway">What a team knows is scattered across code, Confluence, decisions, ownership, and people's heads. Agents rebuild a private picture of it every session, then throw it away. Taggart keeps one shared picture, says where each piece came from, and decides who may change it.</p>
+
+    <div class="problems">
+      <div class="card reveal">
+        <h3>Rediscovered, then forgotten</h3>
+        <p>Each agent greps, reads, and reasons its way to the same map of the system, and the map is gone when the session ends. The next agent, or the same one tomorrow, pays for it again.</p>
+      </div>
+      <div class="card reveal">
+        <h3>Docs drift from the truth</h3>
+        <p>Pages describe the system as it was. Nothing notices when the code they describe changes, so the reader cannot tell what is still true.</p>
+      </div>
+      <div class="card reveal">
+        <h3>Memory without a paper trail</h3>
+        <p>When an agent "remembers" something, there is no record of who said it, what it rests on, or whether it was a fact, a guess, or a rule. Trusting it is a coin toss.</p>
+      </div>
+    </div>
+
+    <figure>
+      <svg id="why-svg" viewBox="0 0 900 340" role="img" aria-label="Three sessions build private maps that are lost; Taggart keeps one shared map">
+        <g class="panel" id="p1">
+          <rect class="panel-box" x="30" y="20" width="240" height="150" rx="12"/>
+          <text x="46" y="44" fill="var(--muted)" font-size="13">Session 1 &middot; Monday</text>
+          <g class="mini"><line x1="80" y1="90" x2="150" y2="70"/><line x1="150" y1="70" x2="210" y2="120"/><line x1="80" y1="90" x2="130" y2="140"/><circle cx="80" cy="90" r="7"/><circle cx="150" cy="70" r="7"/><circle cx="210" cy="120" r="7"/><circle cx="130" cy="140" r="7"/></g>
+          <text class="forgot" x="150" y="162" text-anchor="middle" opacity="0">forgotten</text>
+        </g>
+        <g class="panel" id="p2">
+          <rect class="panel-box" x="330" y="20" width="240" height="150" rx="12"/>
+          <text x="346" y="44" fill="var(--muted)" font-size="13">Session 2 &middot; Tuesday</text>
+          <g class="mini"><line x1="390" y1="120" x2="450" y2="80"/><line x1="450" y1="80" x2="520" y2="90"/><line x1="450" y1="80" x2="470" y2="140"/><circle cx="390" cy="120" r="7"/><circle cx="450" cy="80" r="7"/><circle cx="520" cy="90" r="7"/><circle cx="470" cy="140" r="7"/></g>
+          <text class="forgot" x="450" y="162" text-anchor="middle" opacity="0">forgotten</text>
+        </g>
+        <g class="panel" id="p3">
+          <rect class="panel-box" x="630" y="20" width="240" height="150" rx="12"/>
+          <text x="646" y="44" fill="var(--muted)" font-size="13">Session 3 &middot; another agent</text>
+          <g class="mini"><line x1="690" y1="75" x2="760" y2="110"/><line x1="760" y1="110" x2="820" y2="70"/><line x1="760" y1="110" x2="720" y2="145"/><circle cx="690" cy="75" r="7"/><circle cx="760" cy="110" r="7"/><circle cx="820" cy="70" r="7"/><circle cx="720" cy="145" r="7"/></g>
+          <text class="forgot" x="750" y="162" text-anchor="middle" opacity="0">forgotten</text>
+        </g>
+        <g class="connectors">
+          <path class="connector" d="M150 172 C 150 205, 300 200, 300 228"/>
+          <path class="connector" d="M450 172 L 450 228"/>
+          <path class="connector" d="M750 172 C 750 205, 600 200, 600 228"/>
+        </g>
+        <g class="shared">
+          <rect class="shared-box" x="150" y="230" width="600" height="96" rx="14"/>
+          <text x="170" y="254" fill="var(--observed)" font-size="13" font-weight="600">One shared store: kept between sessions, cited, governed</text>
+          <g class="shared-edges">
+            <path class="gedge" stroke="var(--observed)" d="M230 296 L 320 280"/>
+            <path class="gedge" stroke="var(--observed)" d="M320 280 L 420 300"/>
+            <path class="gedge" stroke="var(--empirical)" d="M420 300 L 520 278"/>
+            <path class="gedge" stroke="var(--observed)" d="M520 278 L 610 300"/>
+            <path class="gedge" stroke="var(--normative)" d="M610 300 L 690 280"/>
+          </g>
+          <g class="shared-nodes">
+            <circle cx="230" cy="296" r="7" fill="var(--observed)"/><circle cx="320" cy="280" r="7" fill="var(--observed)"/><circle cx="420" cy="300" r="7" fill="var(--observed)"/><circle cx="520" cy="278" r="7" fill="var(--empirical)"/><circle cx="610" cy="300" r="7" fill="var(--observed)"/><circle cx="690" cy="280" r="7" fill="var(--normative)"/>
+          </g>
+        </g>
+      </svg>
+    </figure>
+
+    <div class="eng reveal">
+      <span class="eng-label">For engineers</span>
+      Taggart's first principle is that <strong>history is the source of truth and the graph is a projection</strong>: revisions and claims are append-only, and the graph can always be rebuilt from the log. Its second is that <strong>similarity is not truth</strong>: embeddings nominate candidates, but never assert a relationship.
+    </div>
+  </div>
+</section>
+
+<!-- ================= 2. COMPARE ================= -->
+<section id="compare">
+  <div class="wrap">
+    <p class="eyebrow">2 &middot; Versus vector databases and agent memory</p>
+    <h2>Ask three systems the same question.</h2>
+    <p class="takeaway">A vector database finds passages that look relevant. An agent memory system like Hindsight recalls what agents were told. Taggart answers with claims that show their evidence, the rules that derived them, and who was allowed to write them.</p>
+
+    <div class="question reveal">What breaks if <code>Money</code> changes?</div>
+
+    <div class="lanes">
+      <article class="lane">
+        <header><h3>Vector database</h3><span>similarity search</span></header>
+        <div class="answer">
+          <span class="row">money.ts <span class="score">"export class Money &#123;" &middot; 0.83</span></span>
+          <span class="row">currency.md <span class="score">"Amounts are stored as..." &middot; 0.79</span></span>
+          <span class="row">order.ts <span class="score">"total: Money" &middot; 0.77</span></span>
+          <span class="row">refunds.ts <span class="score">"// money handling" &middot; 0.74</span></span>
+        </div>
+        <footer>Passages that look related. It cannot say which ones actually depend on <code>Money</code>, or whether that is still true today.</footer>
+      </article>
+
+      <article class="lane">
+        <header><h3>Agent memory (Hindsight)</h3><span>retain &middot; recall &middot; reflect</span></header>
+        <div class="answer">
+          <span class="row"><span class="c-obs">fact</span>  cart.ts uses the Money class <span class="score">(from a session on Sep 12)</span></span>
+          <span class="row"><span class="c-emp">opinion</span>  changing Money is risky <span class="score">confidence 0.7</span></span>
+          <span class="row"><span class="c-muted">observation</span>  checkout logic touches Money <span class="score">from 3 memories</span></span>
+        </div>
+        <footer>What agents were told, extracted by an LLM, with beliefs kept apart from facts. Each memory bank is isolated, so it is one agent's or one user's memory.</footer>
+      </article>
+
+      <article class="lane taggart">
+        <header><h3>Taggart</h3><span>claims &middot; why &middot; taint</span></header>
+        <div class="answer">
+          <span class="row why-line"><span class="c-obs">cart.ts DEPENDS-ON money.ts</span></span>
+          <span class="row why-line c-muted">  derived via rule/satisfaction</span>
+          <span class="row why-line">    because <span class="c-obs">cart.ts REQUIRES Money</span></span>
+          <span class="row why-line c-muted">      @src: cart.ts @rev a91f #L4</span>
+          <span class="row why-line">    because <span class="c-obs">money.ts PROVIDES Money</span></span>
+          <span class="row why-line c-muted">      @src: money.ts @rev a91f #L12</span>
+          <span class="row why-line c-muted">  admitted under the store's pinned laws</span>
+          <span class="row why-line"><span class="c-norm">order.ts MUST-NOT REQUIRES Money</span> <span class="score">&larr; a norm, set by its owner</span></span>
+        </div>
+        <footer>Every dependent, each traced to the exact lines at a specific revision. <code>taint</code> lists everything resting on a source if that source turns out to be wrong.</footer>
+      </article>
+    </div>
+
+    <div class="matrix-wrap">
+    <table class="matrix">
+      <thead>
+        <tr><th>Capability</th><th>Vector database</th><th>Hindsight</th><th class="tg">Taggart</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Find passages by meaning</td><td class="yes">Yes</td><td class="yes">Yes, plus keyword, graph and time</td><td class="tg part">Yes, by embedding only today</td></tr>
+        <tr><td>Keep facts apart from beliefs</td><td class="no">No</td><td class="yes">World, experience, opinion and observation networks</td><td class="tg yes">Observed, <code>LIKELY</code>, and normative claims</td></tr>
+        <tr><td>Cite the exact source lines at a revision</td><td class="no">No</td><td class="part">Cites the memories it used; raw content is not kept</td><td class="tg yes">Every extracted claim cites <code>node@rev#L4</code>, and content is kept as revisions</td></tr>
+        <tr><td>Extract without an LLM in the loop</td><td class="no">Not applicable</td><td class="no">LLM extraction</td><td class="tg yes">Language servers for code; LLMs are optional producers</td></tr>
+        <tr><td>Hold rules, decisions and ownership</td><td class="no">No</td><td class="no">Bank directives steer reasoning, not stored claims</td><td class="tg yes"><code>MUST</code>, <code>SHOULD</code>, <code>MAY</code>, <code>MUST-NOT</code></td></tr>
+        <tr><td>Decide who may write what</td><td class="no">No</td><td class="part">Isolation per bank</td><td class="tg yes">Laws per principal; an agent's unentitled write is demoted to <code>#suggested</code>, not lost</td></tr>
+        <tr><td>Derive, and retract when the premises go</td><td class="no">No</td><td class="part">Reflect consolidates observations</td><td class="tg yes">Rules keep their premises; a derived claim goes when they do</td></tr>
+        <tr><td>Show what rests on a bad source</td><td class="no">No</td><td class="no">No</td><td class="tg yes"><code>taint</code></td></tr>
+        <tr><td>Share one memory across agents and people</td><td class="part">A shared index, ungoverned</td><td class="no">Banks are isolated by design</td><td class="tg yes">One store, many principals, each writing under its own name</td></tr>
+        <tr><td>Read the past</td><td class="no">No</td><td class="yes">Temporal facts and belief history</td><td class="tg yes">Views as of any log position, and branches</td></tr>
+      </tbody>
+    </table>
+    </div>
+
+    <div class="fair">
+      <div class="card reveal">
+        <h3>Where the others are the better fit</h3>
+        <p>Hindsight is built for long-lived conversational memory: an agent that learns a user's preferences and forms opinions over time, with keyword and time-aware retrieval out of the box. A vector database is the cheap, well-understood answer for fuzzy recall over a large corpus.</p>
+      </div>
+      <div class="card reveal">
+        <h3>Where Taggart is the better fit</h3>
+        <p>Knowledge a team has to rely on, shared between many agents and people: what depends on what, what a decision says, who owns what. Taggart already uses embeddings to nominate candidates; what it adds is evidence, governance, and derivation on top.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 3. HOW ================= -->
+<section id="how">
+  <div class="wrap">
+    <p class="eyebrow">3 &middot; How Taggart works</p>
+    <h2>Sources write claims, laws judge them, rules derive more, and everyone reads the same store.</h2>
+    <p class="takeaway">Scroll through the six steps. The diagram follows.</p>
+
+    <div class="how-grid">
+      <div class="how-steps">
+        <div class="how-step" data-step="1">
+          <span class="num">STEP 1</span>
+          <h3>Sources write</h3>
+          <p><strong>Extractors</strong> read a revision of the code and report what they find. <strong>Producers</strong> react to changes, for example by fetching a Confluence page or asking an LLM for a summary. <strong>Agents</strong> and <strong>people</strong> write too. Every write carries its writer's name.</p>
+        </div>
+        <div class="how-step" data-step="2">
+          <span class="num">STEP 2</span>
+          <h3>Everything is a claim</h3>
+          <p>A claim is one short sentence with a fixed shape. The modality says what kind of statement it is.</p>
+          <div class="anatomy" id="anatomy">
+            <div class="parts">
+              <span class="part-chip"><b class="c-obs">mod:app:shop/src/cart.ts</b><i>subject</i></span>
+              <span class="part-chip"><b class="c-muted">(observed)</b><i>modality</i></span>
+              <span class="part-chip"><b class="c-obs">REQUIRES</b><i>relation</i></span>
+              <span class="part-chip"><b class="c-obs">cap:app:shop/src/money.ts#Money</b><i>object</i></span>
+              <span class="part-chip"><b class="c-muted">@src:...cart.ts@a91f#L4</b><i>evidence</i></span>
+            </div>
+          </div>
+          <p style="margin-top:10px">A bare verb is <span class="c-obs">observed</span>. <code>LIKELY</code> is <span class="c-emp">empirical</span>. <code>MUST</code>, <code>SHOULD</code>, <code>MAY</code> and <code>MUST-NOT</code> are <span class="c-norm">normative</span>.</p>
+        </div>
+        <div class="how-step" data-step="3">
+          <span class="num">STEP 3</span>
+          <h3>Laws judge every write</h3>
+          <p>Laws are small programs, pinned by hash and tested before use. They decide who may write what.</p>
+          <ul class="outcomes">
+            <li><b class="c-ok">Admitted</b>: within the dialect, and the writer is entitled to it.</li>
+            <li><b class="c-emp">Demoted to #suggested</b>: an agent wrote something it is not entitled to. It is kept for review, so nothing it learned is lost.</li>
+            <li><b class="c-bad">Refused</b>: outside the store's vocabulary.</li>
+          </ul>
+        </div>
+        <div class="how-step" data-step="4">
+          <span class="num">STEP 4</span>
+          <h3>One store, three parts</h3>
+          <p>A <strong>revision history</strong> of content, like git. A <strong>belief graph</strong> of claims with confidence, provenance and support. A <strong>semantic index</strong> that finds passages by meaning but never asserts anything.</p>
+        </div>
+        <div class="how-step" data-step="5">
+          <span class="num">STEP 5</span>
+          <h3>Rules derive, and keep their reasons</h3>
+          <p>When <code>cart.ts REQUIRES Money</code> and <code>money.ts PROVIDES Money</code>, a rule derives <code>cart.ts DEPENDS-ON money.ts</code> and keeps both as its support. If either goes away, so does the derived claim. Contradictions are kept as data and resolved by policy, not by whoever wrote last.</p>
+        </div>
+        <div class="how-step" data-step="6">
+          <span class="num">STEP 6</span>
+          <h3>Everyone reads the same store</h3>
+          <p>Cursor agents through the MCP server, people through the REPL, and editors through the language server. Any of them can ask what is known about something, <code>why</code> a claim holds, and what would change if a source were wrong.</p>
+        </div>
+      </div>
+
+      <div class="how-sticky">
+        <svg id="how-svg" viewBox="0 0 1000 420" role="img" aria-label="Pipeline: sources, claim, laws, store, rules, clients">
+          <defs>
+            <marker id="arrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#4a5d82"/></marker>
+            <marker id="ah-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#4ade80"/></marker>
+            <marker id="ah-dem" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#ffb547"/></marker>
+          </defs>
+
+          <g data-at="1" id="h-sources">
+            <text class="cap" x="12" y="40">Sources</text>
+            <rect class="box" x="10" y="60" width="150" height="44" rx="9"/><text class="lbl" x="26" y="87">Extractors</text>
+            <rect class="box" x="10" y="130" width="150" height="44" rx="9"/><text class="lbl" x="26" y="157">Producers</text>
+            <rect class="box" x="10" y="200" width="150" height="44" rx="9"/><text class="lbl" x="26" y="227">Agents</text>
+            <rect class="box" x="10" y="270" width="150" height="44" rx="9"/><text class="lbl" x="26" y="297">People</text>
+          </g>
+
+          <g data-at="2" id="h-claim">
+            <path class="arrow" d="M160 82 C 195 82, 195 180, 216 186"/>
+            <path class="arrow" d="M160 152 C 190 152, 195 186, 216 188"/>
+            <path class="arrow" d="M160 222 C 190 222, 195 192, 216 192"/>
+            <path class="arrow" d="M160 292 C 195 292, 195 200, 216 196"/>
+            <text class="cap" x="222" y="150">Claim</text>
+            <rect class="box-hi" x="220" y="162" width="210" height="58" rx="10"/>
+            <text class="mono" x="234" y="186" font-size="15" fill="var(--observed)">cart.ts REQUIRES</text>
+            <text class="mono" x="234" y="208" font-size="15" fill="var(--observed)">money.ts#Money @L4</text>
+            <circle id="claim-dot" cx="430" cy="191" r="5" fill="var(--observed)" opacity="0"/>
+          </g>
+
+          <g data-at="3" id="h-laws">
+            <path class="arrow" d="M430 191 L 466 191"/>
+            <text class="cap" x="470" y="100">Laws</text>
+            <rect class="box" x="470" y="112" width="92" height="160" rx="10"/>
+            <text class="lbl" x="516" y="186" text-anchor="middle">judge</text>
+            <text class="lbl-s" x="516" y="206" text-anchor="middle">wasm, pinned</text>
+            <path class="out-ok outpath" d="M562 160 C 595 150, 605 120, 636 118"/>
+            <path class="out-dem outpath" d="M562 200 C 595 200, 610 200, 636 200"/>
+            <path class="out-bad outpath" d="M562 240 C 585 260, 590 300, 596 330"/>
+            <text x="590" y="346" fill="var(--bad)" font-size="18" font-weight="700">&times;</text>
+            <text class="lbl-s" x="607" y="344" fill="var(--bad)">refused</text>
+            <text class="lbl-s" x="568" y="137" fill="var(--ok)">admitted</text>
+            <text class="lbl-s" x="566" y="222" fill="var(--empirical)">#suggested</text>
+          </g>
+
+          <g data-at="4" id="h-store">
+            <text class="cap" x="640" y="62">Store</text>
+            <rect class="box" x="640" y="72" width="200" height="226" rx="12"/>
+            <rect class="box-hi" x="652" y="86" width="176" height="58" rx="8"/><text class="lbl" x="666" y="112">Revision history</text><text class="lbl-s" x="666" y="131">content, like git</text>
+            <rect class="box-hi" x="652" y="156" width="176" height="58" rx="8"/><text class="lbl" x="666" y="182">Belief graph</text><text class="lbl-s" x="666" y="201">claims and support</text>
+            <rect class="box-hi" x="652" y="226" width="176" height="58" rx="8"/><text class="lbl" x="666" y="252">Semantic index</text><text class="lbl-s" x="666" y="271">nominates, never asserts</text>
+          </g>
+
+          <g data-at="5" id="h-rules">
+            <path class="arrow" d="M700 298 C 690 360, 790 360, 780 302"/>
+            <text class="lbl" x="740" y="372" text-anchor="middle">Rules derive</text>
+            <text class="mono" x="740" y="394" text-anchor="middle" font-size="13" fill="var(--observed)">REQUIRES + PROVIDES &rarr; DEPENDS-ON</text>
+          </g>
+
+          <g data-at="6" id="h-clients">
+            <path class="arrow" d="M840 185 C 855 185, 852 120, 866 120"/>
+            <path class="arrow" d="M840 185 L 866 185"/>
+            <path class="arrow" d="M840 185 C 855 185, 852 250, 866 250"/>
+            <text class="cap" x="870" y="86">Readers</text>
+            <rect class="box" x="870" y="98" width="126" height="44" rx="9"/><text class="lbl" x="884" y="126">Cursor (MCP)</text>
+            <rect class="box" x="870" y="163" width="126" height="44" rx="9"/><text class="lbl" x="884" y="191">REPL</text>
+            <rect class="box" x="870" y="228" width="126" height="44" rx="9"/><text class="lbl" x="884" y="256">Editor</text>
+          </g>
+        </svg>
+      </div>
+    </div>
+
+    <!-- Beyond code -->
+    <div class="dialects" id="dialects">
+      <div class="dialects-inner">
+        <p class="eyebrow">Beyond code</p>
+        <h3>Same pipeline, different dialect.</h3>
+        <p class="takeaway" style="font-size:18px">A dialect declares a store's vocabulary: its types, relations, and who may assert them. Swap the dialect and the same laws, rules, history and search apply to a new domain.</p>
+        <div class="dialect-stage">
+          <div class="dialect" data-d="0">
+            <div>
+              <h4>dialect/code <span class="tag built">BUILT</span></h4>
+              <p>Modules, capabilities and packages. Language-server extractors for TypeScript and JavaScript, Rust, C# and JSON report what each file provides and requires, and a rule derives the dependencies.</p>
+              <pre><span class="c-obs">mod:app:shop/src/cart.ts REQUIRES cap:app:shop/src/money.ts#Money</span>
+<span class="c-obs">mod:app:shop/src/cart.ts DEPENDS-ON mod:app:shop/src/money.ts</span>
+<span class="c-emp">mod:app:shop/src/cart.ts LIKELY SIMILAR-TO mod:app:shop/src/order.ts @score:0.91</span></pre>
+            </div>
+            <svg viewBox="0 0 360 200" aria-hidden="true">
+              <path class="gedge" stroke="var(--observed)" d="M90 60 L 270 60"/><path class="gedge" stroke="var(--empirical)" d="M90 60 L 180 150"/><path class="gedge" stroke="var(--observed)" stroke-dasharray="6 5" d="M180 150 L 270 60"/>
+              <text class="elabel" fill="var(--observed)" x="146" y="50">REQUIRES</text><text class="elabel" fill="var(--empirical)" x="40" y="118">SIMILAR-TO</text><text class="elabel" fill="var(--observed)" x="232" y="118">DEPENDS-ON</text>
+              <g class="gnode"><circle cx="90" cy="60" r="20" stroke="var(--observed)"/><text x="90" y="98">cart.ts</text></g>
+              <g class="gnode"><circle cx="270" cy="60" r="20" stroke="var(--observed)"/><text x="270" y="98">money.ts</text></g>
+              <g class="gnode"><circle cx="180" cy="150" r="20" stroke="var(--observed)"/><text x="180" y="190">order.ts</text></g>
+            </svg>
+          </div>
+          <div class="dialect" data-d="1">
+            <div>
+              <h4>dialect/confluence <span class="tag built">BUILT</span></h4>
+              <p>Pages and folders. A producer fetches pages through the AI Platform MCP-Gateway, records each version as a revision, and states its title, its links, and the pages and folders above it. Pages are chunked and embedded for search.</p>
+              <pre><span class="c-emp">page:confluence/NetSuite/1669660739 LIKELY CHILD-OF page:confluence/NetSuite/237699182</span>
+<span class="c-emp">page:confluence/NetSuite/237699182 LIKELY HAS title: "Pick Order"</span>
+<span class="c-emp">page:confluence/NetSuite/895320187 LIKELY LINKS-TO page:confluence/NetSuite/237699182</span></pre>
+            </div>
+            <svg viewBox="0 0 360 200" aria-hidden="true">
+              <path class="gedge" stroke="var(--empirical)" d="M180 50 L 90 150"/><path class="gedge" stroke="var(--empirical)" d="M180 50 L 270 150"/><path class="gedge" stroke="var(--empirical)" stroke-dasharray="3 5" d="M90 150 L 270 150"/>
+              <text class="elabel" fill="var(--empirical)" x="76" y="96">CHILD-OF</text><text class="elabel" fill="var(--empirical)" x="232" y="96">CHILD-OF</text><text class="elabel" fill="var(--empirical)" x="150" y="142">LINKS-TO</text>
+              <g class="gnode"><circle cx="180" cy="50" r="20" stroke="var(--empirical)"/><text x="180" y="20">Pick Order</text></g>
+              <g class="gnode"><circle cx="90" cy="150" r="20" stroke="var(--empirical)"/><text x="90" y="190">Bin rules</text></g>
+              <g class="gnode"><circle cx="270" cy="150" r="20" stroke="var(--empirical)"/><text x="270" y="190">Short picks</text></g>
+            </svg>
+          </div>
+          <div class="dialect" data-d="2">
+            <div>
+              <h4>decisions and ownership <span class="tag possible">POSSIBLE, NOT BUILT</span></h4>
+              <p>An illustration of where the same machinery could go: architecture decisions that supersede each other, teams that own parts of the system, customer configurations. Each would be a new dialect and, where needed, a producer, under the same governance.</p>
+              <pre><span class="c-norm">decision:adr-014 MUST SUPERSEDES decision:adr-009</span>
+<span class="c-norm">decision:adr-014 MUST GOVERNS mod:app:core/src/picking</span>
+<span class="c-norm">team:wms MUST OWNS mod:app:core/src/picking</span>
+<span class="c-emp">customer:acme LIKELY RUNS config:wave-picking</span></pre>
+            </div>
+            <svg viewBox="0 0 360 200" aria-hidden="true">
+              <path class="gedge" stroke="var(--normative)" d="M60 50 L 180 50"/><path class="gedge" stroke="var(--normative)" d="M60 50 L 160 150"/><path class="gedge" stroke="var(--normative)" d="M300 150 L 160 150"/>
+              <text class="elabel" fill="var(--normative)" x="78" y="40">SUPERSEDES</text><text class="elabel" fill="var(--normative)" x="40" y="118">GOVERNS</text><text class="elabel" fill="var(--normative)" x="210" y="140">OWNS</text>
+              <g class="gnode"><circle cx="60" cy="50" r="20" stroke="var(--normative)" stroke-dasharray="4 3"/><text x="60" y="88">ADR-014</text></g>
+              <g class="gnode"><circle cx="180" cy="50" r="20" stroke="var(--normative)" stroke-dasharray="4 3"/><text x="180" y="88">ADR-009</text></g>
+              <g class="gnode"><circle cx="160" cy="150" r="20" stroke="var(--normative)" stroke-dasharray="4 3"/><text x="160" y="190">picking</text></g>
+              <g class="gnode"><circle cx="300" cy="150" r="20" stroke="var(--normative)" stroke-dasharray="4 3"/><text x="300" y="190">team:wms</text></g>
+            </svg>
+          </div>
+        </div>
+        <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
+      </div>
+    </div>
+
+    <!-- Change ripple -->
+    <div class="ripple" id="ripple">
+      <p class="eyebrow">When something changes</p>
+      <h3 style="font-size:26px">A change retracts exactly what it invalidates, and nothing else.</h3>
+      <div class="ripple-grid">
+        <svg id="ripple-svg" viewBox="0 0 900 260" role="img" aria-label="An edit to cart.ts retracts one requirement and the dependency derived from it">
+          <path class="redge r-req-money" d="M190 112 C 280 80, 320 70, 360 70"/>
+          <path class="redge r-prov-money" d="M640 70 L 524 70"/>
+          <path class="redge derived r-dep-money" d="M150 96 C 220 10, 640 10, 700 50"/>
+          <path class="redge r-req-fmt" d="M190 148 C 280 180, 320 190, 360 190"/>
+          <path class="redge r-prov-fmt" d="M640 190 L 524 190"/>
+          <path class="redge derived r-dep-fmt" d="M150 164 C 220 250, 640 250, 700 210"/>
+          <text class="rlabel r-req-money" x="226" y="78">REQUIRES</text>
+          <text class="rlabel r-req-fmt" x="226" y="196">REQUIRES</text>
+          <text class="rlabel" x="548" y="60">PROVIDES</text>
+          <text class="rlabel" x="548" y="180">PROVIDES</text>
+          <text class="rlabel r-dep-money" x="350" y="20">DEPENDS-ON (derived)</text>
+          <text class="rlabel r-dep-fmt" x="350" y="252">DEPENDS-ON (derived)</text>
+          <g class="rnode" id="r-cart"><rect x="70" y="100" width="120" height="60" rx="10"/><text x="130" y="126">cart.ts</text><text x="130" y="146" font-size="11.5" fill="var(--muted)" class="rev">rev r7</text></g>
+          <g class="rnode"><rect x="360" y="46" width="164" height="48" rx="10"/><text x="442" y="75">Money</text></g>
+          <g class="rnode"><rect x="360" y="166" width="164" height="48" rx="10"/><text x="442" y="195">formatPrice</text></g>
+          <g class="rnode"><rect x="640" y="46" width="130" height="48" rx="10"/><text x="705" y="75">money.ts</text></g>
+          <g class="rnode"><rect x="640" y="166" width="130" height="48" rx="10"/><text x="705" y="195">format.ts</text></g>
+          <text id="r-retracted" x="250" y="112" fill="var(--bad)" font-size="12" font-family="var(--mono)" opacity="0">no longer emitted</text>
+          <text id="r-taint" x="790" y="134" fill="var(--normative)" font-size="12" font-family="var(--mono)" opacity="0">taint extractor:lsp</text>
+        </svg>
+        <div>
+          <ol class="ripple-steps">
+            <li>Someone edits <code>cart.ts</code> and removes its use of <code>Money</code>. A new snapshot records revision r8.</li>
+            <li>The extractor runs again. It no longer reports <code>cart.ts REQUIRES Money</code>, so only that claim is retracted.</li>
+            <li>The derived <code>cart.ts DEPENDS-ON money.ts</code> loses its premise and goes with it. The <code>formatPrice</code> dependency is untouched.</li>
+            <li>If a source itself turns out to be wrong, <code>taint</code> walks forward from it and lists everything resting on it.</li>
+          </ol>
+          <button class="replay" type="button" id="ripple-replay">Replay</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 4. A DAY ================= -->
+<section id="day">
+  <div id="day-pin">
+    <div class="wrap">
+      <div class="day-head">
+        <div>
+          <p class="eyebrow">4 &middot; A day in the life</p>
+          <h2>A day with Taggart, working on Pick Order.</h2>
+          <p class="takeaway">An engineer and their Cursor agent change how Pick Order handles short picks. Taggart is in the background of every step.</p>
+        </div>
+      </div>
+      <div class="day-progress" aria-hidden="true"><i id="day-bar"></i></div>
+      <div class="day-viewport">
+        <div class="day-track" id="day-track">
+          <article class="moment">
+            <span class="time">09:10</span>
+            <h3>The agent asks before it greps</h3>
+            <p>Asked to add short-pick handling, the agent first asks what the store knows about the module: what it requires, what depends on it, and what looks similar.</p>
+            <div class="term"><span class="who">agent:cursor &rarr;</span> <span class="cmd">about mod:app:core/src/picking/pick-order.ts</span>
+<span class="c-obs">REQUIRES cap:.../bins.ts#suggestBin</span>
+<span class="c-obs">DEPENDS-ON mod:.../picking/bins.ts</span>  <span class="score">from rule/satisfaction</span>
+<span class="c-emp">LIKELY SIMILAR-TO mod:.../pick-list.ts @score:0.88</span>
+<span class="who">agent:cursor &rarr;</span> <span class="cmd">why %2</span>
+  derived via rule/satisfaction, because ... #L14</div>
+          </article>
+          <article class="moment">
+            <span class="time">10:40</span>
+            <h3>The design notes are a search away</h3>
+            <p>The rules for rejected bin suggestions live in Confluence. Search finds the right section, embedded under its parent page's title so a short section still says what it is about.</p>
+            <div class="term"><span class="who">agent:cursor &rarr;</span> <span class="cmd">search 3 @Page bin suggestion rejected</span>
+<span class="c-emp">0.80</span>  Pick Order &gt; Bin Suggestion Rejection Messages
+<span class="c-emp">0.74</span>  Pick Order &gt; Logic for PickListForContainer
+<span class="c-emp">0.69</span>  Pick Order &gt; Short Picks</div>
+          </article>
+          <article class="moment">
+            <span class="time">13:15</span>
+            <h3>The agent learns something, and it is kept, not blindly trusted</h3>
+            <p>The agent concludes that pick orders must go through the short-pick policy, and writes it down. It does not own the module, so the write is demoted to a suggestion rather than refused.</p>
+            <div class="term"><span class="who">agent:cursor &rarr;</span> <span class="cmd">mod:.../pick-order.ts MUST REQUIRES cap:.../policy.ts#ShortPickPolicy</span>
+<span class="c-emp">committed ... #suggested</span>
+(demoted #suggested by law/normative-write: agent:cursor does not own mod:.../pick-order.ts or a scope containing it, so it cannot write norms about it)</div>
+          </article>
+          <article class="moment">
+            <span class="time">15:30</span>
+            <h3>Merge, and the store catches up</h3>
+            <p>After the merge, a new snapshot is recorded and the extractors run again. They redo only the files that changed, and dependencies are re-derived on their own.</p>
+            <div class="term"><span class="who">ci &rarr;</span> <span class="cmd">:snapshot app:core ./rfsmart-core</span>
+recorded app:core@r43: a tree of 6,123 files
+<span class="who">ci &rarr;</span> <span class="cmd">:extract extractor:lsp app:core</span>
+<span class="c-obs">committed</span> mod:.../pick-order.ts REQUIRES cap:.../policy.ts#ShortPickPolicy
+<span class="c-bad">no longer emitted:</span> mod:.../pick-order.ts REQUIRES cap:.../legacy.ts#shortPick</div>
+          </article>
+          <article class="moment">
+            <span class="time">17:00</span>
+            <h3>The lead turns knowledge into a norm</h3>
+            <p>The module's owner reviews the agent's suggestion and adds a layering rule of their own. From now on, observed code that breaks the rule is confronted with it, for every agent and every person.</p>
+            <div class="term"><span class="who">user:lead &rarr;</span> <span class="cmd">:about mod:.../pick-order.ts</span>
+%4 mod:.../pick-order.ts MUST REQUIRES ...#ShortPickPolicy <span class="c-emp">#suggested</span>
+<span class="who">user:lead &rarr;</span> <span class="cmd">mod:.../pick-order.ts MUST-NOT REQUIRES cap:app:core/src/ui/toast.ts#Toast</span>
+<span class="c-norm">committed</span>, written by the owner</div>
+          </article>
+        </div>
+      </div>
+      <p class="note">Paths, scores and counts are illustrative. Command shapes and the demotion message are the real ones.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 5. CRAWL WALK RUN ================= -->
+<section id="adopt">
+  <div class="wrap">
+    <p class="eyebrow">5 &middot; Adoption cost and risk</p>
+    <h2>Crawl, walk, run.</h2>
+    <p class="takeaway">Each stage is useful on its own, costs a little more than the last, and can be backed out of. You don't have to commit to the next one to get value from this one.</p>
+
+    <svg class="ramp" viewBox="0 0 1000 60" preserveAspectRatio="none" aria-hidden="true">
+      <path id="ramp-line" d="M20 50 C 300 50, 500 30, 980 8" fill="none" stroke="url(#rampgrad)" stroke-width="3"/>
+      <defs><linearGradient id="rampgrad" x1="0" x2="1"><stop offset="0" stop-color="#4ade80"/><stop offset=".5" stop-color="#ffb547"/><stop offset="1" stop-color="#b48cff"/></linearGradient></defs>
+    </svg>
+
+    <div class="stages">
+      <article class="stage">
+        <span class="lvl">Crawl</span>
+        <h3>One engineer, one repo, read-only</h3>
+        <dl>
+          <dt>What you do</dt>
+          <dd>Build Taggart, snapshot one repository into a local store, and connect Cursor to it through the MCP server at the read tier.</dd>
+          <dt>Cost</dt>
+          <dd>A Rust build. About 5 minutes of extraction and 9 of clustering for a 6,000-file repository; reruns redo only what changed. No infrastructure.</dd>
+          <div class="meter cost"><i class="f"></i><i></i><i></i><i></i><i></i></div>
+          <dt>Risk</dt>
+          <dd>Close to none. Agents can only read, the store is a single SQLite file, and nothing in the repository changes.</dd>
+          <div class="meter risk"><i class="f"></i><i></i><i></i><i></i><i></i></div>
+          <dt>How to back out</dt>
+          <dd>Delete the file and the MCP entry.</dd>
+          <dt>What you get</dt>
+          <dd>Agents that ask <code>about</code>, <code>why</code> and <code>search</code> instead of rediscovering the code every session.</dd>
+        </dl>
+      </article>
+      <article class="stage">
+        <span class="lvl">Walk</span>
+        <h3>A pilot team, built in CI</h3>
+        <dl>
+          <dt>What you do</dt>
+          <dd>Build the store in CI for a pilot repository and publish it as an artifact. Declare the team's agents so they write under their own names. Track the pilot's Confluence pages, and write one norm, such as a layering rule.</dd>
+          <dt>Cost</dt>
+          <dd>A CI workflow. An owner for the dialect who reviews <code>#suggested</code> writes. A member's token for the Confluence relay.</dd>
+          <div class="meter cost"><i class="f"></i><i class="f"></i><i></i><i></i><i></i></div>
+          <dt>Risk</dt>
+          <dd>Extractors and producers run unsandboxed and inherit the environment. A kernel change needs a store upgrade. The laws and dialect need tuning to the team.</dd>
+          <div class="meter risk"><i class="f"></i><i class="f"></i><i></i><i></i><i></i></div>
+          <dt>How to back out</dt>
+          <dd>Stop the workflow. The store is a downloadable artifact.</dd>
+          <dt>What you get</dt>
+          <dd>What agents learn is kept with its provenance, and norms are checked against what the code actually does.</dd>
+        </dl>
+      </article>
+      <article class="stage">
+        <span class="lvl">Run</span>
+        <h3>A hosted store, many teams, beyond code</h3>
+        <dl>
+          <dt>What you do</dt>
+          <dd>Host a store in dev with Entra identities, and register the MCP server with the gateway so each agent reads as itself. Ingest several repositories, turn on norm-driven PR checks, and add dialects and producers for domains beyond code.</dd>
+          <dt>Cost</dt>
+          <dd>An ECS service and its storage, identity integration, and an owner for the store's configuration as code.</dd>
+          <div class="meter cost"><i class="f"></i><i class="f"></i><i class="f"></i><i class="f"></i><i></i></div>
+          <dt>Risk, and the gaps to close</dt>
+          <dd>The MCP server speaks only stdio today, with no HTTP transport. There is no Postgres backend, and packages are trusted by fingerprint, without publisher signatures. Sources are not sandboxed, and the daemon runs on one macOS or Linux machine.</dd>
+          <div class="meter risk"><i class="f"></i><i class="f"></i><i class="f"></i><i></i><i></i></div>
+          <dt>How to back out</dt>
+          <dd>Stores are files, and the log rebuilds the graph, so a store can be moved or rebuilt elsewhere.</dd>
+          <dt>What you get</dt>
+          <dd>One governed memory shared by teams, agents and people, across code, documents and decisions.</dd>
+        </dl>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ================= TODAY ================= -->
+<section id="today">
+  <div class="wrap">
+    <p class="eyebrow">Where it stands today</p>
+    <h2>Working code, in use on RF-SMART's core repository.</h2>
+    <div class="stats">
+      <div class="stat"><b data-count="6123">6,123</b><span>files in <code>rfsmart-core</code>, indexed</span></div>
+      <div class="stat"><b data-count="80000" data-prefix="~">~80,000</b><span>extracted claims about them</span></div>
+      <div class="stat"><b data-count="14" data-suffix=" ms">14 ms</b><span>median <code>about</code>, at rest</span></div>
+      <div class="stat"><b data-count="4">4</b><span>languages, plus Confluence: the first domain beyond code</span></div>
+    </div>
+    <ul class="built-list">
+      <li>A Rust engine with a SQLite store and one daemon per store</li>
+      <li>An MCP server for Cursor and other agents</li>
+      <li>Extractors for TypeScript and JavaScript, Rust, C# and JSON</li>
+      <li>A clustering extractor that proposes similarity, never asserts it</li>
+      <li>An LLM producer through the AI Platform Inference-Server</li>
+      <li>A Confluence producer through the MCP-Gateway</li>
+      <li>Semantic search over documents</li>
+      <li>A REPL, and an editor extension for VS Code and Cursor</li>
+    </ul>
+    <div class="eng">
+      <span class="eng-label">Read more</span>
+      In the AI-Platform repository: <code>Tools/taggart/README.md</code> for how to use it, and <code>Tools/taggart/ARCHITECTURE.md</code> for the design, the decision log, and the status of the implementation.
+    </div>
+  </div>
+</section>
+
+<footer class="end">
+  <div class="wrap">Taggart &middot; AI Platform &middot; RF-SMART</div>
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/ScrollTrigger.min.js"></script>
+<script>
+(function () {
+  "use strict";
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+  var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var wide = window.matchMedia("(min-width: 901px)");
+
+  /* ---- How it works: step highlighting (no GSAP needed) ---- */
+  var howSvg = $("#how-svg");
+  var steps = $$(".how-step");
+  var anatomyPlayed = false, outcomesPlayed = false;
+  function setStep(n) {
+    howSvg.setAttribute("data-step", n);
+    steps.forEach(function (s) { s.classList.toggle("active", +s.dataset.step === n); });
+    $$("[data-at]", howSvg).forEach(function (g) {
+      var at = +g.dataset.at;
+      g.classList.toggle("on", at === n);
+      g.classList.toggle("past", at < n);
+    });
+    if (n === 2 && !anatomyPlayed && window.gsap && !reduce) {
+      anatomyPlayed = true;
+      gsap.from("#anatomy .part-chip", { opacity: 0, y: 8, stagger: 0.12, duration: 0.4 });
+      gsap.fromTo("#claim-dot", { attr: { cx: 220 }, opacity: 1 }, { attr: { cx: 466 }, duration: 1.1, ease: "power1.inOut", repeat: 1, repeatDelay: 0.4, onComplete: function () { gsap.set("#claim-dot", { opacity: 0 }); } });
+    }
+    if (n === 3 && !outcomesPlayed && window.gsap && !reduce) {
+      outcomesPlayed = true;
+      $$(".outpath", howSvg).forEach(function (p, i) { drawIn(p, 0.6, i * 0.25); });
+    }
+  }
+  function enableSteps() {
+    if (!wide.matches || !("IntersectionObserver" in window)) return;
+    document.body.classList.add("js-steps");
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) { if (e.isIntersecting) setStep(+e.target.dataset.step); });
+    }, { rootMargin: "-42% 0px -42% 0px" });
+    steps.forEach(function (s) { io.observe(s); });
+    setStep(1);
+  }
+  enableSteps();
+
+  /* Draws a path or line from nothing, then clears the dash so CSS styling returns. */
+  function drawIn(el, duration, delay) {
+    if (!el.getTotalLength) return null;
+    var len = el.getTotalLength();
+    var keep = el.getAttribute("stroke-dasharray");
+    return gsap.fromTo(el, { strokeDasharray: len, strokeDashoffset: len }, {
+      strokeDashoffset: 0, duration: duration || 0.8, delay: delay || 0, ease: "power2.out",
+      onComplete: function () {
+        el.style.strokeDasharray = keep || "";
+        el.style.strokeDashoffset = "";
+      }
+    });
+  }
+  function drawAll(selector, duration, stagger) {
+    var tl = gsap.timeline();
+    $$(selector).forEach(function (el, i) {
+      if (!el.getTotalLength) return;
+      var len = el.getTotalLength();
+      var keep = el.getAttribute("stroke-dasharray");
+      tl.fromTo(el, { strokeDasharray: len, strokeDashoffset: len }, {
+        strokeDashoffset: 0, duration: duration || 0.7, ease: "power2.out",
+        onComplete: function () { el.style.strokeDasharray = keep || ""; el.style.strokeDashoffset = ""; }
+      }, i * (stagger || 0.08));
+    });
+    return tl;
+  }
+
+  if (!window.gsap || !window.ScrollTrigger || reduce) return;
+  gsap.registerPlugin(ScrollTrigger);
+  document.body.classList.add("js-motion");
+
+  /* ---- Hero ---- */
+  var hero = gsap.timeline({ delay: 0.15 });
+  hero.from(".hero-copy > *", { y: 18, opacity: 0, stagger: 0.08, duration: 0.6, ease: "power2.out" })
+      .from("#hero-svg .src", { x: -18, opacity: 0, stagger: 0.07, duration: 0.4 }, "-=0.4")
+      .add(drawAll("#hero-svg .feed", 0.8, 0.07), "-=0.1")
+      .from("#hero-svg .gnode", { scale: 0, opacity: 0, transformOrigin: "50% 50%", stagger: 0.07, duration: 0.45, ease: "back.out(2)" }, "-=0.5")
+      .add(drawAll("#hero-svg .gedge", 0.5, 0.1), "-=0.2")
+      .from("#hero-svg .elabel", { opacity: 0, stagger: 0.06, duration: 0.3 }, "-=0.3")
+      .call(function () { $("#hero-svg .feeds").classList.add("flowing"); });
+
+  /* ---- Generic reveals ---- */
+  $$(".reveal").forEach(function (el) {
+    gsap.from(el, { y: 24, opacity: 0, duration: 0.7, ease: "power2.out", scrollTrigger: { trigger: el, start: "top 88%" } });
+  });
+
+  /* ---- Why: private maps are lost, one shared map is kept ---- */
+  var why = gsap.timeline({ scrollTrigger: { trigger: "#why-svg", start: "top 75%" } });
+  why.from("#why-svg .panel", { opacity: 0, y: 14, stagger: 0.15, duration: 0.5 })
+     .from("#why-svg .mini circle", { scale: 0, transformOrigin: "50% 50%", stagger: 0.03, duration: 0.25 }, "-=0.3")
+     .add(drawAll("#why-svg .mini line", 0.35, 0.04), "-=0.2")
+     .to("#why-svg .panel .mini, #why-svg .panel-box", { opacity: 0.25, duration: 0.6 }, "+=0.5")
+     .to("#why-svg .forgot", { opacity: 1, stagger: 0.1, duration: 0.3 }, "<")
+     .add(drawAll("#why-svg .connector", 0.5, 0.1))
+     .from("#why-svg .shared-box", { opacity: 0, scaleY: 0.6, transformOrigin: "50% 0%", duration: 0.5 }, "-=0.2")
+     .from("#why-svg .shared text", { opacity: 0, duration: 0.3 })
+     .from("#why-svg .shared-nodes circle", { scale: 0, transformOrigin: "50% 50%", stagger: 0.06, duration: 0.3, ease: "back.out(2)" })
+     .add(drawAll("#why-svg .shared-edges .gedge", 0.3, 0.08), "-=0.2");
+
+  /* ---- Compare: lanes in turn, then the why tree line by line ---- */
+  var cmp = gsap.timeline({ scrollTrigger: { trigger: ".lanes", start: "top 72%" } });
+  cmp.from(".lane", { opacity: 0, y: 26, stagger: 0.25, duration: 0.6, ease: "power2.out" })
+     .from(".lane:not(.taggart) .answer .row", { opacity: 0, x: -8, stagger: 0.07, duration: 0.3 }, "-=0.6")
+     .from(".lane.taggart .why-line", { opacity: 0, x: -10, stagger: 0.12, duration: 0.35 }, "-=0.1");
+  gsap.from(".matrix tbody tr", { opacity: 0, y: 10, stagger: 0.05, duration: 0.4, scrollTrigger: { trigger: ".matrix", start: "top 80%" } });
+
+  /* ---- Beyond code: one dialect at a time while the stage is stuck ---- */
+  var mm = gsap.matchMedia();
+  mm.add("(min-width: 901px)", function () {
+    var wrap = $("#dialects");
+    var ds = $$(".dialect", wrap), dots = $$(".dots i", wrap);
+    wrap.classList.add("stepped");
+    var stage = $(".dialect-stage", wrap);
+    stage.style.minHeight = Math.max.apply(null, ds.map(function (d) { return d.offsetHeight; })) + "px";
+    function show(i) {
+      ds.forEach(function (d, k) { d.classList.toggle("on", k === i); });
+      dots.forEach(function (d, k) { d.classList.toggle("on", k === i); });
+    }
+    show(0);
+    var st = ScrollTrigger.create({
+      trigger: wrap, start: "top 32px", end: "bottom bottom",
+      onUpdate: function (self) { show(Math.min(2, Math.floor(self.progress * 3))); }
+    });
+    ScrollTrigger.refresh();
+    return function () { st.kill(); wrap.classList.remove("stepped"); stage.style.minHeight = ""; ds.forEach(function (d) { d.classList.remove("on"); }); };
+  });
+
+  /* ---- Change ripple ---- */
+  var rsteps = $$(".ripple-steps li");
+  function mark(i) { return function () { rsteps.forEach(function (li, k) { li.classList.toggle("on", k === i); }); }; }
+  /* Paths take the colour as stroke, labels as fill. */
+  function tint(color, duration) {
+    return {
+      stroke: function (i, el) { return el.tagName === "text" ? "none" : color; },
+      fill: function (i, el) { return el.tagName === "text" ? color : "none"; },
+      duration: duration || 0.3
+    };
+  }
+  var rip = gsap.timeline({ paused: true });
+  rip.call(mark(0))
+     .fromTo("#r-cart rect", { stroke: "#2a3650" }, { stroke: "#7dd3fc", duration: 0.3, yoyo: true, repeat: 3 })
+     .call(function () { $("#r-cart .rev").textContent = "rev r8"; })
+     .call(mark(1), null, "+=0.4")
+     .to(".r-req-money", tint("#f87171"))
+     .to("#r-retracted", { opacity: 1, duration: 0.3 }, "<")
+     .to(".r-req-money, #r-retracted", { opacity: 0.12, duration: 0.8 }, "+=0.6")
+     .call(mark(2), null, "+=0.2")
+     .to(".r-dep-money", tint("#f87171"))
+     .to(".r-dep-money", { opacity: 0.12, duration: 0.8 }, "+=0.5")
+     .fromTo(".r-dep-fmt, .r-req-fmt", { opacity: 1 }, { opacity: 0.35, duration: 0.25, yoyo: true, repeat: 3 }, "<")
+     .call(mark(3), null, "+=0.4")
+     .to(".r-prov-money, .r-prov-fmt, .r-req-fmt, .r-dep-fmt", tint("#b48cff", 0.5))
+     .to("#r-taint", { opacity: 1, duration: 0.4 }, "<");
+  ScrollTrigger.create({ trigger: "#ripple-svg", start: "top 70%", once: true, onEnter: function () { rip.play(0); } });
+  $("#ripple-replay").addEventListener("click", function () {
+    rip.pause(0);
+    $("#r-cart .rev").textContent = "rev r7";
+    gsap.set(".redge, .rlabel, #r-retracted, #r-taint", { clearProps: "all" });
+    rip.play(0);
+  });
+
+  /* ---- A day: horizontal scrub while pinned ---- */
+  mm.add("(min-width: 901px)", function () {
+    var track = $("#day-track"), pin = $("#day-pin"), bar = $("#day-bar");
+    var viewport = $(".day-viewport");
+    pin.classList.add("pinned");
+    function dist() { return Math.max(0, track.scrollWidth - viewport.clientWidth); }
+    var tween = gsap.to(track, {
+      x: function () { return -dist(); }, ease: "none",
+      scrollTrigger: {
+        trigger: pin, pin: true, start: "top top", end: function () { return "+=" + dist(); },
+        scrub: 0.6, invalidateOnRefresh: true,
+        onUpdate: function (self) { bar.style.width = (self.progress * 100).toFixed(1) + "%"; }
+      }
+    });
+    gsap.from(".moment", { opacity: 0.35, stagger: 0.1, duration: 0.6, scrollTrigger: { trigger: pin, start: "top 70%" } });
+    return function () { tween.scrollTrigger && tween.scrollTrigger.kill(); tween.kill(); gsap.set(track, { clearProps: "x" }); pin.classList.remove("pinned"); };
+  });
+
+  /* ---- Crawl, walk, run ---- */
+  var adopt = gsap.timeline({ scrollTrigger: { trigger: "#adopt .stages", start: "top 78%" } });
+  adopt.add(drawIn($("#ramp-line"), 1.2))
+       .from(".stage", { opacity: 0, y: 30, stagger: 0.2, duration: 0.6, ease: "power2.out" }, "-=0.9")
+       .from(".meter i.f", { scaleX: 0, transformOrigin: "0 50%", stagger: 0.04, duration: 0.3 }, "-=0.3");
+
+  /* ---- Today: count up ---- */
+  $$("[data-count]").forEach(function (el) {
+    var end = +el.dataset.count, pre = el.dataset.prefix || "", suf = el.dataset.suffix || "";
+    var o = { v: 0 };
+    el.textContent = pre + "0" + suf;
+    gsap.to(o, {
+      v: end, duration: 1.4, ease: "power2.out",
+      scrollTrigger: { trigger: el, start: "top 90%" },
+      onUpdate: function () { el.textContent = pre + Math.round(o.v).toLocaleString() + suf; }
+    });
+  });
+
+  window.addEventListener("load", function () { ScrollTrigger.refresh(); });
+})();
+</script>
+</body>
+</html>
