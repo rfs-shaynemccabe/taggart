@@ -25,6 +25,8 @@ npm-debug.log*
 
 # Local stores, logs, profiling
 /.taggart/
+# rfs-ai-runner run records, from cookbooks run with this checkout as the workspace
+/.cookbook/
 *.sqlite
 *.sqlite-journal
 *.sqlite-wal

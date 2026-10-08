@@ -1,0 +1,12 @@
+# 6. Projection, pinning, and retention
+
+- **Generated output is recorded as revisions.** Each refresh is a new revision of its node, recorded with the recipe hash, the basis (input revision hashes), and the producer. Replay reads the recorded revisions and never re-runs anything (section 12.4, D7).
+- **Retention follows dependency.** A generated revision is kept while any claim, retention pin, or other output depends on it. A revision nothing depends on is pure cache. It may be evicted, keeping only its hash and basis, and a later refresh records a new revision.
+- **Pinned derived nodes** get the time axis. When their inputs change they go stale, and each refresh is recorded as a **new revision**. For example, you can ask how the Payments domain evolved over a quarter.
+- **A retention pin is a claim, and pinning is support.** Pinning is a `PINS` claim from a principal to a derived node. At commit it becomes a support link, the way existence claims do (section 12.4, D14). Retention is well-founded: whatever is not reachable from base facts, axioms, or live pin claims is collected. Derivation only points toward inputs, so the pin graph is a DAG. (A revision pin, `@rev:`, is a different thing: it fixes a claim reference to one revision; see D3.)
+- **Pin authority**:
+  - **Human pin**: `MUST PINS`, an axiom. It is normative, so it carries no confidence. It is durable, never collected automatically, and removed only by a human retracting it. If its inputs dissolve, the node is flagged as *degraded* and shown to the person who pinned it.
+  - **Agent pin**: `LIKELY PINS` with a confidence, effectively a lease. It is renewed by **stability** (refreshes keep producing the same identity), **corroboration** (an independent agent reaches the same pin; see section 8.5), or **promotion**, which is a human writing `MUST PINS`. It sits in the 30-70% review band until one of those happens.
+  - **Rule / stability pin**: a rule's `PINS` conclusion, the weakest level, purely mechanical.
+- **Agent pins record their context**: `evaluated_as_of`, the revisions the agent read, and the agent's context fingerprint. When the graph drifts from that state past a threshold, the pin is flagged for re-evaluation. This also answers the audit question "what did the agent know when it decided this?"
+- **Identity continuity**: a refreshed pinned node keeps its identity when its membership overlap stays above a threshold (Jaccard). The history can then record continue, split, merge, and dissolve events.

@@ -654,6 +654,7 @@ impl Session {
                     Command::Jobs => Request::RunJobs,
                     Command::Retain => Request::Retain,
                     Command::Replay => Request::Replay,
+                    Command::Reindex => Request::Reindex,
                     c => return Err(format!("{c:?} is not an operation")),
                 };
                 let op = match self.call_once(request)? {
@@ -743,6 +744,23 @@ impl Session {
                     r => return Err(unexpected(r)),
                 };
                 self.plain(out, rows);
+            }
+            Command::Search { k, types, text } => {
+                let rows = match self.call(Request::Search { text: text.clone(), k: *k, types: types.clone() })? {
+                    Reply::Hits(hits) => hits.iter().map(render::hit).collect(),
+                    r => return Err(unexpected(r)),
+                };
+                self.plain(out, rows);
+            }
+            Command::Reindex => {
+                let indexed = match self.call(Request::Reindex)? {
+                    Reply::Indexed(i) => i,
+                    r => return Err(unexpected(r)),
+                };
+                let _ = writeln!(out, "{}", render::answer(&Reply::Indexed(indexed.clone())));
+                for f in &indexed.failed {
+                    let _ = writeln!(out, "   not indexed: {f}");
+                }
             }
             Command::Refresh { node, basis, content } => {
                 let basis = match basis.as_str() {

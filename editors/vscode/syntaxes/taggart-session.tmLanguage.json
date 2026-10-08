@@ -43,7 +43,7 @@
       ]
     },
     "command": {
-      "begin": "^(:(?:deliveries|transcript|extractor|degraded|shutdown|snapshot|warnings|blocked|closure|extract|genesis|install|observe|refresh|resolve|retract|sources|attach|commit|daemon|detach|replay|retain|review|settle|source|about|calls|fresh|reset|rules|stale|emit|find|held|help|jobs|laws|mark|quit|root|tick|view|get|log|ref|why|as|q))(?=\\s|$)",
+      "begin": "^(:(?:deliveries|transcript|extractor|degraded|shutdown|snapshot|warnings|blocked|closure|extract|genesis|install|observe|refresh|reindex|resolve|retract|sources|attach|cancel|commit|daemon|detach|replay|resume|retain|review|search|settle|source|about|calls|fresh|pause|reset|rules|stale|taint|emit|find|held|help|jobs|laws|mark|quit|root|tick|view|get|log|ops|ref|why|as|op|q))(?=\\s|$)",
       "beginCaptures": {
         "1": {
           "name": "keyword.control.command.taggart"

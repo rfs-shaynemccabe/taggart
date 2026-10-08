@@ -22,6 +22,7 @@ use taggart_ports::{Backend, BlobPort, LogPort, Stores};
 use taggart_runner::{LawResolver, Registry, Resolver, Sources, WasiHost};
 use taggart_sqlite::{Sqlite, SqliteOptions};
 
+pub mod confluence;
 pub mod inference;
 
 pub use taggart_engine;

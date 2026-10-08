@@ -1,0 +1,41 @@
+; dialect/confluence: producer:confluence mirrors the Confluence pages the
+; owner tracks, through an MCP-Gateway relay to Atlassian's MCP server, as
+; a member of the connection: the relay is $TAGGART_CONFLUENCE_RELAY and the
+; user JWT is $TAGGART_CONFLUENCE_TOKEN. (The script test points it at a
+; stand-in relay whose page 101 has a new version at each fetch, and runs
+; with --embed on an embedder that hashes words, which needs no model.)
+:install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
+:install kernel/search ../../taggart-kernel/kernel-search.tg
+:install dialect/confluence ../../taggart-confluence-producer/dialect-confluence.tg
+:sources
+
+; Tracking a page is the owner's write, about a page it declares; its
+; delivery fetches the page. Its version is a revision of the page node, and
+; what the producer reads of it (title, url, version and links, and the
+; pages and folders above it, titled) are claims citing that revision.
+page:confluence/ENG/101 MUST IS Page
+page:confluence/ENG/102 MUST IS Page
+space:confluence/ENG MUST IS Space
+producer:confluence MUST TRACKS page:confluence/ENG/101
+producer:confluence MUST TRACKS page:confluence/ENG/102
+:jobs
+:about page:confluence/ENG/101
+
+; Writing a sync of the space again re-fetches the pages tracked there. Page
+; 101 has a new version, whose values supersede the old ones; page 102 has
+; not changed, and the store keeps the revision it has.
+producer:confluence MUST SYNCS space:confluence/ENG
+:jobs
+:about page:confluence/ENG/101
+:about page:confluence/ENG/102
+
+; A Page declares `HAS index: embedding` (kernel/search), so each jobs run
+; ends by cutting the pages' new heads into chunks and embedding them. A
+; search ranks the chunks against the query, a page's best chunk for it.
+:search short picks bins
+:search 1 @Page pick task
+:search @Space pick task
+
+; The index is not in the log: an operator rebuilds it from the heads.
+:reindex
+:search 1 pick task

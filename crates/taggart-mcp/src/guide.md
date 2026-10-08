@@ -39,6 +39,7 @@ Subjects and objects are **nodes** with stable names. A tree that was snapshotte
 | `doc:<tree>/<path>` | A data or configuration file, such as a `package.json` |
 | `pkg:npm/<name>`, `pkg:netsuite/N/...` | Something the tree names but does not contain |
 | `cluster:<tree>/<path>` | A group of similar files, named after its central member |
+| `page:confluence/<space>/<id>` | A Confluence page a store mirrors (dialect/confluence); its revisions are its versions, as Markdown |
 
 **A node must exist before anything is said about it.** It exists once an extractor observes `X IS T`, or an owner declares `X MUST IS T`. A claim about a node nobody introduced is refused by `law/exists`. Use names you have read from the store, and never invent them.
 
@@ -47,6 +48,7 @@ Subjects and objects are **nodes** with stable names. A tree that was snapshotte
 - **Extractors** read a revision of a tree and write observed claims that cite their evidence (`@src:`). For example, `extractor:lsp` handles TypeScript and JavaScript, `extractor:lsp-rust` handles Rust, `extractor:lsp-csharp` handles C#, and `extractor:lsp-json` handles JSON. Each writes `IS`, `PROVIDES`, `REQUIRES` and `IMPLEMENTS`, plus `LINKS-TO` for documents.
 - **Rules** derive claims from others. In the coding dialect, `rule/satisfaction` derives `A DEPENDS-ON B` whenever A `REQUIRES` something that B `PROVIDES`. A derived claim keeps its premises as support, so it goes away if they do.
 - **`extractor:cluster`** embeds files and writes `LIKELY SIMILAR-TO` (with a `@score:`) and cluster membership, `LIKELY IN`. **Similarity is evidence, not truth**: it nominates candidates and never says two files are related.
+- **`producer:confluence`** mirrors the Confluence pages a store's owner tracks (`producer:confluence MUST TRACKS page:...`): each version is a revision of the page node, with `LIKELY HAS title:`, `url:` and `page-version:`, and `LIKELY CHILD-OF` and `LINKS-TO` between pages, each citing the version as `@src:`.
 - **Agents and people** write what they establish. Laws decide what each source may write. Agents are trusted least, and an agent may write only what the store grants agents.
 
 Claims describe the **revision that was recorded**, which is named in each `@src:` span. If you have edited a file since, check the file itself. Running `extract` re-reads the tree's head revision, but it does not record new revisions; the store's operator records them.
@@ -72,6 +74,7 @@ Every store declares its own dialect, so look before you write.
 | What implements an interface | `query "?c IMPLEMENTS interface:...#Name"` |
 | Files similar to one, and its cluster | `query "mod:... LIKELY SIMILAR-TO ?f"`, `query "mod:... LIKELY IN ?k"` |
 | One exact triple, suggestions included | `find {subject, relation, object}`; `get` with a modality, beliefs only |
+| Pages or other text about a topic, in words | `search {text}`, optionally `types: ["Page"]` |
 | Why a claim holds | `why {claim: {id}}` |
 | What a reference names | `lookup {claim}` |
 
@@ -80,6 +83,8 @@ Every store declares its own dialect, so look before you write.
 ```
 ?a ?m DEPENDS-ON mod:app:taggart/crates/taggart-model/src/claim.rs, ?a LIKELY IN ?k
 ```
+
+**`search`** ranks indexed text by meaning: the head revisions of the types that declare `HAS index: embedding` (kernel/search), cut into chunks of about 300 words. Each hit is a node with its best chunk, its title, and a score; the store answers `bad_request` when its daemon does not embed. A hit tells you where to read, not what is true: read the chunk, then `about` the node for what the store holds of it (a page's `url`, its parent, the pages it links to).
 
 **`why`** answers "why should I believe this?". It returns the claim's supports (asserted by a source, derived by a rule from premises, or existing because of a type), the verdicts laws gave it, the laws that admitted it, and for each source that wrote it the artifact it ran (`stamps`: version and fingerprint). `taint {source}` lists what a suspect source, or one artifact of it (`source@sha256:<fingerprint>`), wrote and everything resting on it. Follow a derived claim's premises to the observed claims underneath, then use their `@src:` spans to open the exact lines.
 

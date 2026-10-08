@@ -60,6 +60,7 @@ pub const UNOFFERED: &[(&str, Class)] = &[
     ("set_ref", Class::Operator),
     ("retain", Class::Operator),
     ("replay", Class::Operator),
+    ("reindex", Class::Operator),
     ("emit", Class::Test),
     ("attach_echo", Class::Test),
     ("detach", Class::Test),
@@ -301,6 +302,18 @@ pub fn all() -> Vec<Tool> {
             params: || vec![("node", node("A derived node, such as Summary[mod:a]"), true)],
         },
         Tool { name: "stale", class: Read, description: "The derived nodes that are stale.", params: || vec![("page", page(), false)] },
+        Tool {
+            name: "search",
+            class: Read,
+            description: "The nodes whose text is nearest `text` in meaning, best first: each with its best chunk (its heading, text, and which chunk of which revision), its title, and a cosine score. Only types that declare `HAS index: embedding` (kernel/search) are indexed, such as dialect/confluence's Page, and only by a store whose taggartd embeds. A hit is a lead, not a claim: read the node with `about` for what the store holds of it.",
+            params: || {
+                vec![
+                    ("text", string("What to look for, in words: a question or a phrase"), true),
+                    ("k", json!({ "type": "integer", "minimum": 1, "maximum": 100, "description": "How many nodes; 10 when left out" }), false),
+                    ("types", json!({ "type": "array", "items": { "type": "string" }, "description": "Only nodes of one of these types (or their subtypes), such as [\"Page\"]" }), false),
+                ]
+            },
+        },
         Tool {
             name: "head",
             class: Read,

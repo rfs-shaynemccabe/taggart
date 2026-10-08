@@ -1,0 +1,25 @@
+# 9. MCP surface (sketch)
+
+- **Read**: `search` (semantic + keyword, optional `as_of`, `policy`), `get_node` (optional `@rev`), `neighbors`, `traverse`, `why` (lineage tree).
+- **Temporal**: `history(node)`, `diff(node, revA, revB)`, `graph_diff(t1, t2)`, `drift(node)`.
+- **Write**: **governed actions**. Each store declares actions with preconditions, exposed as `act_<name>` tools. Bought and third-party agents get only a declared vocabulary of writes. In-house agents may get broader append access.
+  - Every write returns a **proposal id**. Usually it has already committed. If a law it needs is unavailable, it stays pending and `proposal_status(id)` reports what it is blocked on (section 12.4, D11).
+- **Schemas from the dialect**: tool and action schemas are generated from the dialect claims. Every agent sees the same base relations, types, and admitted modalities.
+- **Dialect**: `dialect(store)`, `describe(relation)`, `propose_relation` (routed to authority as a normative suggestion).
+- **Governance**: `pin`, `unpin`, `promote`, `challenge`, `contested(scope)`, `crux(claim_key)`, `counterfactual(exclude_source)`, `review_queue`.
+- **Settlement**: `settle(scope)` requests settlement now; `hold(scope)` defers automatic settlement for the session; `settlement_status(scope)` reports what is settled and held (section 5.5).
+- **Refresh**: every read of a derived node includes its freshness and, when stale, its refresh contract. `stale(scope)` lists stale nodes; `refresh(node, basis, content)` submits a refresh (section 5.5, D13).
+- **Resources**: URIs such as `taggart://node/{id}@{rev}` and `taggart://claim/{key}`, plus change subscriptions.
+- **Session tracking**: the server records which revisions and claims each session read. This feeds `evaluated_as_of` and context fingerprints automatically.
+- **Over `taggart/1`** (section 10.2): each tool is one protocol operation, and the shim is a client like the REPL.
+  - **Tiers.** A session's tools are the operations in the capability classes of the tier it said hello with: `read`, `write`, `govern`, `test`, or `operator`. The principal is fixed at hello, so an agent's session cannot write as anyone else, and a call above the tier is `forbidden`, not missing.
+  - **Stable tools.** A tool list may change during a session (calling one tool can offer others), but only by adding tools or narrowing their arguments. A tool once listed stays callable; in the wrong state it returns an error that says which operation to call first, never "unknown tool".
+  - **`next` hints.** Outcomes and errors say what to do next: a held write names its review queue, a blocked one names the law it waits on and says that polling will not help, a stale refresh says to recompute from the new basis, and an ambiguous reference lists its candidates.
+  - The tools above that the engine does not have yet (`neighbors`, `history`, `pin`, `challenge`, `proposal_status`, and the rest) join the protocol, each with a class, when their engine calls exist.
+- **What is built** (`taggart-mcp`, section 15.1): a stdio server for one store.
+  - **Tools.** Each read, write and govern operation of taggart/1 is a tool of the same name, with the operation's parameters as its input schema; a session lists those up to its tier (`write` by default), after `help` and `wait`, which the shim answers itself. Operator and test operations are not offered: the store's operator runs them from the REPL. A call above the tier is a `forbidden` tool error, and the tool list does not change during a session.
+  - **Operations.** `extract` and `run_jobs` start operations, and the shim waits on each for a bounded time, with progress notifications, before answering its result or its state; `wait` waits again, and `operations`, `operation`, `pause`, `resume` and `cancel` are tools (section 15.1).
+  - **Results.** A tool result carries the reply, the view it answered in (with the log head), its notes, and whether it was replayed. An error is a tool error with taggart/1's code, message, hint and candidates.
+  - **Search.** `search` (`text`, optional `k` and `types`) is a read: the nodes whose indexed chunks are nearest the text, each with its best chunk, score, title and heading (section 15.1, kernel/search). It is semantic only, at the head: the sketch's keyword search, `as_of` and `policy` are not built. `reindex` is an operator operation, and not offered.
+  - **Resources.** `taggart://node/{node}` reads the claims about a node (`about`), and `taggart://claim/{claim}` why a claim holds (`why`), by its id or a hex prefix.
+  - **Still to come:** keyword and `as_of` search, the other tools the engine lacks, governed `act_*` actions, session tracking, change subscriptions, and HTTP transport with tokens.

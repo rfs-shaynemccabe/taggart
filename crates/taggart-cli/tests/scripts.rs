@@ -38,7 +38,8 @@ fn taggart(args: &[&str]) -> std::process::Output {
     taggart_with(args, &[])
 }
 
-/// With `vars` set, and no Inference-Server of the caller's. A daemon a
+/// With `vars` set, and no Inference-Server or Confluence relay of the
+/// caller's. A daemon a
 /// run starts stops by itself a minute after its last client, should a
 /// test fail before stopping it.
 fn taggart_with(args: &[&str], vars: &[(&str, &str)]) -> std::process::Output {
@@ -46,6 +47,11 @@ fn taggart_with(args: &[&str], vars: &[(&str, &str)]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_taggart"))
         .env_remove("TAGGART_INFERENCE_URL")
         .env_remove("TAGGART_INFERENCE_TOKEN")
+        .env_remove("TAGGART_CONFLUENCE_RELAY")
+        .env_remove("TAGGART_CONFLUENCE_CLOUD_ID")
+        .env_remove("TAGGART_CONFLUENCE_TOKEN")
+        .env_remove("TAGGART_CONFLUENCE_TOKEN_FILE")
+        .env_remove("TAGGARTD_EMBEDDER")
         .env("TAGGARTD_IDLE_TIMEOUT", "60")
         .envs(vars.iter().copied())
         .arg("--batch")
@@ -68,7 +74,15 @@ fn run(name: &str) {
 }
 
 fn run_with(name: &str, vars: &[(&str, &str)]) {
-    let out = taggart_with(&[&format!("{name}.tgr")], vars);
+    run_flagged(name, &[], vars);
+}
+
+/// With boot flags before the script.
+fn run_flagged(name: &str, flags: &[&str], vars: &[(&str, &str)]) {
+    let script = format!("{name}.tgr");
+    let mut args = flags.to_vec();
+    args.push(&script);
+    let out = taggart_with(&args, vars);
     let golden = examples().join(format!("{name}.out"));
     if std::env::var_os("TAGGART_BLESS").is_some() {
         std::fs::write(&golden, mask(&String::from_utf8(out.stdout).expect("utf-8 output"))).unwrap();
@@ -84,11 +98,18 @@ fn through_the_daemon(name: &str) {
 }
 
 fn through_the_daemon_with(name: &str, vars: &[(&str, &str)]) {
+    through_the_daemon_flagged(name, &[], vars);
+}
+
+fn through_the_daemon_flagged(name: &str, flags: &[&str], vars: &[(&str, &str)]) {
     if std::env::var_os("TAGGART_BLESS").is_some() {
         return;
     }
     let scratch = Scratch::new(&format!("golden-{name}"));
-    let out = taggart_with(&["--store", &scratch.store_arg(), &format!("{name}.tgr")], vars);
+    let (store, script) = (scratch.store_arg(), format!("{name}.tgr"));
+    let mut args = flags.to_vec();
+    args.extend(["--store", store.as_str(), script.as_str()]);
+    let out = taggart_with(&args, vars);
     check(name, &out, &scratch.log());
 }
 
@@ -145,6 +166,42 @@ fn summaries_through_the_daemon() {
     through_the_daemon_with("summaries", &[("TAGGART_INFERENCE_URL", &mock.url), ("TAGGART_INFERENCE_TOKEN", "test-jwt")]);
     if std::env::var_os("TAGGART_BLESS").is_none() {
         assert_eq!(mock.requests().len(), INFERENCE_REQUESTS);
+    }
+}
+
+/// Two pages tracked, then a sync that fetches both again: a fetch per
+/// page, and a search for the ancestors of each delivery's pages.
+const CONFLUENCE_REQUESTS: usize = 7;
+
+/// The pages are indexed for search with the word-hashing embedder.
+const CONFLUENCE_FLAGS: &[&str] = &["--embed"];
+
+fn confluence_vars(relay: &taggart_testkit::confluence::MockConfluence) -> [(&'static str, String); 4] {
+    [
+        ("TAGGART_CONFLUENCE_RELAY", relay.url.clone()),
+        ("TAGGART_CONFLUENCE_CLOUD_ID", taggart_testkit::confluence::CLOUD_ID.into()),
+        ("TAGGART_CONFLUENCE_TOKEN", "test-jwt".into()),
+        ("TAGGARTD_EMBEDDER", "hash".into()),
+    ]
+}
+
+#[test]
+fn confluence() {
+    let relay = taggart_testkit::confluence::MockConfluence::start();
+    let vars = confluence_vars(&relay);
+    let vars: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    run_flagged("confluence", CONFLUENCE_FLAGS, &vars);
+    assert_eq!(relay.requests().len(), CONFLUENCE_REQUESTS);
+}
+
+#[test]
+fn confluence_through_the_daemon() {
+    let relay = taggart_testkit::confluence::MockConfluence::start();
+    let vars = confluence_vars(&relay);
+    let vars: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    through_the_daemon_flagged("confluence", CONFLUENCE_FLAGS, &vars);
+    if std::env::var_os("TAGGART_BLESS").is_none() {
+        assert_eq!(relay.requests().len(), CONFLUENCE_REQUESTS);
     }
 }
 

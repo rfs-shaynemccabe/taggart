@@ -29,6 +29,7 @@ mod resolve;
 mod retention;
 pub mod root;
 pub mod schema;
+mod search;
 mod social;
 mod upgrade;
 
@@ -58,6 +59,7 @@ pub use require::{Requirement, Unmet};
 pub use resolve::{ReadView, Resolved, TaintWalk, Why};
 pub use retention::Retention;
 pub use root::{LeafDiff, Proof, Root};
+pub use search::{chunks, Chunk, IndexReport, SearchHit, CHUNK_WORDS};
 pub use social::DAY;
 pub use upgrade::{KernelUpgrade, Readmission};
 

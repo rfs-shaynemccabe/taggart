@@ -1,5 +1,5 @@
-//! Operations: `extract`, `run_jobs`, `retain` and `replay`, run a slice at
-//! a time between requests.
+//! Operations: `extract`, `run_jobs`, `retain`, `replay` and `reindex`, run
+//! a slice at a time between requests.
 //!
 //! Starting one answers `started` at once. The writer runs a slice of about
 //! [`SLICE`] when no request is waiting, round-robin, and commits after it,
@@ -8,7 +8,10 @@
 //! socket, which each slice pulls from and commits. A paused extraction is
 //! not pulled from, so the extractor waits; one paused past [`grace`] is
 //! stopped, and resuming relaunches it from the last committed checkpoint.
-//! A replay reads a snapshot on a thread of its own. At boot, operations
+//! A replay reads a snapshot on a thread of its own. Indexing for search
+//! (kernel/search) embeds a node per step: `run_jobs` ends with the nodes
+//! recorded since the last one, and `reindex` queues them all first. At
+//! boot, operations
 //! that were running carry on from their rows.
 
 use std::collections::BTreeMap;
@@ -126,7 +129,7 @@ pub(crate) fn info(record: &OpRecord) -> wire::OpInfo {
 fn exclusive(kind: &str, params: &serde_json::Value) -> Option<String> {
     match kind {
         "extract" => Some(format!("extract {} {}", params["extractor"], params["node"])),
-        "run_jobs" | "retain" => Some(kind.to_string()),
+        "run_jobs" | "retain" | "reindex" => Some(kind.to_string()),
         _ => None,
     }
 }
@@ -164,6 +167,13 @@ impl Service {
 
     pub(super) fn start_replay(&mut self, conn: &ConnState) -> Result<Reply, Error> {
         self.start_op(conn, "replay", serde_json::json!({}), Class::Operator, Box::<ReplayOp>::default())
+    }
+
+    pub(super) fn start_reindex(&mut self, conn: &ConnState) -> Result<Reply, Error> {
+        if !self.engine.can_embed() {
+            return Err(Error::bad_request("reindex needs an embedding model").hint("start taggartd with --embed, built with `--features embed`"));
+        }
+        self.start_op(conn, "reindex", serde_json::json!({}), Class::Operator, Box::<IndexOp>::default())
     }
 
     /// An operation as the writer knows it: live, else from its row.
@@ -249,6 +259,7 @@ impl Service {
                 "run_jobs" => Some(Box::new(RunJobsOp::new(record.started_at))),
                 "retain" => Some(Box::<RetainOp>::default()),
                 "replay" => Some(Box::<ReplayOp>::default()),
+                "reindex" => Some(Box::new(IndexOp { queued: Some(record.progress.total.unwrap_or(0)), ..IndexOp::default() })),
                 _ => None,
             };
             let Some(op) = op else {
@@ -689,23 +700,35 @@ enum Phase {
     Laws,
     Extractions,
     Finish,
+    Index,
 }
 
 /// `run_jobs`: the law retries, then each queued extraction, then the held
-/// writes and deliveries.
+/// writes and deliveries, then indexing the nodes recorded for search.
 struct RunJobsOp {
     phase: Phase,
     skipped: Skipped,
     current: Option<(LeasedExtraction, ExtractRun)>,
     outcomes: Vec<SubmitOutcome>,
     ran: u64,
+    /// Nodes left to index, as of the last step.
+    unindexed: usize,
     started: Seq,
     cancelled: bool,
 }
 
 impl RunJobsOp {
     fn new(started: Seq) -> RunJobsOp {
-        RunJobsOp { phase: Phase::Laws, skipped: Skipped::default(), current: None, outcomes: Vec::new(), ran: 0, started, cancelled: false }
+        RunJobsOp {
+            phase: Phase::Laws,
+            skipped: Skipped::default(),
+            current: None,
+            outcomes: Vec::new(),
+            ran: 0,
+            unindexed: 0,
+            started,
+            cancelled: false,
+        }
     }
 }
 
@@ -759,9 +782,20 @@ impl Operation<Service> for RunJobsOp {
                 }
                 Phase::Finish => {
                     self.outcomes.extend(svc.engine.finish_jobs());
-                    let outcomes = std::mem::take(&mut self.outcomes).into_iter().map(|o| (o, None)).collect();
-                    return reply_json(Ok(Reply::Outcomes(svc.outcomes(self.started, outcomes, Vec::new()))));
+                    self.phase = Phase::Index;
                 }
+                Phase::Index => match svc.engine.index_next() {
+                    Some(result) => {
+                        if let Err(why) = result {
+                            svc.engine.raise_health(&why);
+                        }
+                        self.unindexed = svc.engine.index_pending();
+                    }
+                    None => {
+                        let outcomes = std::mem::take(&mut self.outcomes).into_iter().map(|o| (o, None)).collect();
+                        return reply_json(Ok(Reply::Outcomes(svc.outcomes(self.started, outcomes, Vec::new()))));
+                    }
+                },
             }
             if budget.spent() {
                 return Step::More;
@@ -779,6 +813,7 @@ impl Operation<Service> for RunJobsOp {
             (Phase::Extractions, Some((_, run))) => run.progress().text,
             (Phase::Extractions, None) => "extractions".to_string(),
             (Phase::Finish, _) => "held writes and deliveries".to_string(),
+            (Phase::Index, _) => format!("indexing for search, {} left", self.unindexed),
         };
         OpProgress { done: self.ran, total: None, text }
     }
@@ -800,6 +835,49 @@ impl Operation<Service> for RunJobsOp {
 
     fn draining(&self) -> bool {
         self.current.as_ref().is_some_and(|(_, run)| run.worker.is_some())
+    }
+}
+
+// ---------------------------------------------------------------- indexing
+
+/// `reindex`: queues every node of an indexed type, then embeds them a node
+/// a step. Resumed, it carries on with the queue the store kept.
+#[derive(Default)]
+struct IndexOp {
+    queued: Option<u64>,
+    done: u64,
+    report: wire::Indexed,
+}
+
+impl Operation<Service> for IndexOp {
+    fn step(&mut self, svc: &mut Service, budget: &Budget) -> Step {
+        if self.queued.is_none() {
+            self.queued = Some(svc.engine.reindex() as u64);
+        }
+        loop {
+            match svc.engine.index_next() {
+                Some(Ok(r)) => {
+                    if r.rev.is_some() {
+                        self.report.nodes += 1;
+                        self.report.chunks += r.chunks as u64;
+                    }
+                }
+                Some(Err(why)) => self.report.failed.push(why),
+                None => return reply_json(Ok(Reply::Indexed(std::mem::take(&mut self.report)))),
+            }
+            self.done += 1;
+            if budget.spent() {
+                return Step::More;
+            }
+        }
+    }
+
+    fn checkpoint(&self) -> Vec<u8> {
+        Vec::new()
+    }
+
+    fn progress(&self) -> OpProgress {
+        OpProgress { done: self.done, total: self.queued, text: format!("indexing for search, {} chunks", self.report.chunks) }
     }
 }
 

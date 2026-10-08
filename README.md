@@ -6,9 +6,9 @@ A store combines three things:
 
 - a **revision history** of content nodes, like git;
 - a **belief graph** of claims about those nodes, with confidence, provenance and support;
-- a **semantic index** (embeddings) that proposes relationships but never asserts them.
+- a **semantic index** (embeddings) that finds passages by meaning and proposes relationships, but never asserts them.
 
-Everything here is working code: a Rust workspace with an engine, a SQLite store, a daemon, a REPL, an MCP server for Cursor and other agents, extractors for TypeScript/JavaScript, Rust, C# and JSON, a clustering extractor, an LLM producer, and an editor extension. It is in use on RF-SMART's `rfsmart-core` repository (6,000+ files, about 80,000 extracted claims). [ARCHITECTURE.md](ARCHITECTURE.md) is the design reference: the claim algebra, derivation, governance, the substrate, the decision log, and how the implementation stands against it.
+Everything here is working code: a Rust workspace with an engine, a SQLite store, a daemon, a REPL, an MCP server for Cursor and other agents, extractors for TypeScript/JavaScript, Rust, C# and JSON, a clustering extractor, an LLM producer, a Confluence producer, semantic search over documents, and an editor extension. It is in use on RF-SMART's `rfsmart-core` repository (6,000+ files, about 80,000 extracted claims). [ARCHITECTURE.md](ARCHITECTURE.md) is the design reference: the claim algebra, derivation, governance, the substrate, the decision log, and how the implementation stands against it.
 
 ## Contents
 
@@ -16,6 +16,7 @@ Everything here is working code: a Rust workspace with an engine, a SQLite store
 - [Core ideas](#core-ideas)
 - [Getting started](#getting-started)
 - [Indexing a codebase](#indexing-a-codebase)
+- [Searching documents](#searching-documents)
 - [Using it from Cursor (MCP)](#using-it-from-cursor-mcp)
 - [The REPL](#the-repl)
 - [The daemon](#the-daemon)
@@ -43,7 +44,7 @@ flowchart LR
   end
   subgraph sources[Sources: pinned artifacts]
     ext[extractors<br/>lsp, lsp-rust, lsp-csharp,<br/>lsp-json, cluster]
-    prod[producers<br/>inference]
+    prod[producers<br/>inference, confluence]
   end
   laws[laws<br/>wasm components]
   db[(SQLite store<br/>WAL)]
@@ -88,14 +89,14 @@ The **modality** says what kind of statement a claim is, and the set is fixed ([
 
 **Dialects** declare a store's vocabulary as claims: relations, their domains and ranges, the modalities they admit, aliases, and who may assert them. `dialect/code` (`crates/taggart-testkit/fixtures/dialect-code.tg`) is the coding dialect, and it pins the extractors for each language.
 
-**Kernels** are bundles of laws and declarations. The root kernel, `kernel@1` (`crates/taggart-kernel/kernel@1.tg`), boots every store. Plug-in kernels add domains: `kernel/cluster` for similarity clusters, and `kernel/generative` for derived nodes that producers refresh.
+**Kernels** are bundles of laws and declarations. The root kernel, `kernel@1` (`crates/taggart-kernel/kernel@1.tg`), boots every store. Plug-in kernels add domains: `kernel/cluster` for similarity clusters, `kernel/generative` for derived nodes that producers refresh, and `kernel/search` for the types whose revisions are indexed for search.
 
 **Rules** derive claims from others, and keep their premises as support. In `dialect/code`, `rule/satisfaction` derives `A DEPENDS-ON B` whenever A requires something that B provides. A derived claim goes away when its premises do ([section 5](docs/architecture/5-derivation.md)).
 
 **Sources** write claims under their own name:
 
 - **extractors** read a revision and report observed claims that cite their evidence;
-- **producers** react to commits, and propose empirical claims or refresh derived nodes, such as a summary per file.
+- **producers** react to commits, and propose empirical claims or refresh derived nodes, such as a summary per file, or record revisions of content they fetch, such as a Confluence page.
 
 **Governance.** Laws decide what each principal may write. A write outside the vocabulary is refused, but an agent's write that it is not entitled to make is usually demoted to `#suggested`, or held for review, so that nothing it learned is lost. Disagreeing sources are confronted, and beliefs are resolved by policy rather than by whoever wrote last ([sections 7 and 8](docs/architecture/7-belief-resolution.md)).
 
@@ -166,6 +167,7 @@ writing as agent:eve
 | `producer.tgr` | Producers reacting to commits |
 | `generative.tgr` | Derived nodes going missing, fresh and stale, then a replay |
 | `summaries.tgr` | `dialect/summaries` with `producer:inference` against a mock Inference-Server |
+| `confluence.tgr` | `producer:confluence` against a mock relay, then `:search` and `:reindex` (run with `--embed`) |
 | `laws.tgr` | The law root, a dependent law, an accepted and a refused upgrade |
 | `retention.tgr` | Pins, retention, and degraded nodes |
 | `store-1.tgr`, `store-2.tgr` | A store file carried from one session to the next |
@@ -204,7 +206,7 @@ Then ask:
 
 ### Long-running work
 
-`:extract`, `:jobs`, `:retain` and `:replay` start **operations**. The REPL waits for one and prints its result; with a trailing ` &` it prints `started operation N` and returns at once.
+`:extract`, `:jobs`, `:retain`, `:replay` and `:reindex` start **operations**. The REPL waits for one and prints its result; with a trailing ` &` it prints `started operation N` and returns at once.
 
 ```
 :extract extractor:lsp app:core &
@@ -222,6 +224,41 @@ On `rfsmart-core` (6,123 files), a cold LSP extraction takes about 5 minutes and
 ### Paging
 
 Every listing returns at most 500 rows by default (up to 5,000 with `limit`), and a `next_cursor` pinned to the log position of the first page, so later pages read the same snapshot. The REPL follows cursors to the end; MCP clients pass `cursor` back.
+
+## Searching documents
+
+`kernel/search` (`crates/taggart-kernel/kernel-search.tg`) declares one attribute: a type that `MUST HAS index: embedding` has every revision of its nodes split into chunks and embedded. A dialect turns it on for its document types; `dialect/confluence` does for `Page`.
+
+```
+:install kernel/search crates/taggart-kernel/kernel-search.tg
+:search pick order short picks
+:search 3 @Page bin replenishment
+:reindex
+```
+
+- **Indexing.** Recording a revision of an indexed node queues it, and `:jobs` (`run_jobs`) embeds what is queued after its other work. Chunks are about 300 words, split at headings, then paragraphs, then lines, and never inside a fenced code block. Each is embedded with the node's `title` and its heading, so a short section still says what it is about.
+- **Context.** A type that also declares `HAS index-context: R` has each chunk embedded under the title of the nearest titled node its node reaches through R. `dialect/confluence` names `CHILD-OF`, and the producer records every page and folder above a page with its title, so a page titled "Design Decisions" under "Receive Order" is embedded as "Receive Order > Design Decisions". Only the nearest title is used: the ones above it ("Tech Documentation", say) are shared by most of the tree, and on RF-SMART's pages adding them made results worse. When a node is embedded, the nodes under it are checked again and re-embedded if their context changed.
+- **The head only.** A node's new revision replaces its chunks; a revision that has not changed is not embedded again. `:reindex` re-embeds every indexed node at its head, for a node typed after its revisions were recorded or a change of model.
+- **`:search [K] [@Type...] TEXT`** returns the best chunk of each of the K (default 10, at most 100) nodes nearest the text, with its score, title and heading. `@Type` keeps only nodes of those types. It is a reader request, so searching does not wait on the writer. The MCP tool is `search`.
+- **The model.** Search needs the daemon to embed, which takes `--embed` in a build with `--features embed` (bge-small-en-v1.5; queries get its retrieval prefix). `TAGGARTD_EMBEDDER=hash` swaps in a word-hashing embedder for tests. The index key names the model, so chunks from another model are never compared.
+
+A search hit nominates a passage; like a similarity edge, it says nothing about what the passage claims.
+
+### Confluence pages
+
+`producer:confluence` (`crates/taggart-confluence-producer`, with `dialect-confluence.tg` beside it) fetches pages through the AI Platform MCP-Gateway's Atlassian connection and records each as a revision of `page:confluence/<space>/<id>`, a `Page`, with its title, url, version, the pages it links to (`LINKS-TO`), and the pages and folders above it with their titles (`CHILD-OF`), as claims cited at that revision.
+
+```
+:install dialect/confluence crates/taggart-confluence-producer/dialect-confluence.tg
+page:confluence/NetSuite/237699182 MUST IS Page
+producer:confluence MUST TRACKS page:confluence/NetSuite/237699182
+:jobs
+space:confluence/NetSuite MUST IS Space
+producer:confluence MUST SYNCS space:confluence/NetSuite
+:jobs
+```
+
+`TRACKS` fetches one page; `SYNCS` re-fetches every page the producer tracks in that space, and a page still at a version the store has is the same revision, which the store does not record or embed again. The relay URL, the Atlassian cloud id and the site come from the producer's `HAS config:`, and the relay needs the user JWT of a member of the connection (`TAGGART_CONFLUENCE_TOKEN_FILE`). [`cookbooks/confluence-taggart`](cookbooks/confluence-taggart/README.md) is an rfs-ai-runner cookbook that has an agent find the pages about one function and then tracks them this way.
 
 ## Using it from Cursor (MCP)
 
@@ -262,7 +299,7 @@ taggart [--owner PRINCIPAL] [--no-genesis] [--root DIR] [--registry URL] [--embe
 | `--owner`, `--no-genesis` | Who the genesis record names (default `user:owner`), or write no genesis. |
 | `--root DIR` | What `file://` specifiers resolve against (default: the current directory). |
 | `--registry URL` | Where law and source packages come from (default `target/registry`; a store's own `store HAS registry:` wins). |
-| `--embed` | In a build with `--features embed`, give recipes' embedding checks the bge-small model. |
+| `--embed` | In a build with `--features embed`, give search and recipes' embedding checks the bge-small model. |
 | `--refresh-concurrency N` | Refreshes each process producer runs at once (default 4). |
 | `--prebuilt` | Build nothing, and boot on what an earlier build left under `target/`. |
 | `--batch` | Run the scripts and exit, instead of reading commands afterwards. |
@@ -278,13 +315,13 @@ Listings number their rows, and `%N` names row N of the last one. A claim refere
 | Session | `:help`, `:quit`, `:as SOURCE`, `:source FILE`, `:transcript FILE`, `:reset`, `:daemon`, `:shutdown` |
 | Writes | claim text, `:retract REF`, `:install LABEL FILE`, `:genesis PRINCIPAL` |
 | Reads | `:find S R O`, `:get S MOD R O`, `:about NODE`, `:why REF`, `:rules`, `:laws`, `:warnings`, `:held`, `:blocked`, `:review QUEUE`, `:closure`, `:taint SOURCE[@sha256:FP]`, `:degraded`, `:calls` |
-| Queries | `:? PATTERN` |
+| Queries | `:? PATTERN`, `:search [K] [@Type...] TEXT` |
 | Views | `:view head`, `:view branch NAME`, `:view as-of SEQ`, `:mark NAME` |
 | Artifacts | `:commit NODE`, `:snapshot NODE DIR`, `:extract EXTRACTOR NODE`, `:observe NODE`, `:extractor NAME`, `:emit EXTRACTOR NODE`, `:ref NAME NODE@REV...`, `:log [N]` |
 | Sources | `:sources`, `:attach PRODUCER HEX [=> TEMPLATE]`, `:detach PRODUCER`, `:deliveries PRODUCER` |
 | Laws | `:root`, `:root proof LABEL`, `:resolve PKG#EXPORT RANGE` |
-| Operations | `:ops`, `:op ID`, `:pause ID`, `:resume ID`, `:cancel ID`, and a trailing ` &` on `:extract`, `:jobs`, `:retain` or `:replay` |
-| Time and jobs | `:tick N`, `:jobs`, `:settle SESSION SCOPE` |
+| Operations | `:ops`, `:op ID`, `:pause ID`, `:resume ID`, `:cancel ID`, and a trailing ` &` on `:extract`, `:jobs`, `:retain`, `:replay` or `:reindex` |
+| Time and jobs | `:tick N`, `:jobs`, `:reindex`, `:settle SESSION SCOPE` |
 | Retention | `:retain`, `:replay` |
 | Derived nodes | `:fresh NODE`, `:stale`, `:refresh NODE BASIS` |
 
@@ -328,7 +365,7 @@ The runner resolves the pin (`file://`, `git+file://`, `git+https://`, or a regi
 
 A process source gets `$TAGGART_SOURCE_STATE`, a directory belonging to its artifact's fingerprint, for caches it keeps between runs. Process sources are not sandboxed: they inherit the environment, since a producer owns its credentials.
 
-`crates/taggart-test-sources` has the smallest examples (`claim-text`, `batch-text`, `echo`). `crates/taggart-lsp-extractor`, `crates/taggart-cluster-extractor` and `crates/taggart-inference-producer` are the real ones. [Section 15.1](docs/architecture/15-status.md#151-what-is-built) describes each in detail.
+`crates/taggart-test-sources` has the smallest examples (`claim-text`, `batch-text`, `echo`). `crates/taggart-lsp-extractor`, `crates/taggart-cluster-extractor`, `crates/taggart-inference-producer` and `crates/taggart-confluence-producer` are the real ones. [Section 15.1](docs/architecture/15-status.md#151-what-is-built) describes each in detail.
 
 ## Editor support
 
@@ -360,6 +397,9 @@ Settings: `taggart.server.path`, `taggart.store`, `taggart.trace.server`. See [s
 | `TAGGART_MCP_WAIT_MS` | `taggart-mcp` | How long a tool call waits on an operation (default 25000) |
 | `TAGGART_REGISTRY`, `TAGGART_REGISTRY_TOKEN` | runner | Package registry and its bearer token |
 | `TAGGART_INFERENCE_URL`, `TAGGART_INFERENCE_TOKEN`, `TAGGART_INFERENCE_TOKEN_FILE`, `TAGGART_INFERENCE_LOG` | `producer:inference` | Inference-Server endpoint, token (or a file read per request), and a JSON-lines call log |
+| `TAGGART_CONFLUENCE_RELAY`, `TAGGART_CONFLUENCE_CLOUD_ID` | `producer:confluence` | Override the relay URL and Atlassian cloud id in the producer's config |
+| `TAGGART_CONFLUENCE_TOKEN`, `TAGGART_CONFLUENCE_TOKEN_FILE`, `TAGGART_CONFLUENCE_LOG` | `producer:confluence` | A member's user JWT for the relay (or a file read per request), and a JSON-lines fetch log |
+| `TAGGARTD_EMBEDDER` | `taggartd` | `hash` embeds with the word-hashing test embedder instead of the model |
 | `TAGGART_SOURCE_STATE` | set for process sources | The source's state directory |
 | `TAGGART_BLESS` | tests | `1` rewrites golden outputs |
 
@@ -375,7 +415,7 @@ Settings: `taggart.server.path`, `taggart.store`, `taggart.trace.server`. See [s
 | `taggart-host` | The wasmtime host for law packages |
 | `taggart-law-sdk` | Guest bindings for writing laws |
 | `taggart-kernel-laws` | The root laws of `kernel@1`, as one wasm component |
-| `taggart-kernel` | The shipped root kernel, `kernel@1.tg` |
+| `taggart-kernel` | The shipped root kernel, `kernel@1.tg`, and the `kernel/search` plug-in |
 | `taggart-cluster-laws`, `taggart-generative-laws` | The `kernel/cluster` and `kernel/generative` plug-in kernels |
 | `taggart-test-laws` | Laws that exercise the host |
 | `taggart-lawbuild` | Builds and digests law packages and test sources, and publishes them to a registry |
@@ -391,6 +431,7 @@ Settings: `taggart.server.path`, `taggart.store`, `taggart.trace.server`. See [s
 | `taggart-cluster-extractor` | `extractor:cluster` |
 | `taggart-embed` | bge-small-en-v1.5 embeddings on candle |
 | `taggart-inference-producer` | `producer:inference`, through the AI Platform Inference-Server |
+| `taggart-confluence-producer` | `producer:confluence` and `dialect/confluence`, through the MCP-Gateway's Atlassian relay |
 | `taggart-test-sources` | `claim-text`, `batch-text` and `echo`, as processes and WASI components |
 | `taggart-testkit` | Fixtures, dialects, sample trees, and end-to-end scenarios |
 
@@ -399,6 +440,7 @@ Beside the crates:
 - `wit/` holds the law and source interfaces.
 - `tree-sitter-taggart*` are generated grammars.
 - `editors/vscode` is the extension.
+- `cookbooks/` holds rfs-ai-runner cookbooks that feed a store.
 - `xtask` is the build driver.
 
 ## Development
@@ -424,7 +466,7 @@ These are not built yet ([section 15.4](docs/architecture/15-status.md#154-not-b
 - **.NET.** C# extraction uses the host's .NET rather than a pinned one.
 - **Signatures.** Packages and law roots are trusted by fingerprint, without publisher signatures or a protocol for comparing roots between stores.
 - **MCP.** It speaks stdio only, with no HTTP transport or tokens, and the MCP tools sketched in [section 9](docs/architecture/9-mcp-surface.md) that the engine has no call for are missing.
-- **Storage.** There is no Postgres backend, and no full-text search.
+- **Storage.** There is no Postgres backend. Search is by embedding only, with no keyword or full-text index beside it.
 - **Platforms.** The daemon does not run on Windows, and does not serve a store to another machine.
 
 ## Further reading

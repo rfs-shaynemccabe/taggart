@@ -232,6 +232,9 @@ pub enum Request {
     Retain,
     /// Starts a replay of the log, which reads a snapshot; answers `started`.
     Replay,
+    /// Starts the indexing operation (kernel/search): every node of an
+    /// indexed type is embedded again from its head; answers `started`.
+    Reindex,
 
     // ------------------------------------------------------------ artifacts
     /// Holds bytes on this connection, until it closes or content names
@@ -383,6 +386,16 @@ pub enum Request {
         page: Page,
     },
     Head,
+    /// The nodes whose indexed chunks (kernel/search) are nearest `text`,
+    /// best first, each with its best chunk: at most `k` (10), and only
+    /// nodes of one of `types` when any are given. At the head.
+    Search {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        k: Option<usize>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        types: Vec<String>,
+    },
     /// What writing each claim in `text` would get, as `principal` (else
     /// the connection's), found without writing anything.
     Check {
@@ -423,12 +436,12 @@ impl Request {
             SetPrincipal { .. } | Shutdown | Reset => Class::Operator,
             Write { .. } | Retract { .. } | Refresh { .. } | PutChunk { .. } | RecordRevision { .. } | Extract { .. } => Class::Write,
             Settle { .. } | RunJobs => Class::Govern,
-            Install { .. } | Genesis { .. } | Tick { .. } | SetRef { .. } | Retain | Replay => Class::Operator,
+            Install { .. } | Genesis { .. } | Tick { .. } | SetRef { .. } | Retain | Replay | Reindex => Class::Operator,
             Emit { .. } | AttachEcho { .. } | Detach { .. } => Class::Test,
             Find { .. } | Get { .. } | About { .. } | Why { .. } | Query { .. } | Lookup { .. } | Rules { .. } | Laws
             | Warnings { .. } | Held { .. } | Blocked | ReviewQueue { .. } | Closure { .. } | Taint { .. } | Degraded | Calls { .. }
             | Sources | Root { .. } | ResolvePin { .. } | Log { .. } | Deliveries { .. } | Freshness { .. } | Stale { .. }
-            | Head | Check { .. } | Operations { .. } | Operation { .. } => Class::Read,
+            | Head | Search { .. } | Check { .. } | Operations { .. } | Operation { .. } => Class::Read,
             Pause { .. } | Resume { .. } | Cancel { .. } => Class::Write,
         }
     }
@@ -520,6 +533,7 @@ pub fn examples() -> Vec<Request> {
         Request::SetRef { name: "main".into(), heads: vec![RevPoint::new("n", "r1")] },
         Request::Retain,
         Request::Replay,
+        Request::Reindex,
         Request::PutChunk { content: Content::from_bytes(vec![0, 255]) },
         Request::RecordRevision { node: "n".into(), rev: None, content: Content::from_bytes(vec![0, 255]), stamp: false },
         Request::RecordRevision { node: "n".into(), rev: Some("r2".into()), content: Content::Chunks(vec!["ab".repeat(32)]), stamp: false },
@@ -553,6 +567,8 @@ pub fn examples() -> Vec<Request> {
         Request::Freshness { node: "n".into() },
         Request::Stale { page: Page::default() },
         Request::Head,
+        Request::Search { text: "pick order".into(), k: Some(3), types: vec!["Page".into()] },
+        Request::Search { text: "q".into(), k: None, types: vec![] },
         Request::Check { text: "mod:a MUST REQUIRES cap:x".into(), principal: Some("agent:eve".into()), stamp: false },
         Request::Operations { page: Page::default() },
         Request::Operation { id: 3 },

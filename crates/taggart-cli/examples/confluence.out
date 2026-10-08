@@ -1,0 +1,133 @@
+> :install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
+installed dialect/code: 96 of 96 claims committed
+> :install kernel/search ../../taggart-kernel/kernel-search.tg
+installed kernel/search: 17 of 17 claims committed
+> :install dialect/confluence ../../taggart-confluence-producer/dialect-confluence.tg
+installed dialect/confluence: 69 of 69 claims committed
+> :sources
+%1 extractor:lsp (extractor) file://target/sources/lsp-process@sha256:{{lsp-process}}
+   verified {{lsp-process}} as process, idle
+%2 extractor:lsp-csharp (extractor) file://target/sources/lsp-csharp-process@sha256:{{lsp-csharp-process}}
+   verified {{lsp-csharp-process}} as process, idle
+%3 extractor:lsp-json (extractor) file://target/sources/lsp-json-process@sha256:{{lsp-json-process}}
+   verified {{lsp-json-process}} as process, idle
+%4 extractor:lsp-rust (extractor) file://target/sources/lsp-rust-process@sha256:{{lsp-rust-process}}
+   verified {{lsp-rust-process}} as process, idle
+%5 producer:confluence (producer) file://target/sources/confluence-process@sha256:{{confluence-process}}
+   verified {{confluence-process}} as process, running
+> page:confluence/ENG/101 MUST IS Page
+%1 committed page:confluence/ENG/101 MUST IS Page [efb7fe9a]
+> page:confluence/ENG/102 MUST IS Page
+%1 committed page:confluence/ENG/102 MUST IS Page [1b18d489]
+> space:confluence/ENG MUST IS Space
+%1 committed space:confluence/ENG MUST IS Space [7faf317e]
+> producer:confluence MUST TRACKS page:confluence/ENG/101
+%1 committed producer:confluence MUST TRACKS page:confluence/ENG/101 [d76dc737]
+> producer:confluence MUST TRACKS page:confluence/ENG/102
+%1 committed producer:confluence MUST TRACKS page:confluence/ENG/102 [29a942cc]
+> :jobs
+25 proposals from jobs
+%1 committed page:confluence/ENG/101 LIKELY HAS title: `Pick Order` @src:page:confluence/ENG/101@v1 [9d25f9c7]
+%2 committed page:confluence/ENG/101 LIKELY HAS page-version: 1 @src:page:confluence/ENG/101@v1 [a78a4356]
+%3 committed page:confluence/ENG/101 LIKELY HAS url: `https://rfsmart-products.atlassian.net/wiki/spaces/ENG/pages/101` @src:page:confluence/ENG/101@v1 [f22fd329]
+%4 committed page:confluence/ENG/101 LIKELY HAS updated: `2026-01-01T00:00:00.000Z` @src:page:confluence/ENG/101@v1 [bc705906]
+%5 committed page:confluence/ENG/100 LIKELY IS Page @src:page:confluence/ENG/101@v1 [dadaedca]
+%6 committed page:confluence/ENG/100 LIKELY HAS title: `Picking` @src:page:confluence/ENG/101@v1 [e86ca32e]
+%7 committed page:confluence/ENG/101 LIKELY CHILD-OF page:confluence/ENG/100 @src:page:confluence/ENG/101@v1 [2c1a72e7]
+%8 committed folder:confluence/ENG/90 LIKELY IS Folder @src:page:confluence/ENG/101@v1 [686e4dda]
+%9 committed folder:confluence/ENG/90 LIKELY HAS title: `Outbound` @src:page:confluence/ENG/101@v1 [244e975f]
+%10 committed page:confluence/ENG/100 LIKELY CHILD-OF folder:confluence/ENG/90 @src:page:confluence/ENG/101@v1 [859399ad]
+%11 committed page:confluence/ENG/102 LIKELY IS Page @src:page:confluence/ENG/101@v1 [55b686c7]
+%12 committed page:confluence/ENG/101 LIKELY LINKS-TO page:confluence/ENG/102 @src:page:confluence/ENG/101@v1 [99a8e6ea]
+%13 committed page:confluence/ENG/102 LIKELY HAS title: `Pick Task` @src:page:confluence/ENG/102@v3 [70b123d4]
+%14 committed page:confluence/ENG/102 LIKELY HAS page-version: 3 @src:page:confluence/ENG/102@v3 [58f84e1b]
+%15 committed page:confluence/ENG/102 LIKELY HAS url: `https://rfsmart-products.atlassian.net/wiki/spaces/ENG/pages/102` @src:page:confluence/ENG/102@v3 [f0a9fafa]
+%16 committed page:confluence/ENG/102 LIKELY HAS updated: `2026-01-03T00:00:00.000Z` @src:page:confluence/ENG/102@v3 [331e7191]
+%17 committed page:confluence/ENG/101 LIKELY IS Page @src:page:confluence/ENG/102@v3 [bc195489]
+%18 committed page:confluence/ENG/101 LIKELY HAS title: `Pick Order` @src:page:confluence/ENG/102@v3 [9d25f9c7]
+%19 committed page:confluence/ENG/102 LIKELY CHILD-OF page:confluence/ENG/101 @src:page:confluence/ENG/102@v3 [7b28717d]
+%20 committed page:confluence/ENG/100 LIKELY IS Page @src:page:confluence/ENG/102@v3 [dadaedca]
+%21 committed page:confluence/ENG/100 LIKELY HAS title: `Picking` @src:page:confluence/ENG/102@v3 [e86ca32e]
+%22 committed page:confluence/ENG/101 LIKELY CHILD-OF page:confluence/ENG/100 @src:page:confluence/ENG/102@v3 [2c1a72e7]
+%23 committed folder:confluence/ENG/90 LIKELY IS Folder @src:page:confluence/ENG/102@v3 [686e4dda]
+%24 committed folder:confluence/ENG/90 LIKELY HAS title: `Outbound` @src:page:confluence/ENG/102@v3 [244e975f]
+%25 committed page:confluence/ENG/100 LIKELY CHILD-OF folder:confluence/ENG/90 @src:page:confluence/ENG/102@v3 [859399ad]
+> :about page:confluence/ENG/101
+%1 page:confluence/ENG/101 MUST IS Page [efb7fe9a] 100% from user:owner
+%2 producer:confluence MUST TRACKS page:confluence/ENG/101 [d76dc737] 100% from user:owner
+%3 page:confluence/ENG/101 LIKELY HAS title: `Pick Order` @src:page:confluence/ENG/102@v3 [9d25f9c7] 100% from producer:confluence
+%4 page:confluence/ENG/101 LIKELY HAS page-version: 1 @src:page:confluence/ENG/101@v1 [a78a4356] 100% from producer:confluence
+%5 page:confluence/ENG/101 LIKELY HAS url: `https://rfsmart-products.atlassian.net/wiki/spaces/ENG/pages/101` @src:page:confluence/ENG/101@v1 [f22fd329] 100% from producer:confluence
+%6 page:confluence/ENG/101 LIKELY HAS updated: `2026-01-01T00:00:00.000Z` @src:page:confluence/ENG/101@v1 [bc705906] 100% from producer:confluence
+%7 page:confluence/ENG/101 LIKELY CHILD-OF page:confluence/ENG/100 @src:page:confluence/ENG/102@v3 [2c1a72e7] 100% from producer:confluence
+%8 page:confluence/ENG/101 LIKELY LINKS-TO page:confluence/ENG/102 @src:page:confluence/ENG/101@v1 [99a8e6ea] 100% from producer:confluence
+%9 page:confluence/ENG/101 LIKELY IS Page @src:page:confluence/ENG/102@v3 [bc195489] 100% from producer:confluence
+%10 page:confluence/ENG/102 LIKELY CHILD-OF page:confluence/ENG/101 @src:page:confluence/ENG/102@v3 [7b28717d] 100% from producer:confluence
+%11 page:confluence/ENG/101 LIKELY SATISFIES $sha256:{{hash}} [53a39c1c] 100% from law/confront
+> producer:confluence MUST SYNCS space:confluence/ENG
+%1 committed producer:confluence MUST SYNCS space:confluence/ENG [2184b751]
+> :jobs
+25 proposals from jobs
+%1 committed page:confluence/ENG/101 LIKELY HAS title: `Pick Order` @src:page:confluence/ENG/101@v2 [9d25f9c7]
+%2 committed page:confluence/ENG/101 LIKELY HAS page-version: 2 @src:page:confluence/ENG/101@v2 [a78a4356]
+%3 committed page:confluence/ENG/101 LIKELY HAS url: `https://rfsmart-products.atlassian.net/wiki/spaces/ENG/pages/101` @src:page:confluence/ENG/101@v2 [f22fd329]
+%4 committed page:confluence/ENG/101 LIKELY HAS updated: `2026-01-02T00:00:00.000Z` @src:page:confluence/ENG/101@v2 [bc705906]
+%5 committed page:confluence/ENG/100 LIKELY IS Page @src:page:confluence/ENG/101@v2 [dadaedca]
+%6 committed page:confluence/ENG/100 LIKELY HAS title: `Picking` @src:page:confluence/ENG/101@v2 [e86ca32e]
+%7 committed page:confluence/ENG/101 LIKELY CHILD-OF page:confluence/ENG/100 @src:page:confluence/ENG/101@v2 [2c1a72e7]
+%8 committed folder:confluence/ENG/90 LIKELY IS Folder @src:page:confluence/ENG/101@v2 [686e4dda]
+%9 committed folder:confluence/ENG/90 LIKELY HAS title: `Outbound` @src:page:confluence/ENG/101@v2 [244e975f]
+%10 committed page:confluence/ENG/100 LIKELY CHILD-OF folder:confluence/ENG/90 @src:page:confluence/ENG/101@v2 [859399ad]
+%11 committed page:confluence/ENG/102 LIKELY IS Page @src:page:confluence/ENG/101@v2 [55b686c7]
+%12 committed page:confluence/ENG/101 LIKELY LINKS-TO page:confluence/ENG/102 @src:page:confluence/ENG/101@v2 [99a8e6ea]
+%13 committed page:confluence/ENG/102 LIKELY HAS title: `Pick Task` @src:page:confluence/ENG/102@v3 [70b123d4]
+%14 committed page:confluence/ENG/102 LIKELY HAS page-version: 3 @src:page:confluence/ENG/102@v3 [58f84e1b]
+%15 committed page:confluence/ENG/102 LIKELY HAS url: `https://rfsmart-products.atlassian.net/wiki/spaces/ENG/pages/102` @src:page:confluence/ENG/102@v3 [f0a9fafa]
+%16 committed page:confluence/ENG/102 LIKELY HAS updated: `2026-01-03T00:00:00.000Z` @src:page:confluence/ENG/102@v3 [331e7191]
+%17 committed page:confluence/ENG/101 LIKELY IS Page @src:page:confluence/ENG/102@v3 [bc195489]
+%18 committed page:confluence/ENG/101 LIKELY HAS title: `Pick Order` @src:page:confluence/ENG/102@v3 [9d25f9c7]
+%19 committed page:confluence/ENG/102 LIKELY CHILD-OF page:confluence/ENG/101 @src:page:confluence/ENG/102@v3 [7b28717d]
+%20 committed page:confluence/ENG/100 LIKELY IS Page @src:page:confluence/ENG/102@v3 [dadaedca]
+%21 committed page:confluence/ENG/100 LIKELY HAS title: `Picking` @src:page:confluence/ENG/102@v3 [e86ca32e]
+%22 committed page:confluence/ENG/101 LIKELY CHILD-OF page:confluence/ENG/100 @src:page:confluence/ENG/102@v3 [2c1a72e7]
+%23 committed folder:confluence/ENG/90 LIKELY IS Folder @src:page:confluence/ENG/102@v3 [686e4dda]
+%24 committed folder:confluence/ENG/90 LIKELY HAS title: `Outbound` @src:page:confluence/ENG/102@v3 [244e975f]
+%25 committed page:confluence/ENG/100 LIKELY CHILD-OF folder:confluence/ENG/90 @src:page:confluence/ENG/102@v3 [859399ad]
+> :about page:confluence/ENG/101
+%1 page:confluence/ENG/101 MUST IS Page [efb7fe9a] 100% from user:owner
+%2 producer:confluence MUST TRACKS page:confluence/ENG/101 [d76dc737] 100% from user:owner
+%3 page:confluence/ENG/101 LIKELY HAS title: `Pick Order` @src:page:confluence/ENG/102@v3 [9d25f9c7] 100% from producer:confluence
+%4 page:confluence/ENG/101 LIKELY HAS page-version: 2 @src:page:confluence/ENG/101@v2 [a78a4356] 100% from producer:confluence
+%5 page:confluence/ENG/101 LIKELY HAS url: `https://rfsmart-products.atlassian.net/wiki/spaces/ENG/pages/101` @src:page:confluence/ENG/101@v2 [f22fd329] 100% from producer:confluence
+%6 page:confluence/ENG/101 LIKELY HAS updated: `2026-01-02T00:00:00.000Z` @src:page:confluence/ENG/101@v2 [bc705906] 100% from producer:confluence
+%7 page:confluence/ENG/101 LIKELY CHILD-OF page:confluence/ENG/100 @src:page:confluence/ENG/102@v3 [2c1a72e7] 100% from producer:confluence
+%8 page:confluence/ENG/101 LIKELY LINKS-TO page:confluence/ENG/102 @src:page:confluence/ENG/101@v2 [99a8e6ea] 100% from producer:confluence
+%9 page:confluence/ENG/101 LIKELY IS Page @src:page:confluence/ENG/102@v3 [bc195489] 100% from producer:confluence
+%10 page:confluence/ENG/102 LIKELY CHILD-OF page:confluence/ENG/101 @src:page:confluence/ENG/102@v3 [7b28717d] 100% from producer:confluence
+%11 page:confluence/ENG/101 LIKELY SATISFIES $sha256:{{hash}} [53a39c1c] 100% from law/confront
+> :about page:confluence/ENG/102
+%1 page:confluence/ENG/102 MUST IS Page [1b18d489] 100% from user:owner
+%2 producer:confluence MUST TRACKS page:confluence/ENG/102 [29a942cc] 100% from user:owner
+%3 page:confluence/ENG/102 LIKELY IS Page @src:page:confluence/ENG/101@v2 [55b686c7] 100% from producer:confluence
+%4 page:confluence/ENG/101 LIKELY LINKS-TO page:confluence/ENG/102 @src:page:confluence/ENG/101@v2 [99a8e6ea] 100% from producer:confluence
+%5 page:confluence/ENG/102 LIKELY SATISFIES $sha256:{{hash}} [d3dfce15] 100% from law/confront
+%6 page:confluence/ENG/102 LIKELY HAS title: `Pick Task` @src:page:confluence/ENG/102@v3 [70b123d4] 100% from producer:confluence
+%7 page:confluence/ENG/102 LIKELY HAS page-version: 3 @src:page:confluence/ENG/102@v3 [58f84e1b] 100% from producer:confluence
+%8 page:confluence/ENG/102 LIKELY HAS url: `https://rfsmart-products.atlassian.net/wiki/spaces/ENG/pages/102` @src:page:confluence/ENG/102@v3 [f0a9fafa] 100% from producer:confluence
+%9 page:confluence/ENG/102 LIKELY HAS updated: `2026-01-03T00:00:00.000Z` @src:page:confluence/ENG/102@v3 [331e7191] 100% from producer:confluence
+%10 page:confluence/ENG/102 LIKELY CHILD-OF page:confluence/ENG/101 @src:page:confluence/ENG/102@v3 [7b28717d] 100% from producer:confluence
+> :search short picks bins
+%1 page:confluence/ENG/101@v2 0.114 "Pick Order"
+   # Pick Order ## Overview Pick Order walks a picker through the lines of a sales order, bin by bin. ## Steps Scan the ...
+%2 page:confluence/ENG/102@v3 0.000 "Pick Task"
+   # Pick Task A pick task holds the lines a picker still owes.
+> :search 1 @Page pick task
+%1 page:confluence/ENG/102@v3 0.825 "Pick Task"
+   # Pick Task A pick task holds the lines a picker still owes.
+> :search @Space pick task
+(none)
+> :reindex
+indexed 2 nodes in 2 chunks, 0 not indexed
+> :search 1 pick task
+%1 page:confluence/ENG/102@v3 0.825 "Pick Task"
+   # Pick Task A pick task holds the lines a picker still owes.

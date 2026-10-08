@@ -233,6 +233,8 @@ pub enum Command {
     Fresh(String),
     Stale,
     Refresh { node: String, basis: String, content: String },
+    Search { k: Option<usize>, types: Vec<String>, text: String },
+    Reindex,
     Ops,
     Op(u64),
     Pause(u64),
@@ -296,7 +298,9 @@ pub const HELP: &[(&str, &str)] = &[
     (":fresh NODE", "a derived node's freshness, and the refresh contract the current source is offered"),
     (":stale", "derived nodes that are stale or missing, and whether a refresh is offered"),
     (":refresh NODE BASIS", "refresh NODE at BASIS (- for the one it advertises) as the current source, with the content block that follows"),
-    ("COMMAND &", ":extract, :jobs, :retain and :replay are operations: with a trailing &, start one and go on without waiting"),
+    (":search [K] [@TYPE ...] TEXT", "the K (10) nodes whose indexed text (kernel/search) is nearest TEXT, each with its best chunk; only nodes of the @TYPEs, when given"),
+    (":reindex", "embed every node of an indexed type again from its head (kernel/search); needs --embed"),
+    ("COMMAND &", ":extract, :jobs, :retain, :replay and :reindex are operations: with a trailing &, start one and go on without waiting"),
     (":ops", "operations: running, paused, and those that finished lately"),
     (":op ID", "an operation: its status, progress, and its answer once it finished"),
     (":pause ID", "pause an operation; an extractor kept waiting too long is stopped, and :resume continues from its last batch"),
@@ -391,8 +395,8 @@ pub fn parse(block: &Block) -> Result<Command, String> {
         let rest = args.join(" ");
         let inner = parse(&Block { head: format!("{word} {rest}"), ..block.clone() })?;
         return match inner {
-            Command::Extract { .. } | Command::Jobs | Command::Retain | Command::Replay => Ok(Command::Background(Box::new(inner))),
-            _ => Err(format!("{word} is not an operation; only :extract, :jobs, :retain and :replay run in the background")),
+            Command::Extract { .. } | Command::Jobs | Command::Retain | Command::Replay | Command::Reindex => Ok(Command::Background(Box::new(inner))),
+            _ => Err(format!("{word} is not an operation; only :extract, :jobs, :retain, :replay and :reindex run in the background")),
         };
     }
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -480,6 +484,23 @@ pub fn parse(block: &Block) -> Result<Command, String> {
         (":fresh", [n]) => Command::Fresh(n.to_string()),
         (":stale", []) => Command::Stale,
         (":refresh", [node, basis]) => Command::Refresh { node: node.to_string(), basis: basis.to_string(), content: content() },
+        (":search", _) => {
+            let mut rest = a.as_slice();
+            let k = match rest.first().and_then(|w| w.parse::<usize>().ok()) {
+                Some(k) if rest.len() > 1 => {
+                    rest = &rest[1..];
+                    Some(k)
+                }
+                _ => None,
+            };
+            let types: Vec<String> = rest.iter().take_while(|w| w.starts_with('@') && w.len() > 1).map(|w| w[1..].to_string()).collect();
+            let text = rest[types.len()..].join(" ");
+            if text.is_empty() {
+                return bad();
+            }
+            Command::Search { k, types, text }
+        }
+        (":reindex", []) => Command::Reindex,
         (":ops", []) => Command::Ops,
         (":op" | ":pause" | ":resume" | ":cancel", [id]) => {
             let id = id.parse().map_err(|_| format!("`{id}` is not an operation id; :ops lists them"))?;
@@ -604,6 +625,18 @@ mod tests {
             one(":find mod:a HAS \"a b\"").map(|c| matches!(c, Command::Find { object, .. } if object == "\"a b\"")),
             Ok(true)
         );
+    }
+
+    #[test]
+    fn a_search_takes_a_count_types_and_the_rest_as_text() {
+        assert_eq!(one(":search pick order"), Ok(Command::Search { k: None, types: vec![], text: "pick order".into() }));
+        assert_eq!(
+            one(":search 3 @Page @Note short picks"),
+            Ok(Command::Search { k: Some(3), types: vec!["Page".into(), "Note".into()], text: "short picks".into() })
+        );
+        assert_eq!(one(":search 42"), Ok(Command::Search { k: None, types: vec![], text: "42".into() }), "a lone number is the text");
+        assert!(one(":search @Page").unwrap_err().starts_with("usage: :search"));
+        assert_eq!(one(":reindex &"), Ok(Command::Background(Box::new(Command::Reindex))));
     }
 
     #[test]

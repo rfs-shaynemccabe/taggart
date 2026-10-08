@@ -162,6 +162,7 @@ impl<B: Backend> Engine<B> {
         }))?;
         let _ = self.stores.blobs.pin(&content_hash, crate::retention::RETAIN);
         self.queue_extraction(node, rev, content, author);
+        self.queue_index(node, rev);
         self.gen.touched.insert(node.to_string());
         // A new head revision invalidates absences observed on the old one.
         for t in self.triples_about(node, None) {

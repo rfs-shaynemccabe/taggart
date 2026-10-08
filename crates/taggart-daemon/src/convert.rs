@@ -1,6 +1,6 @@
 //! The engine's records as wire records.
 
-use taggart_engine::{Delivery, Held, LawStatus, RecordedCall, RefreshContract, Resolved};
+use taggart_engine::{Delivery, Held, LawStatus, RecordedCall, RefreshContract, Resolved, SearchHit};
 use taggart_ports::{LawLeaf, LogRecord, Seq, SupportKind};
 use taggart_runner::SourceStatus;
 use taggart_wire as wire;
@@ -69,6 +69,10 @@ pub fn delivery(d: &Delivery) -> wire::Delivery {
         source: d.source.clone(),
         retract: d.retract,
     }
+}
+
+pub fn hit(h: SearchHit) -> wire::SearchHit {
+    wire::SearchHit { node: h.node, rev: h.rev, chunk: h.chunk, score: h.score, title: h.title, heading: h.heading, text: h.text }
 }
 
 pub fn contract(c: RefreshContract) -> wire::Contract {

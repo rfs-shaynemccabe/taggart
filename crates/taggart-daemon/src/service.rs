@@ -234,14 +234,23 @@ fn sources(resolver: Resolver, wasi: Arc<WasiHost>, options: &Options) -> Source
 
 type Embedder = Arc<dyn EmbedPort + Send + Sync>;
 
-#[cfg(feature = "embed")]
+/// `--embed`'s embedder: bge-small, or with `TAGGARTD_EMBEDDER=hash` the
+/// word-hashing one the tests use, which needs no model.
 fn embedder() -> Result<Embedder, String> {
+    if std::env::var("TAGGARTD_EMBEDDER").is_ok_and(|v| v == "hash") {
+        return Ok(Arc::new(taggart_ports::memory::HashEmbedder::default()));
+    }
+    model_embedder()
+}
+
+#[cfg(feature = "embed")]
+fn model_embedder() -> Result<Embedder, String> {
     let bge = taggart_embed::Bge::cached().map_err(|e| format!("loading the embedding model: {e:#}"))?;
     Ok(Arc::new(bge))
 }
 
 #[cfg(not(feature = "embed"))]
-fn embedder() -> Result<Embedder, String> {
+fn model_embedder() -> Result<Embedder, String> {
     Err("--embed needs taggart built with `--features embed`".into())
 }
 
@@ -804,6 +813,7 @@ impl Service {
             }
             Request::Retain => self.start_retain(conn)?,
             Request::Replay => self.start_replay(conn)?,
+            Request::Reindex => self.start_reindex(conn)?,
             Request::Operations { page } => self.operations(&page)?,
             Request::Operation { id } => self.operation(id)?,
             Request::Pause { id } => self.control(conn, id, OpStatus::Paused)?,
@@ -994,6 +1004,13 @@ impl Service {
                 Reply::Stale(paging::keyed("stale", self.head(), before.as_ref(), items, more))
             }
             Request::Head => Reply::Head { seq: self.head() },
+            Request::Search { text, k, types } => {
+                let k = k.unwrap_or(10).clamp(1, 100);
+                let hits = self.engine.search(&text, k, &types).map_err(|e| {
+                    Error::bad_request(e).hint("search reads what kernel/search indexed: a taggartd started with --embed, after `run_jobs` or `reindex`")
+                })?;
+                Reply::Hits(hits.into_iter().map(convert::hit).collect())
+            }
             Request::Check { text, principal: whom, stamp } => {
                 let parsed = self.parse_spanned(&self.stamped(&text, stamp))?;
                 let whom = whom.unwrap_or_else(|| principal.clone());

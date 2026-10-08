@@ -439,8 +439,8 @@ fn cargo_build(args: &[&str], target_dir: &Path) -> Result<()> {
 /// siblings as processes with their language servers ([`build_lsp`],
 /// [`build_lsp_rust`], [`build_lsp_csharp`], [`build_lsp_json`]),
 /// `extractor:cluster` as a
-/// process with its model ([`build_cluster`]), and `producer:inference`
-/// ([`build_inference`]). Each is assembled under
+/// process with its model ([`build_cluster`]), and `producer:inference` and
+/// `producer:confluence` ([`build_producer`]). Each is assembled under
 /// `target/sources/<name>-<kind>/` with its `taggart.json`, and packed for its
 /// fingerprint. At most once per process.
 pub fn build_sources() -> Result<Vec<BuiltSource>> {
@@ -453,7 +453,7 @@ pub fn build_sources() -> Result<Vec<BuiltSource>> {
     let _lock = target_lock("source-build")?;
     let root = workspace_root();
     let host_dir = root.join("target/source-build");
-    cargo_build(&["-p", "taggart-test-sources", "-p", "taggart-lsp-extractor", "-p", "taggart-cluster-extractor", "-p", "taggart-inference-producer", "--bins"], &host_dir)?;
+    cargo_build(&["-p", "taggart-test-sources", "-p", "taggart-lsp-extractor", "-p", "taggart-cluster-extractor", "-p", "taggart-inference-producer", "-p", "taggart-confluence-producer", "--bins"], &host_dir)?;
     let mut out = Vec::new();
     for (name, bin, feature) in SOURCES {
         let wasm_dir = root.join(format!("target/source-build-{name}"));
@@ -483,7 +483,8 @@ pub fn build_sources() -> Result<Vec<BuiltSource>> {
     out.push(build_lsp_csharp(&host_dir.join("release"))?);
     out.push(build_lsp_json(&host_dir.join("release"))?);
     out.push(build_cluster(&host_dir.join("release"))?);
-    out.push(build_inference(&host_dir.join("release"))?);
+    out.push(build_producer(&host_dir.join("release"), "inference-process", "taggart-inference")?);
+    out.push(build_producer(&host_dir.join("release"), "confluence-process", "taggart-confluence")?);
     let list: Vec<(&str, &str)> = out.iter().map(|s| (s.name.as_str(), s.fingerprint.as_str())).collect();
     write_atomic(&sources_dir().join("built.json"), serde_json::to_string(&list)?.as_bytes())?;
     *built = Some(out.clone());
@@ -509,11 +510,13 @@ fn build_cluster(bin_dir: &Path) -> Result<BuiltSource> {
     })
 }
 
-/// `producer:inference` as `inference-process`: the `taggart-inference`
-/// binary from `bin_dir`. It reads its URL and token from the environment.
-fn build_inference(bin_dir: &Path) -> Result<BuiltSource> {
-    let exe = bin_dir.join(format!("taggart-inference{}", std::env::consts::EXE_SUFFIX));
-    assemble("inference-process", |dir| {
+/// A producer that is one binary from `bin_dir`, as `name`:
+/// `producer:inference` (`taggart-inference`) and `producer:confluence`
+/// (`taggart-confluence`). Each reads its endpoint and token from the
+/// environment.
+fn build_producer(bin_dir: &Path, name: &str, bin: &str) -> Result<BuiltSource> {
+    let exe = bin_dir.join(format!("{bin}{}", std::env::consts::EXE_SUFFIX));
+    assemble(name, |dir| {
         fs::create_dir_all(dir.join("bin"))?;
         let dest = dir.join("bin").join(exe.file_name().unwrap());
         fs::copy(&exe, &dest).with_context(|| exe.display().to_string())?;

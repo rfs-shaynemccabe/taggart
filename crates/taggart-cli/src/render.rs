@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use taggart_model::io::RevPoint;
 use taggart_model::query::FreshnessInfo;
 use taggart_model::{Claim, ClaimId, Confidence, Verdict};
-use taggart_wire::{Call, Contract, Delivery, Held, LawLeaf, LogEntry, LogEvent, OpInfo, Outcome, Reply, Resolved, SourceStatus, Status, Why};
+use taggart_wire::{Call, Contract, Delivery, Held, LawLeaf, LogEntry, LogEvent, OpInfo, Outcome, Reply, Resolved, SearchHit, SourceStatus, Status, Why};
 
 /// How much of an id or fingerprint to show.
 pub const SHORT: usize = 8;
@@ -213,8 +213,26 @@ pub fn answer(r: &Reply) -> String {
         Reply::Outcomes(os) => format!("{} proposals from jobs", os.len()),
         Reply::Swept(s) => format!("kept {}, evicted {}", s.kept.len(), s.evicted.len()),
         Reply::Replayed(r) => format!("{} mismatches, {} unreplayable", r.mismatches.len(), r.unreplayable.len()),
+        Reply::Indexed(i) => format!("indexed {} nodes in {} chunks, {} not indexed", i.nodes, i.chunks, i.failed.len()),
         _ => "answered".to_string(),
     }
+}
+
+/// A search hit: the node at the revision indexed, its score, title and
+/// heading, then the start of its chunk.
+pub fn hit(h: &SearchHit) -> String {
+    const WORDS: usize = 24;
+    let mut s = format!("{}@{} {:.3}", h.node, h.rev, h.score);
+    if let Some(t) = &h.title {
+        s.push_str(&format!(" {t:?}"));
+    }
+    if !h.heading.is_empty() && h.title.as_deref() != Some(h.heading.as_str()) {
+        s.push_str(&format!(" > {}", h.heading));
+    }
+    let words: Vec<&str> = h.text.split_whitespace().collect();
+    let more = if words.len() > WORDS { " ..." } else { "" };
+    s.push_str(&format!("\n   {}{more}", words[..words.len().min(WORDS)].join(" ")));
+    s
 }
 
 pub fn delivery(d: &Delivery) -> String {

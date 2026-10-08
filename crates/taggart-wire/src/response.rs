@@ -96,6 +96,10 @@ pub enum Reply {
     Log(Paged<LogEntry>),
     Swept(Swept),
     Replayed(ReplayReport),
+    /// What a `reindex` embedded.
+    Indexed(Indexed),
+    /// A `search`'s hits, best first.
+    Hits(Vec<SearchHit>),
     Detached { detached: bool },
     Deliveries(Paged<Delivery>),
     Freshness { freshness: FreshnessInfo, contract: Option<Contract> },
@@ -530,6 +534,32 @@ pub struct Swept {
     pub evicted: Vec<RevPoint>,
 }
 
+/// What indexing did: the nodes it embedded, their chunks, and the nodes it
+/// could not index, with why.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Indexed {
+    pub nodes: u64,
+    pub chunks: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed: Vec<String>,
+}
+
+/// A node a search found, with its best chunk: which chunk of the indexed
+/// revision it is, its heading and text, and its cosine similarity to the
+/// query.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SearchHit {
+    pub node: String,
+    pub rev: String,
+    pub chunk: usize,
+    pub score: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub heading: String,
+    pub text: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReplayReport {
     pub unreplayable: Vec<String>,
@@ -662,6 +692,16 @@ pub fn examples() -> Vec<Response> {
         ])),
         Reply::Swept(Swept { kept: vec![], evicted: vec![RevPoint::new("n", "r1")] }),
         Reply::Replayed(ReplayReport { unreplayable: vec![], mismatches: vec!["m".into()] }),
+        Reply::Indexed(Indexed { nodes: 2, chunks: 7, failed: vec!["page:x: evicted".into()] }),
+        Reply::Hits(vec![SearchHit {
+            node: "page:confluence/S/1".into(),
+            rev: "v3".into(),
+            chunk: 1,
+            score: 0.5,
+            title: Some("Pick Order".into()),
+            heading: "Steps".into(),
+            text: "Scan the order".into(),
+        }]),
         Reply::Detached { detached: true },
         Reply::Deliveries(Paged::all(vec![Delivery {
             producer: "p".into(),

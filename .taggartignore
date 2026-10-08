@@ -18,6 +18,7 @@ node_modules/
 
 # Local stores, logs, secrets and editor state
 /.taggart
+/.cookbook
 *.sqlite*
 *.db
 *.db-wal

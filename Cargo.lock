@@ -3022,6 +3022,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "taggart-confluence-producer"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "taggart-source-sdk",
+ "taggart-syntax",
+ "ureq",
+]
+
+[[package]]
 name = "taggart-daemon"
 version = "0.1.0"
 dependencies = [

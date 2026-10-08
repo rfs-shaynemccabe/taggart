@@ -4,6 +4,7 @@
   "description": "Highlighting, diagnostics, hover, completion and navigation for Taggart claim text (.tg), sessions (.tgr) and conformance suites (.suite).",
   "version": "0.1.0",
   "publisher": "rfsmart",
+  "icon": "icon.png",
   "private": true,
   "license": "UNLICENSED",
   "repository": {

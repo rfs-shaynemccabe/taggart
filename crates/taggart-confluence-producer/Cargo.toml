@@ -1,0 +1,18 @@
+[package]
+name = "taggart-confluence-producer"
+description = "producer:confluence: a process source that mirrors tracked Confluence pages into a store as page nodes with revisions, through an MCP-Gateway relay to Atlassian's MCP server."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "taggart-confluence"
+path = "src/main.rs"
+
+[dependencies]
+taggart-source-sdk = { workspace = true }
+taggart-syntax = { workspace = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3", features = ["json", "platform-verifier"] }

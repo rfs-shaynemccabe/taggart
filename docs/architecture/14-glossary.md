@@ -1,0 +1,52 @@
+# 14. Glossary
+
+- **Store**: a governance boundary with one genesis claim, one root of authority, and one budget, holding its kernels, claims, and revisions. Backed by SQLite or Postgres through the engine ports. For code, there is one org store with `repo` as a scope key.
+- **Engine port**: one of the six storage interfaces the engine uses (log, facts, projection, index, queue, blobs). Every backend must pass the conformance suite for all six.
+- **Local overlay**: a local SQLite store that pulls scopes from the org store read-only and pushes only claims anchored on revisions with lineage.
+- **Dialect**: a store's vocabulary (node types and base relations), expressed as claims in the core dialect.
+- **Base relation**: a dialect-declared relation (for example `REQUIRES`) with gloss, domain / range, inverse, admitted modalities, properties, scope, and who may assert it.
+- **Modality**: the fixed kernel set (observed, empirical, `MUST` / `SHOULD` / `MAY` / `SHOULD-NOT` / `MUST-NOT`). Applied to a base relation, it forms a verb with exactly one claim class.
+- **Confrontation**: combining two claims on the same base relation and endpoints (verification, compliance verdicts, corroboration, norm conflicts).
+- **Chaining**: combining premises about different facts in a rule. Uncertainty propagates, and there is no "ought" from "is".
+- **Verdict verb**: `SATISFIES` / `VIOLATES`. It consumes a norm and yields an observed or empirical conclusion.
+- **Kernel**: any compiled unit of claims (a dialect, a rule set, an authority file), treated as one unit for execution. Labels are scoped to their kernel, and references into another kernel are pinned dependencies.
+- **Root kernel**: the self-described meta-relations, modalities, hooks, and laws, shipped as `kernel@N` under a system principal.
+- **Plug-in kernel**: a kernel that adds a capability using only what any kernel can declare: types, relations, sources, grants, and laws on existing hooks. `kernel/cluster` is the reference example.
+- **Law**: a pinned, fingerprinted artifact bound to one hook, with a conformance suite. Its prose rule is a gloss.
+- **Hook**: a point in the write pipeline, declared in `kernel@1`. It is computing, verdict, table, or effect.
+- **Producer**: plug-in code bound to the `react` hook. It runs out of process with its own inference and credentials, and turns committed writes or staleness into proposals, empirical at most.
+- **Verdict**: what one law evaluation returns: `pass`, `cap`, `demote`, `hold`, `reject`, or `split`.
+- **Engine core**: the only unpinned code: pin resolution, law hosting, hook dispatch, verdict composition, proposals, and the ports.
+- **taggartd**: the Rust daemon that owns a store on a machine and is its single writer. MCP shims, the language server, and SDKs connect to it over a local socket.
+- **Claim reference**: a `$`-prefixed pointer to a claim key: an inline key `$(…)`, a label `$name`, or a canonical id `$sha256:…`, optionally pinned with `@rev:`.
+- **Dialect fingerprint**: a hash of the dialect claims a claim was written and checked under.
+- **Source**: an entity of a kernel source kind (`Extractor`, `Connector`, `Agent`, and so on) with `deterministic` and `anchor` properties. It is registered by the store.
+- **Grant**: `<relation> ASSERTED-BY <source> @modality:<m>`. A normative, authority-gated permission, checked by the kernel's admissibility rule.
+- **Implementation specifier**: a package.json-style reference (package, `git+` URL, or `file://`) plus a required `@<algorithm>:<digest>` fingerprint.
+- **Node / Revision**: a stable typed identity / an immutable, content-addressed snapshot in a DAG.
+- **Claim**: an append-only belief with confidence, provenance, and support.
+- **Claim key**: the identity of the fact whose belief evolves over time.
+- **Structural edge**: a system fact (lineage, support, part_of). It has no belief semantics.
+- **Similarity index**: disposable, model-versioned measurement. In queries it produces candidates only. In rules, the `kernel/cluster` plug-in exposes it as empirical `SIMILAR-TO` and cluster `IN` claims.
+- **Rule**: a deterministic `premises => conclusion`, stored as data.
+- **Recipe**: a pinned, content-hashed spec for a derived node: an LLM-written `integrate` (join, higher fidelity) or `derive` (meet, lower resolution), with its output type, signature, reads, and verification. Declared in the `kernel/generative` plug-in. Taggart never runs it.
+- **Refresh**: a consumer's or producer's write of a new revision of a stale derived node, naming the basis it read. It is admitted against the recipe's contract and is empirical at most.
+- **Stale**: a derived node whose basis no longer matches its inputs' current revisions. Reads report it with a refresh contract.
+- **Level / fan-out**: the recursion bounds on generative output. Together they keep derived nodes linear in the number of base nodes.
+- **Basis / early cutoff**: `hash(recipe hash, the parts of each input revision the recipe reads)`. When a refresh reproduces the same output (or moves its embedding less than epsilon), staleness stops propagating.
+- **Bounded invocation**: an extractor or connector run, or a refresh, with constant-size scope (arity 1 or 2, size-capped inputs). A refresh declares the basis it read.
+- **Fold / reduction tree**: a group-level result built from binary `integrate` steps into a hub-keyed accumulator, arranged as a tree with branching k. A membership change stales O(log_k m) nodes.
+- **Proposal log**: the durable log every write enters before admission, and that the single writer commits from (D11).
+- **Settlement**: the point at which revisions become the basis of refresh contracts. It happens automatically (commit, merge, quiet period) or on request (`settle`), can be deferred per session (`hold`), and is recorded as a claim.
+- **Projection**: the resolved belief graph, unpinned derived nodes, and indexes. All of it can be rebuilt.
+- **Retention pin**: a `PINS` claim that supports a derived node and gives it a history. Human pins (`MUST PINS`) are axioms; agent pins (`LIKELY PINS`) are leases.
+- **Revision pin**: `@rev:` on a claim reference, fixing it to the belief as it stood at that revision (D3).
+- **Context fingerprint**: the rules, instructions, model, tool, and `as_of` behind an agent's write.
+- **Taint closure**: everything downstream of a suspect source or fingerprint.
+- **Independence partition**: groups of sources with shared priors. Corroboration counts only across groups.
+- **Claim class**: observed / empirical / normative, fixed by the verb's modality. It selects the resolution mechanism and layer.
+- **Authority**: `OWNS` claims over a scope hierarchy plus an escalation policy, both claims in the store. `OWNS` is defined by the root kernel.
+- **Genesis claim**: the store's first claim, `X MUST OWNS store`, written and signed by the system principal at store creation.
+- **Delegation**: a connector acting for an owner (`acts-for`), limited to `MUST OWNS` strictly below the delegator's scopes and read from protected branches.
+- **Lineage (anchor)**: a chain from a claim's anchor back to the genesis claim, made only of authority acts and deterministic transformations. Only an anchor with lineage supports an observed claim.
+- **Trusted ref**: a branch an owner declares trustworthy (`MUST HAS trusted-ref: main`). Revisions ingested from it inherit lineage.

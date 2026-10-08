@@ -1,0 +1,92 @@
+; dialect/confluence: Confluence pages, mirrored into the store. Each page is
+; a node `page:confluence/<space key>/<page id>`, and its revisions are its
+; Confluence versions, as Markdown. The store's owner chooses what is
+; mirrored: `producer:confluence MUST TRACKS page:...` makes the producer
+; fetch the page, and writing `producer:confluence MUST SYNCS
+; space:confluence/<space key>` again re-fetches every page it tracks in that
+; space. What a page says is the producer's: its title, url, version and
+; links, and the pages and folders above it with their titles, all
+; empirical. A folder is `folder:confluence/<space key>/<folder id>`, known
+; only from the pages under it; it has no revisions and is not indexed.
+;
+; Installed after dialect/code (a page is a Document, so LINKS-TO joins
+; pages) and kernel/search (pages are indexed for the search read).
+;
+; The pin names {{confluence-process}}. The producer reaches Atlassian's MCP
+; server through an MCP-Gateway relay, as a member of the connection: its
+; JWT is the file $TAGGART_CONFLUENCE_TOKEN_FILE names, read per request.
+; The config below is RF-SMART's dev connection to rfsmart-products; a store
+; for another site writes its own `HAS config:`, and a host can point the
+; producer elsewhere with $TAGGART_CONFLUENCE_RELAY and
+; $TAGGART_CONFLUENCE_CLOUD_ID.
+
+dialect/confluence MUST IS Dialect
+  HAS gloss: "Confluence pages mirrored by producer:confluence: their text, titles, versions and links"
+  EXTENDS dialect/code
+  EXTENDS kernel/search
+
+Page MUST IS Type
+  HAS gloss: "A Confluence page; its revisions are its versions, as Markdown"
+  EXTENDS Document
+  HAS index: embedding
+Folder MUST IS Type
+  HAS gloss: "A Confluence folder: it holds pages in a space's page tree, and has no text of its own"
+Space MUST IS Type
+  HAS gloss: "A Confluence space, by its key"
+
+TRACKS MUST IS Relation
+  HAS gloss: "Producer S mirrors page O into the store"
+  DOMAIN Producer
+  RANGE Page
+  ADMITS MUST
+SYNCS MUST IS Relation
+  HAS gloss: "Producer S re-fetches the pages it tracks in space O; written again for each sync"
+  DOMAIN Producer
+  RANGE Space
+  ADMITS MUST
+CHILD-OF MUST IS Relation
+  HAS gloss: "Page or folder S sits under page or folder O in its space's page tree"
+  DOMAIN Page, Folder
+  RANGE Page, Folder
+  ADMITS empirical
+  HAS property: functional
+title MUST IS Attribute
+  HAS gloss: "A page's or folder's title"
+  DOMAIN Page, Folder
+  RANGE Text
+  ADMITS empirical
+  HAS property: functional
+url MUST IS Attribute
+  HAS gloss: "Where a page is read in the browser"
+  DOMAIN Page
+  RANGE Text
+  ADMITS empirical
+  HAS property: functional
+page-version MUST IS Attribute
+  HAS gloss: "The Confluence version of a page that the store last mirrored"
+  DOMAIN Page
+  RANGE Number
+  ADMITS empirical
+  HAS property: functional
+updated MUST IS Attribute
+  HAS gloss: "When a page's mirrored version was saved in Confluence"
+  DOMAIN Page
+  RANGE Text
+  ADMITS empirical
+  HAS property: functional
+Page MUST HAS index-context: CHILD-OF
+
+producer:confluence MUST IS Producer
+  HAS hook: react
+  HAS matches: `writes using TRACKS`
+  HAS matches: `writes using SYNCS`
+  HAS implementation: `file://target/sources/confluence-process@sha256:{{confluence-process}}`
+  HAS config: `{"relay": "https://mcp-gateway.dev.ai.rfsmart.com/v1/mcp/relay/2751722c-a810-4704-9d83-96af24d362c5", "cloudId": "a463d72a-0f2a-40c5-bfc0-7b70b5cd6abf", "site": "https://rfsmart-products.atlassian.net"}`
+
+IS MUST ASSERTED-BY producer:confluence @modality:empirical
+title MUST ASSERTED-BY producer:confluence @modality:empirical
+url MUST ASSERTED-BY producer:confluence @modality:empirical
+page-version MUST ASSERTED-BY producer:confluence @modality:empirical
+updated MUST ASSERTED-BY producer:confluence @modality:empirical
+CHILD-OF MUST ASSERTED-BY producer:confluence @modality:empirical
+LINKS-TO MUST ASSERTED-BY producer:confluence @modality:empirical

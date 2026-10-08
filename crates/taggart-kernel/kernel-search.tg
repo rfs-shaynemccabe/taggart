@@ -1,0 +1,35 @@
+; kernel/search: semantic search over node content, a plug-in kernel with no
+; laws of its own.
+;
+; A type that declares `HAS index: embedding` has its nodes' head revisions
+; indexed: the engine cuts each into chunks at headings and paragraphs,
+; embeds them with its embedding model, and keeps the vectors in the store's
+; vector index, under the revision they came from. A new head revision
+; replaces the old one's vectors. The `search` read embeds its query with the
+; same model and answers with the nearest chunks. Nothing here is a belief:
+; vectors are an index over content, and a search hit asserts nothing.
+;
+; A type that also declares `HAS index-context: R` has each chunk embedded
+; under the title of the nearest titled node its node reaches through R, so
+; a page titled "Design Decisions" under "Receive Order" is embedded as
+; "Receive Order > Design Decisions". R is followed at any modality.
+
+kernel/search MUST IS Kernel
+  HAS version: 1
+  HAS gloss: "Semantic search: which types' content the engine indexes, chunked and embedded, for the search read"
+
+IndexMode MUST IS Type
+  HAS gloss: "How the engine indexes a type's content for search"
+embedding MUST IS IndexMode
+  HAS gloss: "Chunks of the head revision's text, embedded with the engine's model"
+
+index MUST IS Attribute
+  HAS gloss: "For a type: how the engine indexes its nodes' head revisions for search"
+  DOMAIN Type
+  RANGE IndexMode
+  HAS property: functional
+index-context MUST IS Attribute
+  HAS gloss: "For an indexed type: the relation whose objects' titles each chunk of its nodes is embedded under"
+  DOMAIN Type
+  RANGE Relation
+  HAS property: functional

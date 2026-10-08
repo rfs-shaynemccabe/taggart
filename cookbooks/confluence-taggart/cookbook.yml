@@ -1,0 +1,44 @@
+# Find the Confluence pages about one RF-SMART function and have Taggart track them.
+#
+# The discover step is the only model turn: it searches the space through the
+# Atlassian connection on the MCP-Gateway and reports page ids. The seed step
+# then writes `producer:confluence MUST TRACKS page:confluence/<space>/<id>` for
+# each into the store and runs the jobs, so producer:confluence fetches every
+# page through the same relay and records it as a revision, which kernel/search
+# chunks and embeds. Verify searches the store for the function.
+#
+# Run from Tools/rfs-ai-runner (where `.runner` is), as a principal that is a
+# member of the Atlassian connection:
+#
+#   AUTH_USER_PRINCIPAL=<member> AUTH_ACCOUNT_ID=<account> \
+#     RFS_AI_RUNNER_CONFIG_DIR="$(mktemp -d)" \
+#     node bundle/index.js run ../taggart/cookbooks/confluence-taggart \
+#       --input function="Pick Order"
+#
+# Inputs (all optional; the defaults live in the discover prompt and confluence.js):
+#   function   what the pages are about                 (default: Pick Order)
+#   space      Confluence space key                     (default: NetSuite)
+#   store      taggart store, relative to the workspace (default: .taggart/rfsmart-core.db)
+#   max-pages  most pages to track in one run           (default: 25)
+#
+# See README.md for the daemon the store needs.
+name: Confluence pages into Taggart
+environment: dev
+
+defaults:
+  session:
+    agent: RfsRunnerAgent
+    # Nothing in this cookbook writes through the agent: discover reports its
+    # pages through `output`, and the store is written by the agentless steps.
+    tools: readonly
+    customizations:
+      extensions:
+        mcpProviders: ["2751722c-a810-4704-9d83-96af24d362c5"]
+  # The taggart checkout, relative to Tools/rfs-ai-runner.
+  workspace: ../taggart
+
+outputs:
+  pages: ${{ steps.discover.outputs.pages }}
+  tracked: ${{ steps.seed.outputs.tracked }}
+  fetched: ${{ steps.seed.outputs.fetched }}
+  hits: ${{ steps.verify.outputs.hits }}

@@ -50,6 +50,7 @@ fn for_readers(request: &Request) -> bool {
             | Request::Freshness { .. }
             | Request::Stale { .. }
             | Request::Head
+            | Request::Search { .. }
             | Request::Operations { .. }
             | Request::Operation { .. }
     )
