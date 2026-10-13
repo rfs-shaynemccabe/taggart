@@ -595,6 +595,7 @@ impl<B: Backend> Engine<B> {
         self.delta.push_back(id.clone());
         self.note_negated(id);
         self.note_continuity(id);
+        self.note_index_as(id);
         for c in self.reliant(id) {
             if !self.stores.projection.is_live(&c) {
                 self.recheck(&c);
@@ -607,6 +608,7 @@ impl<B: Backend> Engine<B> {
         self.changed.insert(id.clone());
         self.note_negated(id);
         self.note_continuity(id);
+        self.note_index_as(id);
     }
 
     /// Queues `UNLESS` re-evaluation of the rules that read this claim's relation there.

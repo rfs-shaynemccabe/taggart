@@ -1,7 +1,7 @@
 > :install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
 installed dialect/code: 96 of 96 claims committed
 > :install kernel/search ../../taggart-kernel/kernel-search.tg
-installed kernel/search: 17 of 17 claims committed
+installed kernel/search: 24 of 24 claims committed
 > :install dialect/confluence ../../taggart-confluence-producer/dialect-confluence.tg
 installed dialect/confluence: 69 of 69 claims committed
 > :sources

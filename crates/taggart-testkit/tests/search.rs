@@ -2,7 +2,7 @@
 //! chunked and embedded, ranked against a query. The harness's embedder
 //! hashes words, so a query finds the texts that share its words.
 
-use taggart_testkit::Harness;
+use taggart_testkit::{Harness, OWNER};
 
 const SEARCH: &str = include_str!("../../taggart-kernel/kernel-search.tg");
 const NOTES: &str = "dialect/notes MUST IS Dialect
@@ -99,6 +99,30 @@ fn reindex_takes_in_nodes_typed_after_their_revisions() {
     assert_eq!(h.engine.reindex(), 2, "every note with a revision");
     assert_eq!(drain(&mut h).len(), 2);
     assert_eq!(h.engine.search("written before anyone said", 1, &[]).unwrap()[0].node, "note:late");
+}
+
+#[test]
+fn a_node_is_indexed_as_it_says_in_place_of_its_type() {
+    let mut h = notes();
+    record(&mut h, "note:pick", "r1", &[], "# Picking\n\nPick order walks the picker through the bins.");
+    record(&mut h, "memo:pick", "r1", &[], "# Memo\n\nPick order walks the picker through the bins.");
+    drain(&mut h);
+    let found = |h: &Harness| -> Vec<String> { h.engine.search("pick order bins", 5, &[]).unwrap().into_iter().map(|hit| hit.node).collect() };
+    assert_eq!(found(&h), ["note:pick"]);
+
+    h.declare("note:pick MUST HAS index-as: unindexed");
+    assert!(found(&h).is_empty(), "search passes it over before the queue drops it");
+    assert_eq!(drain(&mut h), [("note:pick".into(), None, 0)], "the queue drops it");
+    assert_eq!(h.engine.reindex(), 1, "reindex looks at it, and drops it again");
+    drain(&mut h);
+    assert!(found(&h).is_empty());
+
+    assert!(h.say_one(OWNER, "note:pick MUST HAS index-as: unindexed @ 0%").is_committed());
+    assert_eq!(drain(&mut h), [("note:pick".into(), Some("r1".into()), 1)], "retracted, its type indexes it again");
+
+    h.declare("memo:pick MUST HAS index-as: embedding");
+    assert_eq!(drain(&mut h), [("memo:pick".into(), Some("r1".into()), 1)], "a memo that says so is indexed");
+    assert_eq!(found(&h).len(), 2);
 }
 
 #[test]

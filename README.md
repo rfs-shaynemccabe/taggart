@@ -229,6 +229,8 @@ Every listing returns at most 500 rows by default (up to 5,000 with `limit`), an
 
 `kernel/search` (`crates/taggart-kernel/kernel-search.tg`) declares one attribute: a type that `MUST HAS index: embedding` has every revision of its nodes split into chunks and embedded. A dialect turns it on for its document types; `dialect/confluence` does for `Page`.
 
+A node may say otherwise for itself with `MUST HAS index-as:`, which takes the place of what its types declare: `index-as: unindexed` keeps a page in the graph, with everything the store knows about it, but out of search, and `index-as: embedding` indexes a node whose type is not indexed. Writing or retracting it queues the node, so the next `:jobs` drops or embeds it.
+
 ```
 :install kernel/search crates/taggart-kernel/kernel-search.tg
 :search pick order short picks
@@ -238,7 +240,7 @@ Every listing returns at most 500 rows by default (up to 5,000 with `limit`), an
 
 - **Indexing.** Recording a revision of an indexed node queues it, and `:jobs` (`run_jobs`) embeds what is queued after its other work. Chunks are about 300 words, split at headings, then paragraphs, then lines, and never inside a fenced code block. Each is embedded with the node's `title` and its heading, so a short section still says what it is about.
 - **Context.** A type that also declares `HAS index-context: R` has each chunk embedded under the title of the nearest titled node its node reaches through R. `dialect/confluence` names `CHILD-OF`, and the producer records every page and folder above a page with its title, so a page titled "Design Decisions" under "Receive Order" is embedded as "Receive Order > Design Decisions". Only the nearest title is used: the ones above it ("Tech Documentation", say) are shared by most of the tree, and on RF-SMART's pages adding them made results worse. When a node is embedded, the nodes under it are checked again and re-embedded if their context changed.
-- **The head only.** A node's new revision replaces its chunks; a revision that has not changed is not embedded again. `:reindex` re-embeds every indexed node at its head, for a node typed after its revisions were recorded or a change of model.
+- **The head only.** A node's new revision replaces its chunks; a revision that has not changed is not embedded again. `:reindex` re-embeds every indexed node at its head, for a node typed after its revisions were recorded or a change of model, and drops what the index still holds of a node that is no longer indexed.
 - **`:search [K] [@Type...] TEXT`** returns the best chunk of each of the K (default 10, at most 100) nodes nearest the text, with its score, title and heading. `@Type` keeps only nodes of those types. It is a reader request, so searching does not wait on the writer. The MCP tool is `search`.
 - **The model.** Search needs the daemon to embed, which takes `--embed` in a build with `--features embed` (bge-small-en-v1.5; queries get its retrieval prefix). `TAGGARTD_EMBEDDER=hash` swaps in a word-hashing embedder for tests. The index key names the model, so chunks from another model are never compared.
 

@@ -305,7 +305,7 @@ pub fn all() -> Vec<Tool> {
         Tool {
             name: "search",
             class: Read,
-            description: "The nodes whose text is nearest `text` in meaning, best first: each with its best chunk (its heading, text, and which chunk of which revision), its title, and a cosine score. Only types that declare `HAS index: embedding` (kernel/search) are indexed, such as dialect/confluence's Page, and only by a store whose taggartd embeds. A hit is a lead, not a claim: read the node with `about` for what the store holds of it.",
+            description: "The nodes whose text is nearest `text` in meaning, best first: each with its best chunk (its heading, text, and which chunk of which revision), its title, and a cosine score. Only types that declare `HAS index: embedding` (kernel/search) are indexed, such as dialect/confluence's Page, and only by a store whose taggartd embeds; a node its owner gave `HAS index-as: unindexed` is left out, though the store still holds it. A hit is a lead, not a claim: read the node with `about` for what the store holds of it.",
             params: || {
                 vec![
                     ("text", string("What to look for, in words: a question or a phrase"), true),

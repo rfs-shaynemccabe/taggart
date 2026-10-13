@@ -14,12 +14,16 @@
 //! node reached through R before each chunk. The context a node was embedded under is
 //! kept, so a node whose context changes is embedded again, and indexing a
 //! node queues the nodes that reach it through R.
+//!
+//! A node's own `MUST HAS index-as:` takes the place of its types': a node
+//! `index-as: unindexed` is passed over by search at once, and dropped from
+//! the index when the queue reaches it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use taggart_model::{codec, Modality, Term};
-use taggart_ports::{BlobPort, EmbedPort, IndexPort, LogPort, StatePort};
+use taggart_model::{codec, ClaimId, Modality, Term};
+use taggart_ports::{BlobPort, EmbedPort, FactPort, IndexPort, LogPort, StatePort};
 use taggart_ports::Backend;
 
 use crate::schema::{self, ClaimView};
@@ -43,6 +47,8 @@ const INDEX: &str = "index";
 const EMBEDDING: &str = "embedding";
 /// The attribute naming the relation whose objects' titles a chunk is embedded under.
 const INDEX_CONTEXT: &str = "index-context";
+/// The attribute by which a node is indexed in place of its types.
+const INDEX_AS: &str = "index-as";
 /// How many titles a context holds. The nearest title says what a chunk is
 /// about; the farther ones are shared by most of a tree and pull every
 /// chunk under them toward each other.
@@ -251,8 +257,28 @@ pub(crate) fn indexed_types(view: &dyn ClaimView) -> BTreeSet<String> {
         .collect()
 }
 
+/// The mode a node declares for itself with `MUST HAS index-as:`.
+fn own_mode(view: &dyn ClaimView, node: &str) -> Option<String> {
+    (view.about_relation(node, INDEX_AS).into_iter())
+        .find(|(_, c)| c.via_has && c.modality == Modality::Must && !c.negated)
+        .map(|(_, c)| schema::text(&c.object))
+}
+
 fn is_indexed(view: &dyn ClaimView, indexed: &BTreeSet<String>, node: &str) -> bool {
-    !indexed.is_empty() && schema::types(view, node).iter().any(|t| indexed.contains(t))
+    match own_mode(view, node) {
+        Some(mode) => mode == EMBEDDING,
+        None => !indexed.is_empty() && schema::types(view, node).iter().any(|t| indexed.contains(t)),
+    }
+}
+
+/// The nodes that declare `MUST HAS index-as: embedding`.
+fn indexed_nodes(view: &dyn ClaimView) -> BTreeSet<String> {
+    view.with_relation(INDEX_AS)
+        .into_iter()
+        .map(|(_, c)| c)
+        .filter(|c| c.via_has && c.modality == Modality::Must && !c.negated && schema::text(&c.object) == EMBEDDING)
+        .map(|c| c.subject_id())
+        .collect()
 }
 
 /// The relations a type declares with `MUST HAS index-context:`.
@@ -315,6 +341,19 @@ impl<B: Backend> Engine<B> {
         }
     }
 
+    /// Queues the subject of an `index-as` claim that opened or closed, so
+    /// the queue indexes or drops it.
+    pub(crate) fn note_index_as(&mut self, id: &ClaimId) {
+        let Some(s) = self.stores.facts.claim(id) else { return };
+        if !s.claim.via_has || s.claim.relation != INDEX_AS {
+            return;
+        }
+        let node = s.claim.subject_id();
+        if self.stores.log.head_revision(&node).is_some() && self.stores.state.get(SEARCH_PENDING, &node).is_none() {
+            self.stores.state.put(SEARCH_PENDING, &node, Some(Vec::new()));
+        }
+    }
+
     /// Whether there is an embedder to index and search with.
     pub fn can_embed(&self) -> bool {
         self.embedder.is_some()
@@ -337,11 +376,15 @@ impl<B: Backend> Engine<B> {
         Some(report)
     }
 
-    /// Queues every node of an indexed type that has a revision, to be
-    /// embedded again. Returns how many.
+    /// Queues every node of an indexed type, or that declares itself
+    /// indexed, that has a revision, to be embedded again, and every node
+    /// the index holds, to be dropped if it is no longer indexed. Returns
+    /// how many.
     pub fn reindex(&mut self) -> usize {
         let view = self.view();
-        let nodes: BTreeSet<String> = indexed_types(&view).iter().flat_map(|t| schema::instances(&view, t)).collect();
+        let mut nodes: BTreeSet<String> = indexed_types(&view).iter().flat_map(|t| schema::instances(&view, t)).collect();
+        nodes.extend(indexed_nodes(&view));
+        nodes.extend(self.stores.state.load(SEARCH_INDEXED).into_iter().map(|(node, _)| node));
         let mut queued = 0;
         for node in nodes {
             if self.stores.log.head_revision(&node).is_none() {
@@ -429,6 +472,7 @@ impl<B: Backend> Engine<B> {
         let model = index_model(&**embedder);
         let q = embedder.embed(&query(&embedder.model(), text))?;
         let view = self.view();
+        let indexed = indexed_types(&view);
         let wanted: BTreeSet<&str> = types.iter().map(String::as_str).collect();
         let mut best: BTreeMap<String, SearchHit> = BTreeMap::new();
         let mut fetch = k.max(1) * 8;
@@ -440,6 +484,9 @@ impl<B: Backend> Engine<B> {
                     continue;
                 }
                 if !wanted.is_empty() && !schema::types(&view, &stored.node).iter().any(|t| wanted.contains(t.as_str())) {
+                    continue;
+                }
+                if !is_indexed(&view, &indexed, &stored.node) {
                     continue;
                 }
                 let chunk = key.rsplit_once('#').and_then(|(_, i)| i.parse().ok()).unwrap_or(0);

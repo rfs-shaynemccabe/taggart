@@ -13,6 +13,10 @@
 ; under the title of the nearest titled node its node reaches through R, so
 ; a page titled "Design Decisions" under "Receive Order" is embedded as
 ; "Receive Order > Design Decisions". R is followed at any modality.
+;
+; A node's own `MUST HAS index-as:` takes the place of what its types
+; declare: `page:x MUST HAS index-as: unindexed` keeps a page in the graph but
+; out of search, and `index-as: embedding` indexes a node whose type is not.
 
 kernel/search MUST IS Kernel
   HAS version: 1
@@ -22,6 +26,8 @@ IndexMode MUST IS Type
   HAS gloss: "How the engine indexes a type's content for search"
 embedding MUST IS IndexMode
   HAS gloss: "Chunks of the head revision's text, embedded with the engine's model"
+unindexed MUST IS IndexMode
+  HAS gloss: "Not indexed, even when the node's type is"
 
 index MUST IS Attribute
   HAS gloss: "For a type: how the engine indexes its nodes' head revisions for search"
@@ -32,4 +38,9 @@ index-context MUST IS Attribute
   HAS gloss: "For an indexed type: the relation whose objects' titles each chunk of its nodes is embedded under"
   DOMAIN Type
   RANGE Relation
+  HAS property: functional
+index-as MUST IS Attribute
+  HAS gloss: "For a node: how the engine indexes its head revision, in place of what its types declare"
+  DOMAIN Thing
+  RANGE IndexMode
   HAS property: functional
