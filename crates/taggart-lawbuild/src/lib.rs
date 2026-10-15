@@ -78,8 +78,16 @@ pub const TEST_LAW_VERSIONS: [&str; 3] = ["1.0.0", "1.1.0", "2.0.0"];
 /// The npm scope every workspace package publishes under.
 pub const SCOPE: &str = "@taggart";
 
+/// Where the built laws, sources and caches are found.
+pub const HOME_ENV: &str = "TAGGART_HOME";
+
+/// The workspace: [`HOME_ENV`] when set, so an unpacked bundle finds its
+/// `target/` wherever it lives, else the checkout this was built in.
 pub fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap().to_path_buf()
+    match std::env::var_os(HOME_ENV) {
+        Some(home) => PathBuf::from(home),
+        None => Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap().to_path_buf(),
+    }
 }
 
 /// Where built components go.

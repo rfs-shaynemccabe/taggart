@@ -1,0 +1,193 @@
+name: Package
+
+# Builds the Taggart package (packaging/bundle.sh) on Linux for amd64 and
+# arm64, and publishes it to GitHub Packages as the container image
+# ghcr.io/<owner>/taggart: the package at /opt/taggart, with TAGGART_HOME set
+# and its binaries on PATH. Each platform's tarball is kept as a workflow
+# artifact and, for a version tag, attached to the tag's release.
+#
+# Image tags: `edge` and `sha-<commit>` from main; `<version>` and
+# `<major>.<minor>` from a `v<version>` tag. Pull requests build and check the
+# package but publish nothing.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore:
+      - "pages/**"
+      - "docs/**"
+      - "**/*.md"
+      - ".github/workflows/pages.yml"
+  pull_request:
+    paths-ignore:
+      - "pages/**"
+      - "docs/**"
+      - "**/*.md"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: build (linux/${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    # Amazon Linux 2023's glibc (2.34) is the oldest the package targets, so
+    # the binaries also run on Bob's MicroVM image and on newer distributions.
+    # The source artifacts bundle native language servers for the build's
+    # platform, so each platform builds on its own runner.
+    container: amazonlinux:2023
+    timeout-minutes: 120
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - name: Install build tools
+        run: >-
+          dnf install -y --setopt=install_weak_deps=False
+          gcc gcc-c++ make binutils git tar gzip findutils diffutils which perl nodejs npm
+
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/rustup" target add wasm32-unknown-unknown wasm32-wasip2
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.arch }}
+          workspaces: |
+            . -> target
+            . -> target/law-build
+            . -> target/source-build
+
+      # The embedding model and language servers the lock files pin.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            target/embed-model
+            target/lsp-servers
+          key: downloads-${{ matrix.arch }}-${{ hashFiles('crates/taggart-embed/model.lock', 'crates/taggart-lsp-extractor/servers/*.lock') }}
+
+      - name: Build the laws and sources
+        run: cargo xtask build-laws
+
+      - name: Build the binaries
+        run: cargo build --release --locked -p taggart-cli --features taggart-cli/embed -p taggart-mcp -p taggart-ls
+
+      - name: Package
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            export PACKAGE_VERSION=${GITHUB_REF_NAME#v}
+          fi
+          packaging/bundle.sh target/package
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: taggart-linux-${{ matrix.arch }}
+          path: |
+            target/package/*.tar.gz
+            target/package/*.tar.gz.sha256
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: taggart-linux-*
+          path: dist
+          merge-multiple: true
+
+      - name: Check and unpack
+        run: |
+          set -euo pipefail
+          cd dist && sha256sum -c ./*.sha256 && cd ..
+          for arch in amd64 arm64; do
+            mkdir -p "context/packages/$arch"
+            tar -xzf dist/taggart-*-linux-"$arch".tar.gz -C "context/packages/$arch"
+          done
+          cp packaging/Dockerfile context/
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/taggart
+          tags: |
+            type=edge,branch=main
+            type=sha,format=long
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+          labels: |
+            org.opencontainers.image.title=taggart
+            org.opencontainers.image.description=Taggart: taggart, taggartd, taggart-mcp, taggart-ls, and the built laws and extractors, at /opt/taggart
+
+      - id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: context
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+      - name: Attach to the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --generate-notes --repo "$GITHUB_REPOSITORY"
+          fi
+
+      - name: Summary
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          {
+            echo "## Published"
+            echo
+            echo "Digest: \`$DIGEST\`"
+            echo
+            echo '```'
+            echo "$TAGS"
+            echo '```'
+            echo
+            for f in dist/*; do echo "- ${f#dist/}"; done
+          } >> "$GITHUB_STEP_SUMMARY"
