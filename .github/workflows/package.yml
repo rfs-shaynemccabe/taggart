@@ -10,6 +10,10 @@ name: Package
 # `<major>.<minor>` from a `v<version>` tag. Pull requests build and check the
 # package but publish nothing. The steps' bodies are the local action in
 # .github/actions/package, tested by the Package action workflow.
+#
+# npm installs come from CodeArtifact, which needs the repo secrets
+# CODEARTIFACT_ACCOUNT_NUMBER, CODEARTIFACT_ROLE_NAME and AWS_REGION
+# (AI-Platform/github-secrets.md).
 
 on:
   push:
@@ -53,6 +57,9 @@ jobs:
     # platform, so each platform builds on its own runner.
     container: amazonlinux:2023
     timeout-minutes: 120
+    permissions:
+      contents: read
+      id-token: write
     env:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: "0"
@@ -60,9 +67,27 @@ jobs:
       - name: Install build tools
         run: >-
           dnf install -y --setopt=install_weak_deps=False
-          gcc gcc-c++ make binutils git tar gzip findutils diffutils which perl nodejs npm
+          gcc gcc-c++ make binutils git tar gzip findutils diffutils which perl nodejs npm awscli-2
 
       - uses: actions/checkout@v4
+
+      # extractor:lsp installs its language server with npm, from CodeArtifact as
+      # its lockfile pins it. The build runs npm in a staging directory of its own,
+      # so the .npmrc is npm's user config rather than a project's.
+      - name: Configure AWS credentials for CodeArtifact
+        uses: rfs-internal/rfs-ai-platform-actions/aws-credentials-to-profile@master
+        with:
+          role-arn: arn:aws:iam::${{ secrets.CODEARTIFACT_ACCOUNT_NUMBER }}:role/${{ secrets.CODEARTIFACT_ROLE_NAME }}
+          profile-name: rfs-npm-proxy
+          region: ${{ secrets.AWS_REGION }}
+
+      - name: Configure npm CodeArtifact authentication
+        uses: rfs-internal/rfs-ai-platform-actions/npm-codeartifact-auth@master
+        with:
+          aws-profile: rfs-npm-proxy
+          scope: ""
+
+      - run: echo "NPM_CONFIG_USERCONFIG=$GITHUB_WORKSPACE/.npmrc" >> "$GITHUB_ENV"
 
       - name: Install Rust
         run: |
