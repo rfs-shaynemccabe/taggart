@@ -1,0 +1,242 @@
+name: Package
+
+# Builds the Taggart package on Linux for amd64 and arm64, and publishes it to
+# GitHub Packages as the container image
+# ghcr.io/<owner>/taggart: the package at /opt/taggart, with TAGGART_HOME set
+# and its binaries on PATH. Each platform's tarball is kept as a workflow
+# artifact and attached to a release, whose notes list the pull requests
+# merged since the release before it.
+#
+# A merge to main is a prerelease, v<yyyy.mm.dd.run>; a pushed v<version> tag
+# is a full release, whose notes run from the last full release.
+#
+# Image tags: `edge`, `sha-<commit>` and `<yyyy.mm.dd.run>` from main;
+# `<version>` and `<major>.<minor>` from a `v<version>` tag. Pull requests build and check the
+# package but publish nothing. The steps' bodies are the local action in
+# .github/actions/package, tested by the Package action workflow.
+#
+# npm installs come from CodeArtifact, which needs the repo secrets
+# CODEARTIFACT_ACCOUNT_NUMBER, CODEARTIFACT_ROLE_NAME and AWS_REGION
+# (AI-Platform/github-secrets.md).
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore:
+      - "pages/**"
+      - "docs/**"
+      - "**/*.md"
+      - ".github/workflows/pages.yml"
+  pull_request:
+    paths-ignore:
+      - "pages/**"
+      - "docs/**"
+      - "**/*.md"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # One version per run, so both platforms' packages, the image and the
+  # release agree on it.
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/actions/package
+
+      - id: version
+        uses: ./.github/actions/package
+        with:
+          mode: version
+
+  build:
+    name: build (linux/${{ matrix.arch }})
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    # Amazon Linux 2023's glibc (2.34) is the oldest the package targets, so
+    # the binaries also run on Bob's MicroVM image and on newer distributions.
+    # The source artifacts bundle native language servers for the build's
+    # platform, so each platform builds on its own runner.
+    container: amazonlinux:2023
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - name: Install build tools
+        run: >-
+          dnf install -y --setopt=install_weak_deps=False
+          gcc gcc-c++ make binutils git tar gzip findutils diffutils which perl nodejs npm awscli-2
+
+      - uses: actions/checkout@v4
+
+      # extractor:lsp installs its language server with npm, from CodeArtifact as
+      # its lockfile pins it. The build runs npm in a staging directory of its own,
+      # so the .npmrc is npm's user config rather than a project's.
+      - name: Configure AWS credentials for CodeArtifact
+        uses: rfs-internal/rfs-ai-platform-actions/aws-credentials-to-profile@master
+        with:
+          role-arn: arn:aws:iam::${{ secrets.CODEARTIFACT_ACCOUNT_NUMBER }}:role/${{ secrets.CODEARTIFACT_ROLE_NAME }}
+          profile-name: rfs-npm-proxy
+          region: ${{ secrets.AWS_REGION }}
+
+      - name: Configure npm CodeArtifact authentication
+        uses: rfs-internal/rfs-ai-platform-actions/npm-codeartifact-auth@master
+        with:
+          aws-profile: rfs-npm-proxy
+          scope: ""
+
+      - run: echo "NPM_CONFIG_USERCONFIG=$GITHUB_WORKSPACE/.npmrc" >> "$GITHUB_ENV"
+
+      - name: Install Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/rustup" target add wasm32-unknown-unknown wasm32-wasip2
+
+      # Only GitHub's and verified creators' actions may run here, so the
+      # Cargo cache is actions/cache rather than a Rust-specific action.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/release/.fingerprint
+            target/release/build
+            target/release/deps
+            target/law-build
+            target/source-build/release/.fingerprint
+            target/source-build/release/build
+            target/source-build/release/deps
+          key: cargo-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}-
+            cargo-${{ matrix.arch }}-
+
+      # The embedding model and language servers the lock files pin.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            target/embed-model
+            target/lsp-servers
+          key: downloads-${{ matrix.arch }}-${{ hashFiles('crates/taggart-embed/model.lock', 'crates/taggart-lsp-extractor/servers/*.lock') }}
+
+      - name: Build the laws and sources
+        run: cargo xtask build-laws
+
+      - name: Build the binaries
+        run: cargo build --release --locked -p taggart-cli --features taggart-cli/embed -p taggart-mcp -p taggart-ls
+
+      # The container's user does not own the checkout, and checkout's own
+      # safe.directory entry is gone by now, so git would not name the commit.
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Package
+        uses: ./.github/actions/package
+        with:
+          mode: bundle
+          version: ${{ needs.version.outputs.version }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: taggart-linux-${{ matrix.arch }}
+          path: |
+            target/package/*.tar.gz
+            target/package/*.tar.gz.sha256
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
+  publish:
+    needs: [version, build]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: taggart-linux-*
+          path: dist
+          merge-multiple: true
+
+      - name: Check and unpack
+        uses: ./.github/actions/package
+        with:
+          mode: context
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/taggart
+          tags: |
+            type=edge,branch=main
+            type=sha,format=long
+            type=raw,value=${{ needs.version.outputs.version }},enable=${{ needs.version.outputs.release == 'prerelease' }}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+          labels: |
+            org.opencontainers.image.title=taggart
+            org.opencontainers.image.description=Taggart: taggart, taggartd, taggart-mcp, taggart-ls, and the built laws and extractors, at /opt/taggart
+
+      - id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: context
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+      # Makes the release's tag on the commit when there is none. A tag made
+      # with the workflow's token starts no workflow, so this doesn't run twice.
+      - name: Release
+        if: needs.version.outputs.release != 'none'
+        uses: ./.github/actions/package
+        with:
+          mode: release
+          tag: ${{ needs.version.outputs.tag }}
+          prerelease: ${{ needs.version.outputs.release == 'prerelease' }}
+
+      - name: Summary
+        uses: ./.github/actions/package
+        with:
+          mode: summary
+          digest: ${{ steps.push.outputs.digest }}
+          tags: ${{ steps.meta.outputs.tags }}

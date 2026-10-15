@@ -1,0 +1,72 @@
+name: Taggart Package
+description: Packs a built checkout into the Taggart package, and publishes the packages as an image build context and release assets
+author: RF-SMART Platform
+
+inputs:
+    mode:
+        description: "`version` names the run's package and says whether it makes a release. `bundle` packs and smoke-checks a built checkout. `context` checks the downloaded packages and writes the image build context. `release` attaches the packages to a release, making it with a changelog of the pull requests since the release before it. `summary` writes the job summary"
+        required: true
+    root:
+        description: The built checkout. Used by bundle
+        required: false
+        default: '.'
+    out:
+        description: Where the package and its tarball go, relative to root. Used by bundle
+        required: false
+        default: 'target/package'
+    version:
+        description: Names the package. Defaults to a `v<version>` tag's version, else the commit. Used by bundle
+        required: false
+        default: ''
+    packages:
+        description: Where the downloaded packages and their `.sha256` files are. Used by context, release and summary
+        required: false
+        default: 'dist'
+    context:
+        description: The build context to write. Used by context
+        required: false
+        default: 'context'
+    dockerfile:
+        description: The image's Dockerfile. Used by context
+        required: false
+        default: 'packaging/Dockerfile'
+    tag:
+        description: The release's tag, from version's tag output. Required for release
+        required: false
+        default: ''
+    target:
+        description: The commit a new release's tag is made on. Defaults to the workflow's commit. Used by release
+        required: false
+        default: ''
+    prerelease:
+        description: Whether a new release is a prerelease, from version's release output being `prerelease`. Used by release
+        required: false
+        default: 'false'
+    digest:
+        description: The pushed image's digest. Required for summary
+        required: false
+        default: ''
+    tags:
+        description: The pushed image's references, one per line. Used by summary
+        required: false
+        default: ''
+    github-token:
+        description: Token the API and `gh` calls run as. Needs contents write. Used by release
+        required: false
+        default: ${{ github.token }}
+
+outputs:
+    version:
+        description: The package's version, `2026.10.15.42` for a merge to the default branch, a `v<version>` tag's version, else the commit. Set by version and bundle
+    tag:
+        description: The release's tag, `v<version>`, or empty when the run makes no release. Set by version
+    release:
+        description: '`release` for a pushed tag, `prerelease` for a merge to the default branch, else `none`. Set by version'
+    package:
+        description: The package directory. Set by bundle
+    tarball:
+        description: The package's tarball, beside its `.sha256`. Set by bundle
+
+runs:
+    using: node24
+    main: dist/index.js

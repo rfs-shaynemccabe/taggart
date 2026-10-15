@@ -124,6 +124,30 @@ cargo build --release --bins
 
 `cargo xtask test` also publishes the law packages into the workspace registry (`target/registry`), which is where the REPL and the daemon get them by default. The release build puts `taggart`, `taggartd`, `taggart-mcp`, `taggart-ls`, and the extractor and producer binaries in `target/release`.
 
+### Packages
+
+The Package workflow (`.github/workflows/package.yml`) builds Taggart for Linux on amd64 and arm64 and publishes it to GitHub Packages as `ghcr.io/rfs-internal/taggart`. The tags are `edge` and `sha-<commit>` from `main`, and `<version>` from a `v<version>` tag. Each image is a package unpacked at `/opt/taggart` on Amazon Linux 2023: the four binaries, the built laws and registry, the extractors with their language servers, the embedding model, and the kernel and dialect texts. The image sets `TAGGART_HOME` to that directory and puts the binaries on `PATH`. A release for a version tag also carries each platform's tarball.
+
+The binaries need glibc 2.34 or later. `extractor:lsp-csharp` also needs `dotnet` on the `PATH`, which the image does not have.
+
+To use the package in another image, copy it out:
+
+```dockerfile
+COPY --from=ghcr.io/rfs-internal/taggart:edge /opt/taggart /opt/taggart
+ENV TAGGART_HOME=/opt/taggart
+```
+
+Or unpack a tarball anywhere and point `TAGGART_HOME` and `--root` at it:
+
+```sh
+export TAGGART_HOME=/opt/taggart
+$TAGGART_HOME/target/release/taggart-mcp --store /var/lib/taggart/repo.db -- --root $TAGGART_HOME --prebuilt
+```
+
+`TAGGART_HOME` must be writable: the daemon compiles the laws into `target/law-cache` and caches extractor output in `target/source-cache` the first time it boots. To build a package locally, run `cargo xtask build-laws`, then the release build, then `npm ci && npm run bundle` in `.github/actions/package` (Node 24). It writes `target/package` and checks that the package boots and extracts from its own directory before it packs it.
+
+The workflow's steps are that local action, `.github/actions/package`: TypeScript in `src/`, built into the committed `dist/index.js`, with vitest tests in `__tests__/`. After changing `src/`, run `npm run all` there and commit `dist/` with it. The Package action workflow fails a pull request whose `dist/` is stale.
+
 ### A first session
 
 ```sh
@@ -389,6 +413,8 @@ Settings: `taggart.server.path`, `taggart.store`, `taggart.trace.server`. See [s
 
 | Variable | Used by | Effect |
 |---|---|---|
+| `TAGGART_HOME` | `taggartd`, build tooling | The directory whose `target/` holds the built laws, sources, and caches (default: the checkout the binaries were built in). Set it to an unpacked [package](#packages) |
+| `TAGGART_EMBED_MODEL_DIR` | `taggartd --embed`, build tooling | The embedding model's cache (default `target/embed-model` under the workspace) |
 | `TAGGART_RUNTIME_DIR` | all clients, `taggartd` | Where daemon sockets and locks live |
 | `TAGGARTD` | REPL, `taggart-mcp` | The `taggartd` binary to start (default: beside the client) |
 | `TAGGARTD_TIMEOUT` | `taggart-mcp` | Seconds to wait for a daemon it starts (default 60) |

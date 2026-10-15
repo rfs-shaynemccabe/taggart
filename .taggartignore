@@ -39,3 +39,6 @@ perf.data*
 
 # The projects the extractors are tested on, which are not Taggart's code
 /crates/taggart-testkit/fixtures/
+
+# Built from the package action's src/
+/.github/actions/package/dist/

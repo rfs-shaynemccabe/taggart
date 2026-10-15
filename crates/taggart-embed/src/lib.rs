@@ -58,11 +58,13 @@ pub fn parse_lock(text: &str) -> Vec<Pinned> {
 }
 
 /// Where fetched files are cached: `TAGGART_EMBED_MODEL_DIR`, or the
-/// workspace's `target/embed-model`.
+/// workspace's `target/embed-model`, the workspace being `TAGGART_HOME` when
+/// set.
 pub fn cache_dir() -> PathBuf {
-    match std::env::var_os("TAGGART_EMBED_MODEL_DIR") {
-        Some(dir) => PathBuf::from(dir),
-        None => Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/embed-model"),
+    match (std::env::var_os("TAGGART_EMBED_MODEL_DIR"), std::env::var_os("TAGGART_HOME")) {
+        (Some(dir), _) => PathBuf::from(dir),
+        (None, Some(home)) => PathBuf::from(home).join("target/embed-model"),
+        (None, None) => Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/embed-model"),
     }
 }
 
