@@ -69,13 +69,25 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           "$HOME/.cargo/bin/rustup" target add wasm32-unknown-unknown wasm32-wasip2
 
-      - uses: Swatinem/rust-cache@v2
+      # Only GitHub's and verified creators' actions may run here, so the
+      # Cargo cache is actions/cache rather than a Rust-specific action.
+      - uses: actions/cache@v4
         with:
-          key: ${{ matrix.arch }}
-          workspaces: |
-            . -> target
-            . -> target/law-build
-            . -> target/source-build
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/release/.fingerprint
+            target/release/build
+            target/release/deps
+            target/law-build
+            target/source-build/release/.fingerprint
+            target/source-build/release/build
+            target/source-build/release/deps
+          key: cargo-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}-
+            cargo-${{ matrix.arch }}-
 
       # The embedding model and language servers the lock files pin.
       - uses: actions/cache@v4
