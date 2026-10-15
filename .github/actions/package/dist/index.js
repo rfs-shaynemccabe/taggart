@@ -26799,10 +26799,8 @@ function createGitHubReleaseStore(octokit, owner, repo) {
         name,
         // Octokit types the body as a string, but sends a Buffer as is.
         data,
-        headers: {
-          "content-type": contentType(name),
-          "content-length": data.length
-        }
+        // fetch sets content-length from the Buffer, and rejects one set here.
+        headers: { "content-type": contentType(name) }
       });
     }
   };
