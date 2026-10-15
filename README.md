@@ -144,7 +144,9 @@ export TAGGART_HOME=/opt/taggart
 $TAGGART_HOME/target/release/taggart-mcp --store /var/lib/taggart/repo.db -- --root $TAGGART_HOME --prebuilt
 ```
 
-`TAGGART_HOME` must be writable: the daemon compiles the laws into `target/law-cache` and caches extractor output in `target/source-cache` the first time it boots. To build a package locally, run `cargo xtask build-laws`, then the release build, then `packaging/bundle.sh`. The script checks that the package boots and extracts from its own directory before it packs it.
+`TAGGART_HOME` must be writable: the daemon compiles the laws into `target/law-cache` and caches extractor output in `target/source-cache` the first time it boots. To build a package locally, run `cargo xtask build-laws`, then the release build, then `npm ci && npm run bundle` in `.github/actions/package` (Node 24). It writes `target/package` and checks that the package boots and extracts from its own directory before it packs it.
+
+The workflow's steps are that local action, `.github/actions/package`: TypeScript in `src/`, built into the committed `dist/index.js`, with vitest tests in `__tests__/`. After changing `src/`, run `npm run all` there and commit `dist/` with it. The Package action workflow fails a pull request whose `dist/` is stale.
 
 ### A first session
 

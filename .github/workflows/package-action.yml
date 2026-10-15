@@ -1,0 +1,66 @@
+name: Package action
+
+# Checks .github/actions/package, the Package workflow's step bodies: format,
+# lint, types and tests, and that the committed bundle is built from src/.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/actions/package/**"
+      - ".github/workflows/package-action.yml"
+  pull_request:
+    paths:
+      - ".github/actions/package/**"
+      - ".github/workflows/package-action.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-action-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: .github/actions/package
+
+jobs:
+  check:
+    name: Lint, types and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: .github/actions/package/package-lock.json
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run test
+
+  dist:
+    name: dist matches src
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: .github/actions/package/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      # The runner executes dist/, not src/, so a stale bundle ships behaviour
+      # nobody reviewed.
+      - name: Fail if the committed bundle is stale
+        run: |
+          if [ -n "$(git status --porcelain dist/)" ]; then
+            echo "::error::dist/ is out of date. Run 'npm run build' in .github/actions/package and commit the result."
+            git diff --stat dist/
+            exit 1
+          fi

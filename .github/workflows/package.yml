@@ -1,14 +1,15 @@
 name: Package
 
-# Builds the Taggart package (packaging/bundle.sh) on Linux for amd64 and
-# arm64, and publishes it to GitHub Packages as the container image
+# Builds the Taggart package on Linux for amd64 and arm64, and publishes it to
+# GitHub Packages as the container image
 # ghcr.io/<owner>/taggart: the package at /opt/taggart, with TAGGART_HOME set
 # and its binaries on PATH. Each platform's tarball is kept as a workflow
 # artifact and, for a version tag, attached to the tag's release.
 #
 # Image tags: `edge` and `sha-<commit>` from main; `<version>` and
 # `<major>.<minor>` from a `v<version>` tag. Pull requests build and check the
-# package but publish nothing.
+# package but publish nothing. The steps' bodies are the local action in
+# .github/actions/package, tested by the Package action workflow.
 
 on:
   push:
@@ -103,15 +104,14 @@ jobs:
       - name: Build the binaries
         run: cargo build --release --locked -p taggart-cli --features taggart-cli/embed -p taggart-mcp -p taggart-ls
 
+      # The container's user does not own the checkout, and checkout's own
+      # safe.directory entry is gone by now, so git would not name the commit.
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       - name: Package
-        run: |
-          # The container's user does not own the checkout, and checkout's own
-          # safe.directory entry is gone by now.
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
-            export PACKAGE_VERSION=${GITHUB_REF_NAME#v}
-          fi
-          packaging/bundle.sh target/package
+        uses: ./.github/actions/package
+        with:
+          mode: bundle
 
       - uses: actions/upload-artifact@v4
         with:
@@ -140,14 +140,9 @@ jobs:
           merge-multiple: true
 
       - name: Check and unpack
-        run: |
-          set -euo pipefail
-          cd dist && sha256sum -c ./*.sha256 && cd ..
-          for arch in amd64 arm64; do
-            mkdir -p "context/packages/$arch"
-            tar -xzf dist/taggart-*-linux-"$arch".tar.gz -C "context/packages/$arch"
-          done
-          cp packaging/Dockerfile context/
+        uses: ./.github/actions/package
+        with:
+          mode: context
 
       - uses: docker/setup-buildx-action@v3
 
@@ -181,28 +176,13 @@ jobs:
 
       - name: Attach to the release
         if: github.ref_type == 'tag'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/* --clobber --repo "$GITHUB_REPOSITORY"
-          else
-            gh release create "$GITHUB_REF_NAME" dist/* --generate-notes --repo "$GITHUB_REPOSITORY"
-          fi
+        uses: ./.github/actions/package
+        with:
+          mode: release
 
       - name: Summary
-        env:
-          TAGS: ${{ steps.meta.outputs.tags }}
-          DIGEST: ${{ steps.push.outputs.digest }}
-        run: |
-          {
-            echo "## Published"
-            echo
-            echo "Digest: \`$DIGEST\`"
-            echo
-            echo '```'
-            echo "$TAGS"
-            echo '```'
-            echo
-            for f in dist/*; do echo "- ${f#dist/}"; done
-          } >> "$GITHUB_STEP_SUMMARY"
+        uses: ./.github/actions/package
+        with:
+          mode: summary
+          digest: ${{ steps.push.outputs.digest }}
+          tags: ${{ steps.meta.outputs.tags }}

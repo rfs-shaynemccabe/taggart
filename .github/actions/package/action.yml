@@ -1,0 +1,60 @@
+name: Taggart Package
+description: Packs a built checkout into the Taggart package, and publishes the packages as an image build context and release assets
+author: RF-SMART Platform
+
+inputs:
+    mode:
+        description: "`bundle` packs and smoke-checks a built checkout. `context` checks the downloaded packages and writes the image build context. `release` attaches the packages to a tag's release. `summary` writes the job summary"
+        required: true
+    root:
+        description: The built checkout. Used by bundle
+        required: false
+        default: '.'
+    out:
+        description: Where the package and its tarball go, relative to root. Used by bundle
+        required: false
+        default: 'target/package'
+    version:
+        description: Names the package. Defaults to a `v<version>` tag's version, else the commit. Used by bundle
+        required: false
+        default: ''
+    packages:
+        description: Where the downloaded packages and their `.sha256` files are. Used by context, release and summary
+        required: false
+        default: 'dist'
+    context:
+        description: The build context to write. Used by context
+        required: false
+        default: 'context'
+    dockerfile:
+        description: The image's Dockerfile. Used by context
+        required: false
+        default: 'packaging/Dockerfile'
+    tag:
+        description: The release's tag. Defaults to the tag the workflow runs for. Used by release
+        required: false
+        default: ''
+    digest:
+        description: The pushed image's digest. Required for summary
+        required: false
+        default: ''
+    tags:
+        description: The pushed image's references, one per line. Used by summary
+        required: false
+        default: ''
+    github-token:
+        description: Token the API calls run as. Needs contents write. Used by release
+        required: false
+        default: ${{ github.token }}
+
+outputs:
+    version:
+        description: The package's version. Set by bundle
+    package:
+        description: The package directory. Set by bundle
+    tarball:
+        description: The package's tarball, beside its `.sha256`. Set by bundle
+
+runs:
+    using: node24
+    main: dist/index.js
