@@ -105,7 +105,7 @@ describe('create', () => {
 })
 
 describe('upload', () => {
-    it('sends the file with its type and length', async () => {
+    it('sends the file with its type, leaving its length to fetch', async () => {
         const dir = await tempTree({ 'a.tar.gz': 'abc' })
         const uploadReleaseAsset = vi.fn().mockResolvedValue({})
         const store = createGitHubReleaseStore(
@@ -124,9 +124,10 @@ describe('upload', () => {
             repo: 'r',
             release_id: 7,
             name: 'a.tar.gz',
-            headers: { 'content-type': 'application/gzip', 'content-length': 3 },
+            headers: { 'content-type': 'application/gzip' },
         })
         expect(String(args['data'])).toBe('abc')
+        expect(args['headers']).not.toHaveProperty('content-length')
     })
 
     it('deletes an asset by id', async () => {
