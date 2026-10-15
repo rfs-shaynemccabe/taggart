@@ -105,6 +105,9 @@ jobs:
 
       - name: Package
         run: |
+          # The container's user does not own the checkout, and checkout's own
+          # safe.directory entry is gone by now.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             export PACKAGE_VERSION=${GITHUB_REF_NAME#v}
           fi
