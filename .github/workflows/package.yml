@@ -86,6 +86,22 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: "0"
+      CARGO_CACHE_PATHS: |
+        ~/.cargo/registry/index/
+        ~/.cargo/registry/cache/
+        ~/.cargo/git/db/
+        target/release/.fingerprint
+        target/release/build
+        target/release/deps
+        target/debug/.fingerprint
+        target/debug/build
+        target/debug/deps
+        target/law-build
+        target/law-build-versions
+        target/source-build/release/.fingerprint
+        target/source-build/release/build
+        target/source-build/release/deps
+        target/source-build-*
     steps:
       - name: Install build tools
         run: >-
@@ -120,19 +136,15 @@ jobs:
 
       # Only GitHub's and verified creators' actions may run here, so the
       # Cargo cache is actions/cache rather than a Rust-specific action.
-      - uses: actions/cache@v4
+      # Besides the binaries' target, it holds every target build-laws
+      # builds in: xtask itself (target/debug), the law packages, the test
+      # laws' fixture versions, and the sources' host and wasip2 builds.
+      # Only main saves it; a pull request's copy could serve only that
+      # pull request, and would crowd main's out of the repo's 10 GB.
+      - id: cargo-cache
+        uses: actions/cache/restore@v4
         with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/release/.fingerprint
-            target/release/build
-            target/release/deps
-            target/law-build
-            target/source-build/release/.fingerprint
-            target/source-build/release/build
-            target/source-build/release/deps
+          path: ${{ env.CARGO_CACHE_PATHS }}
           key: cargo-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
             cargo-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}-
@@ -151,6 +163,12 @@ jobs:
 
       - name: Build the binaries
         run: cargo build --release --locked -p taggart-cli --features taggart-cli/embed -p taggart-mcp -p taggart-ls
+
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.CARGO_CACHE_PATHS }}
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
       # The container's user does not own the checkout, and checkout's own
       # safe.directory entry is gone by now, so git would not name the commit.
