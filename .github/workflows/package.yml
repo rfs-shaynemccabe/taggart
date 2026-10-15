@@ -4,10 +4,14 @@ name: Package
 # GitHub Packages as the container image
 # ghcr.io/<owner>/taggart: the package at /opt/taggart, with TAGGART_HOME set
 # and its binaries on PATH. Each platform's tarball is kept as a workflow
-# artifact and, for a version tag, attached to the tag's release.
+# artifact and attached to a release, whose notes list the pull requests
+# merged since the release before it.
 #
-# Image tags: `edge` and `sha-<commit>` from main; `<version>` and
-# `<major>.<minor>` from a `v<version>` tag. Pull requests build and check the
+# A merge to main is a prerelease, v<yyyy.mm.dd.run>; a pushed v<version> tag
+# is a full release, whose notes run from the last full release.
+#
+# Image tags: `edge`, `sha-<commit>` and `<yyyy.mm.dd.run>` from main;
+# `<version>` and `<major>.<minor>` from a `v<version>` tag. Pull requests build and check the
 # package but publish nothing. The steps' bodies are the local action in
 # .github/actions/package, tested by the Package action workflow.
 #
@@ -40,8 +44,27 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # One version per run, so both platforms' packages, the image and the
+  # release agree on it.
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/actions/package
+
+      - id: version
+        uses: ./.github/actions/package
+        with:
+          mode: version
+
   build:
     name: build (linux/${{ matrix.arch }})
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -137,6 +160,7 @@ jobs:
         uses: ./.github/actions/package
         with:
           mode: bundle
+          version: ${{ needs.version.outputs.version }}
 
       - uses: actions/upload-artifact@v4
         with:
@@ -149,7 +173,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: build
+    needs: [version, build]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     permissions:
@@ -184,6 +208,7 @@ jobs:
           tags: |
             type=edge,branch=main
             type=sha,format=long
+            type=raw,value=${{ needs.version.outputs.version }},enable=${{ needs.version.outputs.release == 'prerelease' }}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
           labels: |
@@ -199,11 +224,15 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
-      - name: Attach to the release
-        if: github.ref_type == 'tag'
+      # Makes the release's tag on the commit when there is none. A tag made
+      # with the workflow's token starts no workflow, so this doesn't run twice.
+      - name: Release
+        if: needs.version.outputs.release != 'none'
         uses: ./.github/actions/package
         with:
           mode: release
+          tag: ${{ needs.version.outputs.tag }}
+          prerelease: ${{ needs.version.outputs.release == 'prerelease' }}
 
       - name: Summary
         uses: ./.github/actions/package

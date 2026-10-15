@@ -1,11 +1,27 @@
 import { readFile } from 'node:fs/promises'
 import type * as github from '@actions/github'
-import type { Release, ReleaseStore } from './release.js'
+import type { NewRelease, Release, ReleaseStore } from './release.js'
 
 type Octokit = ReturnType<typeof github.getOctokit>
 
+interface ReleaseData {
+    id: number
+    tag_name: string
+    prerelease: boolean
+    assets: { id: number; name: string }[]
+}
+
 function notFound(error: unknown): boolean {
     return (error as { status?: unknown }).status === 404
+}
+
+function toRelease(data: ReleaseData): Release {
+    return {
+        id: data.id,
+        tag: data.tag_name,
+        prerelease: data.prerelease,
+        assets: data.assets.map((a) => ({ id: a.id, name: a.name })),
+    }
 }
 
 export function contentType(name: string): string {
@@ -19,14 +35,6 @@ export function createGitHubReleaseStore(
     owner: string,
     repo: string,
 ): ReleaseStore {
-    const toRelease = (data: {
-        id: number
-        assets: { id: number; name: string }[]
-    }): Release => ({
-        id: data.id,
-        assets: data.assets.map((a) => ({ id: a.id, name: a.name })),
-    })
-
     return {
         async find(tag: string): Promise<Release | undefined> {
             try {
@@ -42,13 +50,25 @@ export function createGitHubReleaseStore(
             }
         },
 
-        async create(tag: string): Promise<Release> {
+        async recent(): Promise<Release[]> {
+            const { data } = await octokit.rest.repos.listReleases({
+                owner,
+                repo,
+                per_page: 100,
+            })
+            return data.filter((r) => !r.draft).map(toRelease)
+        },
+
+        async create(release: NewRelease): Promise<Release> {
             const { data } = await octokit.rest.repos.createRelease({
                 owner,
                 repo,
-                tag_name: tag,
-                name: tag,
-                generate_release_notes: true,
+                tag_name: release.tag,
+                target_commitish: release.target,
+                name: release.tag,
+                prerelease: release.prerelease,
+                make_latest: release.prerelease ? 'false' : 'true',
+                body: release.body,
             })
             return toRelease(data)
         },

@@ -4,7 +4,7 @@ author: RF-SMART Platform
 
 inputs:
     mode:
-        description: "`bundle` packs and smoke-checks a built checkout. `context` checks the downloaded packages and writes the image build context. `release` attaches the packages to a tag's release. `summary` writes the job summary"
+        description: "`version` names the run's package and says whether it makes a release. `bundle` packs and smoke-checks a built checkout. `context` checks the downloaded packages and writes the image build context. `release` attaches the packages to a release, making it with a changelog of the pull requests since the release before it. `summary` writes the job summary"
         required: true
     root:
         description: The built checkout. Used by bundle
@@ -31,9 +31,17 @@ inputs:
         required: false
         default: 'packaging/Dockerfile'
     tag:
-        description: The release's tag. Defaults to the tag the workflow runs for. Used by release
+        description: The release's tag, from version's tag output. Required for release
         required: false
         default: ''
+    target:
+        description: The commit a new release's tag is made on. Defaults to the workflow's commit. Used by release
+        required: false
+        default: ''
+    prerelease:
+        description: Whether a new release is a prerelease, from version's release output being `prerelease`. Used by release
+        required: false
+        default: 'false'
     digest:
         description: The pushed image's digest. Required for summary
         required: false
@@ -43,13 +51,17 @@ inputs:
         required: false
         default: ''
     github-token:
-        description: Token the API calls run as. Needs contents write. Used by release
+        description: Token the API and `gh` calls run as. Needs contents write. Used by release
         required: false
         default: ${{ github.token }}
 
 outputs:
     version:
-        description: The package's version. Set by bundle
+        description: The package's version, `2026.10.15.42` for a merge to the default branch, a `v<version>` tag's version, else the commit. Set by version and bundle
+    tag:
+        description: The release's tag, `v<version>`, or empty when the run makes no release. Set by version
+    release:
+        description: '`release` for a pushed tag, `prerelease` for a merge to the default branch, else `none`. Set by version'
     package:
         description: The package directory. Set by bundle
     tarball:

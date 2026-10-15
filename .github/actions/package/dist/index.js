@@ -26630,6 +26630,63 @@ ${r.stdout}${r.stderr}`
   }
 }
 
+// src/changelog.ts
+function ghChangeSource(run2, repo, token) {
+  const gh = async (path6, jq, paginate2 = false) => {
+    const args = ["api", ...paginate2 ? ["--paginate"] : [], path6, "--jq", jq];
+    const { stdout } = await check(run2, "gh", args, {
+      stdout: "pipe",
+      stderr: "inherit",
+      env: { ...process.env, GH_TOKEN: token }
+    });
+    return stdout.split("\n").filter((line) => line !== "");
+  };
+  return {
+    commits: (base, head) => gh(
+      `repos/${repo}/compare/${base}...${head}?per_page=100`,
+      ".commits[].sha",
+      true
+    ),
+    async pulls(sha) {
+      const lines = await gh(
+        `repos/${repo}/commits/${sha}/pulls`,
+        ".[] | select(.merged_at != null) | {number, title, author: .user.login}"
+      );
+      return lines.map((line) => JSON.parse(line));
+    }
+  };
+}
+async function changelog(source, range) {
+  const { repo, serverUrl, previous, tag, head } = range;
+  if (previous === void 0) return `The first release, at ${head}.
+`;
+  const pulls = /* @__PURE__ */ new Map();
+  let unmerged = 0;
+  for (const sha of await source.commits(previous, head)) {
+    const found = await source.pulls(sha);
+    if (found.length === 0) unmerged++;
+    for (const pull of found)
+      if (!pulls.has(pull.number)) pulls.set(pull.number, pull);
+  }
+  const lines = ["## What's Changed", ""];
+  if (pulls.size === 0) lines.push("No pull requests were merged.");
+  for (const { number, title, author } of pulls.values()) {
+    lines.push(`- ${title} by @${author} in ${serverUrl}/${repo}/pull/${number}`);
+  }
+  if (unmerged > 0) {
+    lines.push(
+      "",
+      `${unmerged} commit${unmerged === 1 ? "" : "s"} came without a pull request.`
+    );
+  }
+  lines.push(
+    "",
+    `**Full Changelog**: ${serverUrl}/${repo}/compare/${previous}...${tag}`,
+    ""
+  );
+  return lines.join("\n");
+}
+
 // src/context.ts
 import { cp as cp2, mkdir as mkdir3, readdir as readdir4, rm as rm3 } from "node:fs/promises";
 import { join as join5 } from "node:path";
@@ -26681,16 +26738,20 @@ import { readFile as readFile2 } from "node:fs/promises";
 function notFound(error2) {
   return error2.status === 404;
 }
+function toRelease(data) {
+  return {
+    id: data.id,
+    tag: data.tag_name,
+    prerelease: data.prerelease,
+    assets: data.assets.map((a) => ({ id: a.id, name: a.name }))
+  };
+}
 function contentType(name) {
   if (name.endsWith(".tar.gz")) return "application/gzip";
   if (name.endsWith(".sha256")) return "text/plain";
   return "application/octet-stream";
 }
 function createGitHubReleaseStore(octokit, owner, repo) {
-  const toRelease = (data) => ({
-    id: data.id,
-    assets: data.assets.map((a) => ({ id: a.id, name: a.name }))
-  });
   return {
     async find(tag) {
       try {
@@ -26705,13 +26766,24 @@ function createGitHubReleaseStore(octokit, owner, repo) {
         throw error2;
       }
     },
-    async create(tag) {
+    async recent() {
+      const { data } = await octokit.rest.repos.listReleases({
+        owner,
+        repo,
+        per_page: 100
+      });
+      return data.filter((r) => !r.draft).map(toRelease);
+    },
+    async create(release) {
       const { data } = await octokit.rest.repos.createRelease({
         owner,
         repo,
-        tag_name: tag,
-        name: tag,
-        generate_release_notes: true
+        tag_name: release.tag,
+        target_commitish: release.target,
+        name: release.tag,
+        prerelease: release.prerelease,
+        make_latest: release.prerelease ? "false" : "true",
+        body: release.body
       });
       return toRelease(data);
     },
@@ -26738,16 +26810,24 @@ function createGitHubReleaseStore(octokit, owner, repo) {
 
 // src/release.ts
 import { join as join6 } from "node:path";
-async function attach(store, log, tag, dir, files) {
-  const found = await store.find(tag);
-  const release = found ?? await store.create(tag);
+function previousTag(recent, tag, prerelease) {
+  return recent.find((r) => r.tag !== tag && (prerelease || !r.prerelease))?.tag;
+}
+async function attach(store, log, release, notes, dir, files) {
+  let found = await store.find(release.tag);
+  const outcome = found ? "updated" : "created";
+  if (!found) {
+    const from = previousTag(await store.recent(), release.tag, release.prerelease);
+    log.info(`notes for ${release.tag} start at ${from ?? "the first commit"}`);
+    found = await store.create({ ...release, body: await notes(from) });
+  }
   for (const file of files) {
-    const old = release.assets.find((a) => a.name === file);
+    const old = found.assets.find((a) => a.name === file);
     if (old) await store.deleteAsset(old.id);
-    await store.upload(release, file, join6(dir, file));
+    await store.upload(found, file, join6(dir, file));
     log.info(`${old ? "replaced" : "attached"} ${file}`);
   }
-  return found ? "updated" : "created";
+  return outcome;
 }
 function summary2({ digest, tags, files }) {
   const refs = tags.split("\n").map((t) => t.trim()).filter((t) => t !== "");
@@ -26763,6 +26843,26 @@ function summary2({ digest, tags, files }) {
     ...files.map((f) => `- ${f}`),
     ""
   ].join("\n");
+}
+
+// src/version.ts
+function calver(date, runNumber) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return [
+    date.getUTCFullYear(),
+    pad(date.getUTCMonth() + 1),
+    pad(date.getUTCDate()),
+    runNumber
+  ].join(".");
+}
+function versionFor(run2, now) {
+  const tag = /^refs\/tags\/(v.+)$/.exec(run2.ref)?.[1];
+  if (tag) return { version: tag.slice(1), tag, release: "release" };
+  if (run2.eventName === "push" && run2.ref === `refs/heads/${run2.defaultBranch}`) {
+    const version = calver(now, run2.runNumber);
+    return { version, tag: `v${version}`, release: "prerelease" };
+  }
+  return { version: run2.sha.slice(0, 12), tag: "", release: "none" };
 }
 
 // src/main.ts
@@ -26802,6 +26902,17 @@ async function run() {
         ),
         arches: IMAGE_ARCHES
       });
+    } else if (mode === "version") {
+      const { eventName, ref, runNumber, sha, payload } = context2;
+      const defaultBranch = payload.repository?.default_branch ?? "main";
+      const run2 = versionFor(
+        { eventName, ref, defaultBranch, runNumber, sha },
+        /* @__PURE__ */ new Date()
+      );
+      info(`version ${run2.version}, release: ${run2.release}`);
+      setOutput("version", run2.version);
+      setOutput("tag", run2.tag);
+      setOutput("release", run2.release);
     } else if (mode === "release") {
       const token = getInput("github-token");
       if (!token) {
@@ -26809,14 +26920,23 @@ async function run() {
           "github-token is empty. Check the secret it is wired to."
         );
       }
-      const tag = getInput("tag") || context2.ref.replace(/^refs\/tags\//, "");
+      const tag = required("tag");
+      const target = getInput("target") || context2.sha;
       const packages = resolve2(getInput("packages") || "dist");
       const { owner, repo } = context2.repo;
       const store = createGitHubReleaseStore(getOctokit(token), owner, repo);
+      const source = ghChangeSource(spawnRunner, `${owner}/${repo}`, token);
       const outcome = await attach(
         store,
         core_exports,
-        tag,
+        { tag, target, prerelease: getBooleanInput("prerelease") },
+        (previous) => changelog(source, {
+          repo: `${owner}/${repo}`,
+          serverUrl: context2.serverUrl,
+          previous,
+          tag,
+          head: target
+        }),
         packages,
         await packageFiles(packages)
       );
@@ -26832,7 +26952,7 @@ async function run() {
       ).write();
     } else {
       throw new PackageError(
-        `mode must be bundle, context, release or summary, not "${mode}".`
+        `mode must be version, bundle, context, release or summary, not "${mode}".`
       );
     }
   } catch (error2) {

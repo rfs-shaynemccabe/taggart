@@ -3,12 +3,14 @@ import { resolve } from 'node:path'
 import * as core from '@actions/core'
 import * as github from '@actions/github'
 import { bundle } from './bundle.js'
+import { changelog, ghChangeSource } from './changelog.js'
 import { buildContext, IMAGE_ARCHES } from './context.js'
 import { PackageError } from './errors.js'
 import { spawnRunner } from './exec.js'
 import { createGitHubReleaseStore } from './github-release.js'
 import { platformOf } from './platform.js'
 import { attach, summary } from './release.js'
+import { versionFor } from './version.js'
 
 function required(name: string): string {
     const value = core.getInput(name)
@@ -49,6 +51,18 @@ export async function run(): Promise<void> {
                 ),
                 arches: IMAGE_ARCHES,
             })
+        } else if (mode === 'version') {
+            const { eventName, ref, runNumber, sha, payload } = github.context
+            const defaultBranch =
+                (payload.repository?.default_branch as string | undefined) ?? 'main'
+            const run = versionFor(
+                { eventName, ref, defaultBranch, runNumber, sha },
+                new Date(),
+            )
+            core.info(`version ${run.version}, release: ${run.release}`)
+            core.setOutput('version', run.version)
+            core.setOutput('tag', run.tag)
+            core.setOutput('release', run.release)
         } else if (mode === 'release') {
             // action.yml defaults this to github.token, so an empty value means someone wired
             // it to a secret that is not set.
@@ -58,15 +72,24 @@ export async function run(): Promise<void> {
                     'github-token is empty. Check the secret it is wired to.',
                 )
             }
-            const tag =
-                core.getInput('tag') || github.context.ref.replace(/^refs\/tags\//, '')
+            const tag = required('tag')
+            const target = core.getInput('target') || github.context.sha
             const packages = resolve(core.getInput('packages') || 'dist')
             const { owner, repo } = github.context.repo
             const store = createGitHubReleaseStore(github.getOctokit(token), owner, repo)
+            const source = ghChangeSource(spawnRunner, `${owner}/${repo}`, token)
             const outcome = await attach(
                 store,
                 core,
-                tag,
+                { tag, target, prerelease: core.getBooleanInput('prerelease') },
+                (previous) =>
+                    changelog(source, {
+                        repo: `${owner}/${repo}`,
+                        serverUrl: github.context.serverUrl,
+                        previous,
+                        tag,
+                        head: target,
+                    }),
                 packages,
                 await packageFiles(packages),
             )
@@ -84,7 +107,7 @@ export async function run(): Promise<void> {
                 .write()
         } else {
             throw new PackageError(
-                `mode must be bundle, context, release or summary, not "${mode}".`,
+                `mode must be version, bundle, context, release or summary, not "${mode}".`,
             )
         }
     } catch (error) {
