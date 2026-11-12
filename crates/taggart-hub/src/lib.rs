@@ -1,0 +1,302 @@
+//! `taggart-hub`: many Taggart stores behind one HTTP service.
+//!
+//! Each store is its own `taggartd`, run under `litestream replicate
+//! -exec` so its database is replicated as it changes ([`supervisor`]).
+//! Agents reach the stores over MCP's streamable HTTP ([`mcp`]); people
+//! manage them, and review what agents suggested, through REST ([`admin`],
+//! [`review`]) whose bodies are in [`api`]. Who may do what comes from the
+//! [`registry`] and the caller's platform token ([`auth`]).
+
+pub mod admin;
+pub mod api;
+pub mod archive;
+pub mod auth;
+pub mod config;
+pub mod mcp;
+pub mod registry;
+pub mod review;
+pub mod supervisor;
+
+use std::fs::{File, OpenOptions};
+use std::io::Write as _;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use axum::extract::{FromRequestParts, State};
+use axum::http::request::Parts;
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde_json::json;
+use taggart_mcp::Daemon;
+use taggart_wire::{Class, Reply, Request, Transport};
+
+use crate::api::{Access, ErrorBody, Store, Tier};
+use crate::archive::Archive;
+use crate::auth::Identity;
+use crate::config::{Config, HUB_PRINCIPAL};
+use crate::registry::Registry;
+use crate::supervisor::Supervisor;
+
+pub fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// An error as the APIs answer it.
+#[derive(Debug)]
+pub struct HubError {
+    pub status: StatusCode,
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl HubError {
+    pub fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> HubError {
+        HubError { status, code, message: message.into() }
+    }
+
+    pub fn bad_request(message: impl Into<String>) -> HubError {
+        HubError::new(StatusCode::BAD_REQUEST, "bad_request", message)
+    }
+
+    pub fn forbidden(message: impl Into<String>) -> HubError {
+        HubError::new(StatusCode::FORBIDDEN, "forbidden", message)
+    }
+
+    pub fn not_found(message: impl Into<String>) -> HubError {
+        HubError::new(StatusCode::NOT_FOUND, "not_found", message)
+    }
+
+    pub fn conflict(message: impl Into<String>) -> HubError {
+        HubError::new(StatusCode::CONFLICT, "conflict", message)
+    }
+
+    pub fn internal(message: impl Into<String>) -> HubError {
+        HubError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", message)
+    }
+
+    /// The store could not be started or did not answer.
+    pub fn unavailable(message: impl Into<String>) -> HubError {
+        HubError::new(StatusCode::SERVICE_UNAVAILABLE, "unavailable", message)
+    }
+}
+
+impl From<String> for HubError {
+    fn from(message: String) -> HubError {
+        HubError::internal(message)
+    }
+}
+
+impl From<taggart_wire::Error> for HubError {
+    fn from(e: taggart_wire::Error) -> HubError {
+        use taggart_wire::ErrorCode::*;
+        let (status, code) = match e.code {
+            BadRequest | Protocol | Ambiguous => (StatusCode::BAD_REQUEST, "bad_request"),
+            NotFound => (StatusCode::NOT_FOUND, "not_found"),
+            Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
+            Refused => (StatusCode::UNPROCESSABLE_ENTITY, "refused"),
+            Stale | Busy => (StatusCode::CONFLICT, "conflict"),
+            Engine => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
+        };
+        let message = match e.hint {
+            Some(h) => format!("{}; {h}", e.message),
+            None => e.message,
+        };
+        HubError::new(status, code, message)
+    }
+}
+
+impl IntoResponse for HubError {
+    fn into_response(self) -> Response {
+        (self.status, Json(ErrorBody { error: self.message, code: self.code.into() })).into_response()
+    }
+}
+
+pub type HubResult<T> = Result<T, HubError>;
+
+/// What a call needs of the caller in a store.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Need {
+    /// Any member.
+    Member(Tier),
+    /// A store admin, or a platform admin.
+    StoreAdmin,
+}
+
+pub struct Hub {
+    pub config: Arc<Config>,
+    pub registry: Box<dyn Registry>,
+    pub archive: Box<dyn Archive>,
+    pub supervisor: Supervisor,
+    pub sessions: mcp::Sessions,
+    audit: Mutex<Option<File>>,
+}
+
+impl Hub {
+    /// The hub `config` describes. `runtime` serves the AWS clients' calls,
+    /// which are made from blocking threads; call this outside it.
+    pub fn open(config: Config, runtime: &tokio::runtime::Handle) -> Result<Arc<Hub>, String> {
+        std::fs::create_dir_all(&config.data).map_err(|e| format!("{}: {e}", config.data.display()))?;
+        let registry = registry::open(&config.registry, runtime)?;
+        let archive = archive::open(&config.archive, runtime)?;
+        let audit = match &config.audit {
+            Some(p) => Some(OpenOptions::new().create(true).append(true).open(p).map_err(|e| format!("{}: {e}", p.display()))?),
+            None => None,
+        };
+        let config = Arc::new(config);
+        Ok(Arc::new(Hub {
+            supervisor: Supervisor::new(config.clone()),
+            sessions: mcp::Sessions::default(),
+            config,
+            registry,
+            archive,
+            audit: Mutex::new(audit),
+        }))
+    }
+
+    pub fn is_platform_admin(&self, who: &Identity) -> bool {
+        who.platform_admin() || self.config.admins.contains(&who.principal)
+    }
+
+    pub fn store(&self, id: &str) -> HubResult<Store> {
+        self.registry.store(id)?.ok_or_else(|| HubError::not_found(format!("no store {id}")))
+    }
+
+    /// What `who` may do in `store`: a platform admin anything, a member
+    /// what its membership says.
+    pub fn access(&self, who: &Identity, store: &str) -> HubResult<Option<Access>> {
+        if self.is_platform_admin(who) {
+            return Ok(Some(Access { tier: Tier::Govern, store_admin: true }));
+        }
+        Ok(self.registry.member(store, &who.principal)?.map(|m| Access { tier: m.tier, store_admin: m.store_admin }))
+    }
+
+    /// The store, if `who` may do what `need` says in it. A store the
+    /// caller is no member of is not found, so ids are not disclosed.
+    pub fn require(&self, who: &Identity, id: &str, need: Need) -> HubResult<(Store, Access)> {
+        let store = self.store(id)?;
+        let Some(access) = self.access(who, id)? else {
+            return Err(HubError::not_found(format!("no store {id}")));
+        };
+        match need {
+            Need::Member(tier) if access.tier < tier => {
+                Err(HubError::forbidden(format!("this needs the {} tier in {id}, and {} has {}", tier.class().name(), who.principal, access.tier.class().name())))
+            }
+            Need::StoreAdmin if !access.store_admin => Err(HubError::forbidden(format!("{} is not an admin of {id}", who.principal))),
+            _ => Ok((store, access)),
+        }
+    }
+
+    /// A connection to the store's daemon as `principal` at `tier`,
+    /// starting the store if need be.
+    pub fn attach(&self, store: &Store, principal: &str, tier: Class) -> HubResult<Daemon> {
+        let db = self.supervisor.ensure(store).map_err(HubError::unavailable)?;
+        Ok(Daemon::attach(db, principal, tier))
+    }
+
+    /// A connection as the hub itself, at `tier`.
+    pub fn attach_hub(&self, store: &Store, tier: Class) -> HubResult<Daemon> {
+        self.attach(store, HUB_PRINCIPAL, tier)
+    }
+
+    /// One audit line for a change: who did what to what, and how it went.
+    pub fn audit(&self, actor: &str, store: &str, action: &str, target: &str, outcome: &str) {
+        let line = json!({ "at": now(), "audit": true, "actor": actor, "store": store, "action": action, "target": target, "outcome": outcome });
+        let mut audit = self.audit.lock().expect("the audit lock");
+        match audit.as_mut() {
+            Some(f) => {
+                let _ = writeln!(f, "{line}");
+            }
+            None => println!("{line}"),
+        }
+    }
+
+    /// Stops idle stores and forgets idle sessions; run now and then.
+    pub fn sweep(&self) {
+        self.sessions.evict(self.config.session_idle);
+        self.supervisor.stop_idle();
+    }
+
+    /// How often [`sweep`](Hub::sweep) runs.
+    pub fn sweep_every(&self) -> Duration {
+        (self.config.idle_stop / 4).clamp(Duration::from_millis(200), Duration::from_secs(30))
+    }
+
+    pub fn shutdown(&self) {
+        self.sessions.clear();
+        self.supervisor.shutdown();
+    }
+}
+
+/// Sends `request` and gives its reply, or its error as an API error.
+pub fn call(daemon: &mut Daemon, request: Request) -> HubResult<Reply> {
+    let response = daemon.call_finished(request).map_err(|e| HubError::unavailable(format!("the store's daemon did not answer: {e}")))?;
+    response.into_result().map_err(HubError::from)
+}
+
+/// Runs `f` on a blocking thread: everything that talks to a daemon, or to
+/// the registry, blocks.
+pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> HubResult<T> + Send + 'static) -> HubResult<T> {
+    tokio::task::spawn_blocking(f).await.map_err(|e| HubError::internal(format!("a request's task failed: {e}")))?
+}
+
+/// The caller of a REST route.
+pub struct Caller(pub Identity);
+
+/// A 401, with where to find out how to authenticate.
+pub fn unauthorized(hub: &Hub, why: &str) -> Response {
+    let mut r = HubError::new(StatusCode::UNAUTHORIZED, "unauthorized", why).into_response();
+    let metadata = format!("Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\"", hub.config.public_url);
+    if let Ok(v) = HeaderValue::from_str(&metadata) {
+        r.headers_mut().insert(header::WWW_AUTHENTICATE, v);
+    }
+    r
+}
+
+pub fn identify(hub: &Hub, headers: &HeaderMap) -> Result<Identity, Response> {
+    let h = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    auth::identify(&hub.config.auth, h("authorization"), h(auth::DEV_PRINCIPAL_HEADER), h(auth::DEV_ROLES_HEADER), now() as i64)
+        .map_err(|why| unauthorized(hub, &why))
+}
+
+impl FromRequestParts<Arc<Hub>> for Caller {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, hub: &Arc<Hub>) -> Result<Caller, Response> {
+        identify(hub, &parts.headers).map(Caller)
+    }
+}
+
+async fn protected_resource(State(hub): State<Arc<Hub>>) -> Json<serde_json::Value> {
+    let servers: Vec<&str> = hub.config.authorization_server.as_deref().into_iter().collect();
+    Json(json!({
+        "resource": format!("{}/mcp", hub.config.public_url),
+        "authorization_servers": servers,
+        "bearer_methods_supported": ["header"],
+        "resource_name": "Taggart",
+    }))
+}
+
+/// The hub's routes.
+pub fn router(hub: Arc<Hub>) -> Router {
+    Router::new()
+        .route("/healthz", get(|| async { "ok" }))
+        .route("/.well-known/oauth-protected-resource", get(protected_resource))
+        .route("/.well-known/oauth-protected-resource/mcp", get(protected_resource))
+        .route("/mcp", post(mcp::post_unbound).get(mcp::get).delete(mcp::delete))
+        .route("/mcp/s/{store}", post(mcp::post_bound).get(mcp::get).delete(mcp::delete))
+        .route("/v1/me", get(admin::me))
+        .route("/v1/stores", get(admin::list_stores).post(admin::create_store))
+        .route("/v1/stores/{id}", get(admin::store_detail))
+        .route("/v1/stores/{id}/members", get(admin::list_members))
+        .route("/v1/stores/{id}/members/{principal}", get(admin::get_member).put(admin::put_member).delete(admin::delete_member))
+        .route("/v1/stores/{id}/owners", get(admin::list_owners).put(admin::put_owner).delete(admin::delete_owner))
+        .route("/v1/stores/{id}/dialects", get(admin::list_dialects).post(admin::install_dialect))
+        .route("/v1/stores/{id}/dialects/validate", post(admin::validate_dialect))
+        .route("/v1/stores/{id}/review", get(review::list))
+        .route("/v1/stores/{id}/review/{claim}", get(review::detail))
+        .route("/v1/stores/{id}/review/{claim}/approve", post(review::approve))
+        .route("/v1/stores/{id}/review/{claim}/reject", post(review::reject))
+        .with_state(hub)
+}
