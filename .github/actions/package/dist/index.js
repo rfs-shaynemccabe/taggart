@@ -26424,7 +26424,13 @@ async function verifyDir(dir) {
 }
 
 // src/contents.ts
-var BINARIES = ["taggart", "taggartd", "taggart-mcp", "taggart-ls", "taggart-hub"];
+var BINARIES = [
+  "taggart",
+  "taggartd",
+  "taggart-mcp",
+  "taggart-ls",
+  "taggart-hub"
+];
 var TARGET_DIRS = ["laws", "registry", "sources", "embed-model"];
 var BOOT_CACHES = ["law-cache", "source-cache"];
 var NOT_SHIPPED = /* @__PURE__ */ new Set(["corpus", "tests", "examples", "node_modules", "target"]);
