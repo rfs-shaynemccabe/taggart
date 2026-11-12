@@ -1,7 +1,7 @@
 import type { Platform } from './platform.js'
 
 /** The binaries under `target/release`. */
-export const BINARIES = ['taggart', 'taggartd', 'taggart-mcp', 'taggart-ls'] as const
+export const BINARIES = ['taggart', 'taggartd', 'taggart-mcp', 'taggart-ls', 'taggart-hub'] as const
 
 /** What `cargo xtask build-laws` leaves under `target/` that the daemon reads. */
 export const TARGET_DIRS = ['laws', 'registry', 'sources', 'embed-model'] as const
