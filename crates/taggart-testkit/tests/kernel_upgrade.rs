@@ -18,7 +18,7 @@ const STRICT: &str = "law/strict MUST IS Law
   HAS hook: admit
   HAS stratum: 2
   HAS matches: `writes by agent:bob`
-  HAS implementation: `@taggart/test-laws@0.1.0#law/test-reject@sha256:{{test-laws}}`
+  HAS implementation: `@rfsmart/taggart-test-laws@0.1.0#law/test-reject@sha256:{{test-laws}}`
   HAS conformance: `sha256:{{suite}}`
 ";
 

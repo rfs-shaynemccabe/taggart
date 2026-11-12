@@ -21,6 +21,6 @@
 
 ; Resolution turns a range into the exact pin to write: the highest version
 ; in range that every dependent still accepts.
-:resolve @taggart/test-laws#law/test-base >=1.0.0, <2
-:resolve @taggart/test-laws#law/test-base >=1.0.0
+:resolve @rfsmart/taggart-test-laws#law/test-base >=1.0.0, <2
+:resolve @rfsmart/taggart-test-laws#law/test-base >=1.0.0
 :replay

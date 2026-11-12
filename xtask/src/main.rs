@@ -26,13 +26,19 @@
 //! - `vscode`: build `taggart-ls` in release, bundle it into the extension,
 //!   and package the extension as a `.vsix` (this needs `npm`).
 //! - `bless`: rewrite the golden parse trees from the pest parsers.
+//! - `litestream`: fetch the Litestream release `packaging/litestream.version`
+//!   pins for this platform into `target/litestream/<version>/`, checked
+//!   against the release's checksums (this needs `curl` and `tar`), for
+//!   `taggart-hub` in dev and its tests.
 //! - `test [--sqlite]`: all of the above checks, then the testkit's `attest`
 //!   test, which runs every root law's conformance suite and records the
 //!   passes in `target/law-cache`, then `cargo test` for the workspace, whose
 //!   boots take those passes. Both runs set `TAGGART_PREBUILT`, so a test
 //!   that boots a daemon takes the laws and sources built above rather than
 //!   building them again. With `--sqlite`, the testkit's tests instead of the
-//!   workspace's, with every harness on the SQLite backend.
+//!   workspace's, with every harness on the SQLite backend. The workspace
+//!   run fetches Litestream first and sets `LITESTREAM` for `taggart-hub`'s
+//!   tests.
 
 mod pest_tokens;
 mod textmate;
@@ -57,12 +63,14 @@ fn main() -> Result<()> {
         Some("gen-textmate") => textmate::generate(&syntaxes(), flag("--check")),
         Some("vscode") => vscode(),
         Some("bless") => bless(),
+        Some("litestream") => litestream().map(|p| println!("{}", p.display())),
         Some("test") => {
             build_laws()?;
             gen_tree_sitter(true)?;
             textmate::generate(&syntaxes(), true)?;
             grammar_snapshots(false)?;
             let mut packages: Vec<&str> = Vec::new();
+            let litestream = if flag("--sqlite") { None } else { Some(litestream()?) };
             if flag("--sqlite") {
                 packages.extend(["-p", "taggart-testkit", "--features", "taggart-testkit/sqlite"]);
             } else {
@@ -75,6 +83,9 @@ fn main() -> Result<()> {
                 let mut cmd = Command::new(env!("CARGO"));
                 cmd.arg("test").args(&packages).args(args);
                 cmd.env(taggart_lawbuild::PREBUILT_ENV, "1").current_dir(root());
+                if let Some(l) = &litestream {
+                    cmd.env("LITESTREAM", l);
+                }
                 cmd
             };
             // One build for both runs, so the passes are recorded by the build
@@ -87,7 +98,7 @@ fn main() -> Result<()> {
             run(&mut test(&["--", "--skip", ATTEST]))
         }
         _ => bail!(
-            "usage: cargo xtask <build-laws | gen-tree-sitter [--no-test] | gen-textmate [--check] | vscode | bless | test [--sqlite]>"
+            "usage: cargo xtask <build-laws | gen-tree-sitter [--no-test] | gen-textmate [--check] | vscode | bless | litestream | test [--sqlite]>"
         ),
     }
 }
@@ -149,6 +160,46 @@ fn vscode() -> Result<()> {
     run(Command::new("npx").args(["--no-install", "vsce", "package", "--skip-license", "--out", "taggart.vsix"]).current_dir(&ext))?;
     println!("packaged {}", ext.join("taggart.vsix").display());
     Ok(())
+}
+
+/// The Litestream binary `packaging/litestream.version` pins, fetched for
+/// this platform into `target/litestream/<version>/` if it is not there.
+fn litestream() -> Result<PathBuf> {
+    let version = fs::read_to_string(root().join("packaging/litestream.version"))?.trim().to_string();
+    let dir = root().join("target/litestream").join(&version);
+    let bin = dir.join("litestream");
+    if bin.is_file() {
+        return Ok(bin);
+    }
+    let os = match std::env::consts::OS {
+        "macos" => "darwin",
+        "linux" => "linux",
+        other => bail!("Litestream has no release for {other}"),
+    };
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "x86_64",
+        other => bail!("Litestream has no release for {other}"),
+    };
+    let base = format!("https://github.com/benbjohnson/litestream/releases/download/v{version}");
+    let file = format!("litestream-{version}-{os}-{arch}.tar.gz");
+    fs::create_dir_all(&dir)?;
+    let archive = dir.join(&file);
+    let sums = dir.join("checksums.txt");
+    run(Command::new("curl").args(["-fsSL", "-o"]).arg(&archive).arg(format!("{base}/{file}")))?;
+    run(Command::new("curl").args(["-fsSL", "-o"]).arg(&sums).arg(format!("{base}/checksums.txt")))?;
+    let want = fs::read_to_string(&sums)?
+        .lines()
+        .find_map(|l| l.split_once("  ").filter(|(_, name)| name.trim() == file).map(|(sum, _)| sum.to_string()))
+        .with_context(|| format!("{file} is not in the release's checksums"))?;
+    let got = taggart_model::sha256_hex(&fs::read(&archive)?);
+    if got != want {
+        bail!("{file} has sha256 {got}, and the release says {want}");
+    }
+    run(Command::new("tar").arg("xzf").arg(&archive).arg("-C").arg(&dir).arg("litestream"))?;
+    fs::remove_file(&archive)?;
+    println!("fetched Litestream {version} into {}", dir.display());
+    Ok(bin)
 }
 
 pub fn root() -> PathBuf {

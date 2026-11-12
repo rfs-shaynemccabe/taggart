@@ -13,4 +13,4 @@ pub mod server;
 pub mod tools;
 
 pub use daemon::Daemon;
-pub use server::Server;
+pub use server::{Extension, Notify, Server, Session};

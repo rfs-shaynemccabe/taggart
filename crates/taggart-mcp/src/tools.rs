@@ -231,6 +231,12 @@ pub fn all() -> Vec<Tool> {
             params: || vec![("queue", string("A review queue"), true), ("page", page(), false)],
         },
         Tool {
+            name: "suggested",
+            class: Read,
+            description: "The `#suggested` claims waiting on an owner, most confident first, each with why it was demoted. Those an owner dismissed are left out. Give `scope` for only those about a node or a part of it. Reads the head.",
+            params: || vec![("scope", node("A scope, such as `path:web/`; every suggestion when left out"), false), ("page", page(), false)],
+        },
+        Tool {
             name: "closure",
             class: Read,
             description: "What law/closure flagged in the root kernel at bootstrap: terms declared but never read, and terms read but never declared.",
@@ -272,7 +278,7 @@ pub fn all() -> Vec<Tool> {
             description: "The version of a law package a range resolves to in the registry, skipping versions that would break what depends on it. Resolves only; nothing is installed.",
             params: || {
                 vec![
-                    ("package", string("A package, such as @taggart/kernel-laws"), true),
+                    ("package", string("A package, such as @rfsmart/taggart-kernel-laws"), true),
                     ("export", string("An export, such as law/belief"), true),
                     ("range", string("A semver range, such as ^1"), true),
                 ]
@@ -516,10 +522,15 @@ pub fn request(name: &str, arguments: Value, tier: Class) -> Result<Request, Ref
     decode_request(&line).map(|(_, r)| r).map_err(|(_, e)| Refusal::Error(e))
 }
 
+/// A successful tool result whose structured content is `out`.
+pub fn structured(out: Value) -> Value {
+    json!({ "content": [{ "type": "text", "text": out.to_string() }], "structuredContent": out, "isError": false })
+}
+
 /// A tool result for a response. `note` is said first, if any.
 pub fn result(response: Response, note: Option<&str>) -> Value {
     match payload(response, note) {
-        Ok(out) => json!({ "content": [{ "type": "text", "text": out.to_string() }], "structuredContent": out, "isError": false }),
+        Ok(out) => structured(out),
         Err(e) => error(e),
     }
 }

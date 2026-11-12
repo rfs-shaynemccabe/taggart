@@ -962,7 +962,7 @@ mod tests {
             hook: "admit".into(),
             part: None,
             stratum: 0,
-            pin: Ok(Pin { package: "@taggart/x".into(), version: "0.1.0".into(), export: "x".into(), fingerprint: "ab".repeat(32) }),
+            pin: Ok(Pin { package: "@rfsmart/taggart-x".into(), version: "0.1.0".into(), export: "x".into(), fingerprint: "ab".repeat(32) }),
             reads: vec![],
             matches: vec![Matcher::All],
             fuel: 1_000,

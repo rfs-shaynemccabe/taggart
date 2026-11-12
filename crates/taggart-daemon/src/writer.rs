@@ -5,7 +5,9 @@
 //! order is the order the writer took its commands in. It commits after
 //! every command that is not a read, before it answers, and each commit
 //! is published to the readers as it is made. Between commands it runs
-//! the operations a slice at a time, committing after each.
+//! the operations a slice at a time, committing after each. While it waits
+//! for a command it holds no write lock, so another process, such as
+//! Litestream replicating the store, may write the file.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -53,11 +55,18 @@ pub(crate) fn run(service: &mut Service, inbox: Replier<Cmd, Answer>, connection
     let mut conns: HashMap<u64, ConnState> = HashMap::new();
     let mut activity = Activity::Waiting;
     loop {
+        let waits = !matches!(activity, Activity::Busy);
+        if waits {
+            service.release();
+        }
         let next = match activity {
             Activity::Busy => inbox.try_recv(),
             Activity::Waiting => inbox.recv_timeout(WAIT),
             Activity::Idle => inbox.recv().map(Some),
         };
+        if waits {
+            service.resume();
+        }
         let r = match next {
             Ok(Some(r)) => r,
             Ok(None) => {

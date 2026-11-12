@@ -139,7 +139,7 @@ const GATE: &str = "law/gate MUST IS Law
   HAS hook: admit
   HAS stratum: 3
   HAS matches: `writes using IMPLEMENTS`
-  HAS implementation: `@taggart/test-laws@0.1.0#law/test-gate@sha256:{{test-laws}}`
+  HAS implementation: `@rfsmart/taggart-test-laws@0.1.0#law/test-gate@sha256:{{test-laws}}`
 ";
 
 #[test]

@@ -17,8 +17,9 @@ function builtCheckout(skip: string[] = []) {
         'target/release/taggartd': 'daemon',
         'target/release/taggart-mcp': 'mcp',
         'target/release/taggart-ls': 'ls',
+        'target/release/taggart-hub': 'hub',
         'target/laws/kernel-laws.sha256': 'abc',
-        'target/registry/@taggart/kernel-laws.json': '{}',
+        'target/registry/@rfsmart/taggart-kernel-laws.json': '{}',
         'target/sources/built.json': '[]',
         'target/embed-model/model': 'weights',
         'target/source-build/stale': 'not shipped',
@@ -81,7 +82,8 @@ describe('bundle', () => {
         for (const path of [
             'target/release/taggartd',
             'target/laws/kernel-laws.sha256',
-            'target/registry/@taggart/kernel-laws.json',
+            'target/release/taggart-hub',
+            'target/registry/@rfsmart/taggart-kernel-laws.json',
             'target/sources/built.json',
             'target/embed-model/model',
             'crates/taggart-kernel/kernel@1.tg',
@@ -198,6 +200,7 @@ describe('bundle', () => {
             'taggartd',
             'taggart-mcp',
             'taggart-ls',
+            'taggart-hub',
         ])
     })
 

@@ -677,14 +677,14 @@ mod tests {
         assert!(one(":ref main doc:a").is_err());
         assert_eq!(one(":root proof law/exists"), Ok(Command::Root(Some("law/exists".into()))));
         assert_eq!(
-            one(":resolve @taggart/test-laws#law/test-base >=1.0.0, <2"),
+            one(":resolve @rfsmart/taggart-test-laws#law/test-base >=1.0.0, <2"),
             Ok(Command::Resolve {
-                package: "@taggart/test-laws".into(),
+                package: "@rfsmart/taggart-test-laws".into(),
                 export: "law/test-base".into(),
                 range: ">=1.0.0, <2".into()
             })
         );
-        assert_eq!(one(":resolve @taggart/test-laws >=1"), Err("usage: :resolve PKG#EXPORT RANGE".into()));
+        assert_eq!(one(":resolve @rfsmart/taggart-test-laws >=1"), Err("usage: :resolve PKG#EXPORT RANGE".into()));
         assert_eq!(
             one(":attach producer:echo ab12 => {subject} LIKELY REQUIRES {object}"),
             Ok(Command::Attach {

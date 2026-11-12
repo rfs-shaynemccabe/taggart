@@ -1,4 +1,4 @@
-//! `@taggart/generative-laws`: the laws of `kernel/generative`
+//! `@rfsmart/taggart-generative-laws`: the laws of `kernel/generative`
 //! (`kernel-generative.tg`, beside this crate).
 //!
 //! - `grammar/signature` parses a recipe signature into claims about it.

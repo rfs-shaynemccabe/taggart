@@ -339,6 +339,15 @@ pub enum Request {
         #[serde(default)]
         page: Page,
     },
+    /// The live `#suggested` claims no owner has dismissed, at the head,
+    /// most confident first; with `scope`, only those about it or a part
+    /// of it.
+    Suggested {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<String>,
+        #[serde(default)]
+        page: Page,
+    },
     Closure {
         #[serde(default)]
         page: Page,
@@ -439,7 +448,7 @@ impl Request {
             Install { .. } | Genesis { .. } | Tick { .. } | SetRef { .. } | Retain | Replay | Reindex => Class::Operator,
             Emit { .. } | AttachEcho { .. } | Detach { .. } => Class::Test,
             Find { .. } | Get { .. } | About { .. } | Why { .. } | Query { .. } | Lookup { .. } | Rules { .. } | Laws
-            | Warnings { .. } | Held { .. } | Blocked | ReviewQueue { .. } | Closure { .. } | Taint { .. } | Degraded | Calls { .. }
+            | Warnings { .. } | Held { .. } | Blocked | ReviewQueue { .. } | Suggested { .. } | Closure { .. } | Taint { .. } | Degraded | Calls { .. }
             | Sources | Root { .. } | ResolvePin { .. } | Log { .. } | Deliveries { .. } | Freshness { .. } | Stale { .. }
             | Head | Search { .. } | Check { .. } | Operations { .. } | Operation { .. } => Class::Read,
             Pause { .. } | Resume { .. } | Cancel { .. } => Class::Write,
@@ -480,7 +489,7 @@ impl Request {
         use Request::*;
         match self {
             Find { page, .. } | About { page, .. } | Query { page, .. } | Rules { page } | Warnings { page } | Held { page }
-            | ReviewQueue { page, .. } | Closure { page } | Taint { page, .. } | Calls { page } | Log { page, .. }
+            | ReviewQueue { page, .. } | Suggested { page, .. } | Closure { page } | Taint { page, .. } | Calls { page } | Log { page, .. }
             | Deliveries { page, .. } | Stale { page } | Operations { page } => Some(page),
             _ => None,
         }
@@ -554,6 +563,8 @@ pub fn examples() -> Vec<Request> {
         Request::Held { page: Page::default() },
         Request::Blocked,
         Request::ReviewQueue { queue: "q".into(), page: Page::default() },
+        Request::Suggested { scope: Some("path:web/".into()), page: Page::default() },
+        Request::Suggested { scope: None, page: Page::default() },
         Request::Closure { page: Page::default() },
         Request::Taint { source: "extractor:x@sha256:abab".into(), page: Page::default() },
         Request::Degraded,

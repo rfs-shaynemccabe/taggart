@@ -305,7 +305,7 @@ law/claim-key MUST IS law
   HAS hook: key
   HAS stratum: 2
   HAS verdicts: pass, demote, reject
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/claim-key@sha256:abc123`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/claim-key@sha256:abc123`
   HAS input-cap: 2k tokens
   HAS level: 1 -> 2
   HAS partition-merge-similarity: 0.95

@@ -1,0 +1,42 @@
+[package]
+name = "taggart-hub"
+description = "Hosts many Taggart stores: a taggartd per store under Litestream, MCP over streamable HTTP with store selection, and the admin and review APIs."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "taggart-hub"
+path = "src/main.rs"
+
+[features]
+default = []
+# DynamoDB for the registry and S3 for dialect archives; release images
+# build with it, dev and tests without.
+aws = ["dep:aws-config", "dep:aws-sdk-dynamodb", "dep:aws-sdk-s3"]
+
+[dependencies]
+taggart-daemon = { workspace = true }
+taggart-mcp = { path = "../taggart-mcp" }
+taggart-model = { workspace = true }
+taggart-syntax = { workspace = true }
+taggart-wire = { workspace = true }
+axum = "0.8"
+base64 = "0.22"
+hmac = "0.12"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
+tokio-stream = "0.1"
+aws-config = { version = "1", optional = true, features = ["behavior-version-latest"] }
+aws-sdk-dynamodb = { version = "1", optional = true }
+aws-sdk-s3 = { version = "1", optional = true }
+
+[dev-dependencies]
+http-body-util = "0.1"
+taggart-lawbuild = { workspace = true }
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }

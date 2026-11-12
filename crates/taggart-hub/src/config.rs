@@ -1,0 +1,254 @@
+//! The hub's configuration, from flags and the environment; a flag wins.
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+pub const USAGE: &str = "usage: taggart-hub [--dev] [--listen ADDR] [--data DIR] [--registry URL] [--replica URL] [--archive URL]
+                   [--litestream PATH] [--taggartd PATH|self] [--root DIR] [--law-registry URL] [--prebuilt] [--embed]
+       taggart-hub taggartd TAGGARTD_FLAGS...
+  --dev           local mode: data, registry, replica and archive under ./target/hub, and the
+                  X-Taggart-Dev-Principal header instead of a token
+  --listen        where to serve HTTP (TAGGART_HUB_LISTEN; default 0.0.0.0:3000, 127.0.0.1:3000 with --dev)
+  --data          where the stores' files live (TAGGART_HUB_DATA; default /data)
+  --registry      file:PATH or dynamodb (TAGGART_HUB_REGISTRY; default file:DATA/registry.json)
+  --replica       file://DIR or s3://BUCKET/PREFIX, where Litestream replicates each store (TAGGART_HUB_REPLICA)
+  --archive       DIR or s3://BUCKET/PREFIX, where installed dialects are kept (TAGGART_HUB_ARCHIVE)
+  --litestream    the litestream binary (LITESTREAM; default litestream on PATH)
+  --taggartd      the taggartd binary, or `self` for this binary's taggartd command
+                  (TAGGARTD; default taggartd beside this binary if there is one, else self)
+  --root          what taggartd's file:// specifiers are relative to (TAGGART_HUB_ROOT; default .)
+  --law-registry  taggartd's law registry (TAGGART_HUB_LAW_REGISTRY)
+  --prebuilt      taggartd takes laws an earlier build left under target/ (TAGGART_HUB_PREBUILT)
+  --embed         taggartd embeds with bge-small
+Also: JWT_SECRET, JWT_ISSUER, JWT_AUDIENCE, AUTHORIZATION_SERVER, TAGGART_HUB_PUBLIC_URL,
+TAGGART_HUB_IDLE_STOP (seconds), TAGGART_HUB_MAX_RUNNING, TAGGART_DEFAULT_KERNELS (comma-separated
+files), TAGGART_HUB_KERNELS_DIR, TAGGART_HUB_AUDIT (file), TAGGART_HUB_ADMINS (comma-separated principals).";
+
+/// The principal the hub writes as, and every store's genesis owner.
+pub const HUB_PRINCIPAL: &str = "app:taggart-hub";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Taggartd {
+    Path(PathBuf),
+    /// A `taggart-hub` binary's `taggartd` command.
+    Hub(PathBuf),
+}
+
+fn this_hub() -> Result<Taggartd, String> {
+    std::env::current_exe().map(Taggartd::Hub).map_err(|e| format!("finding taggart-hub: {e}"))
+}
+
+#[derive(Clone, Debug)]
+pub enum Auth {
+    /// The `X-Taggart-Dev-Principal` header names the caller.
+    Dev,
+    /// A platform JWT, HS256 with this secret.
+    Jwt { secret: String, issuer: Option<String>, audience: Option<String> },
+}
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub dev: bool,
+    pub listen: SocketAddr,
+    pub data: PathBuf,
+    pub registry: String,
+    pub replica: String,
+    pub archive: String,
+    pub auth: Auth,
+    /// The URL clients reach the hub at, for discovery.
+    pub public_url: String,
+    pub authorization_server: Option<String>,
+    pub litestream: PathBuf,
+    pub taggartd: Taggartd,
+    pub root: PathBuf,
+    pub law_registry: Option<String>,
+    pub prebuilt: bool,
+    pub embed: bool,
+    /// How long a store with no use runs before it is stopped.
+    pub idle_stop: Duration,
+    /// How many stores run at once.
+    pub max_running: usize,
+    /// How long an MCP session lives with no request.
+    pub session_idle: Duration,
+    /// Where `kernels` in a store's creation are looked up by name.
+    pub kernels_dir: Option<PathBuf>,
+    /// The kernel files every new store gets.
+    pub default_kernels: Vec<PathBuf>,
+    /// Where audit lines go; stdout when `None`.
+    pub audit: Option<PathBuf>,
+    /// Principals that are platform administrators besides those whose
+    /// token's roles say so.
+    pub admins: Vec<String>,
+    /// How long to wait for a store's daemon to answer after starting it.
+    pub start_timeout: Duration,
+}
+
+fn env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+fn list(v: Option<String>) -> Vec<String> {
+    v.map(|s| s.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()).unwrap_or_default()
+}
+
+fn secs(name: &str, default: u64) -> Result<Duration, String> {
+    match env(name) {
+        None => Ok(Duration::from_secs(default)),
+        Some(v) => v.parse().map(Duration::from_secs).map_err(|_| format!("{name} is a number of seconds, not {v}")),
+    }
+}
+
+fn absolute(p: PathBuf) -> PathBuf {
+    if p.is_absolute() {
+        p
+    } else {
+        std::env::current_dir().unwrap_or_default().join(p)
+    }
+}
+
+/// `file://` with an absolute path.
+fn file_url(dir: &Path) -> String {
+    format!("file://{}", dir.display())
+}
+
+impl Config {
+    /// The configuration `args` (without the program name) and the
+    /// environment give. An empty error means help was asked for.
+    pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Config, String> {
+        let mut flags: Vec<(String, Option<String>)> = Vec::new();
+        let mut it = args.into_iter();
+        while let Some(arg) = it.next() {
+            match arg.as_str() {
+                "--dev" | "--prebuilt" | "--embed" => flags.push((arg, None)),
+                "--listen" | "--data" | "--registry" | "--replica" | "--archive" | "--litestream" | "--taggartd" | "--root" | "--law-registry" => {
+                    let v = it.next().ok_or_else(|| format!("{arg} needs a value"))?;
+                    flags.push((arg, Some(v)));
+                }
+                "-h" | "--help" => return Err(String::new()),
+                other => return Err(format!("unexpected argument {other}")),
+            }
+        }
+        let flag = |name: &str| flags.iter().rev().find(|(n, _)| n == name).and_then(|(_, v)| v.clone());
+        let has = |name: &str| flags.iter().any(|(n, _)| n == name);
+        let dev = has("--dev");
+
+        let data = absolute(PathBuf::from(flag("--data").or_else(|| env("TAGGART_HUB_DATA")).unwrap_or_else(|| {
+            if dev { "target/hub" } else { "/data" }.into()
+        })));
+        let hub_dir = data.clone();
+        let listen = flag("--listen")
+            .or_else(|| env("TAGGART_HUB_LISTEN"))
+            .unwrap_or_else(|| if dev { "127.0.0.1:3000" } else { "0.0.0.0:3000" }.into());
+        let listen: SocketAddr = listen.parse().map_err(|e| format!("--listen {listen}: {e}"))?;
+        let registry = flag("--registry")
+            .or_else(|| env("TAGGART_HUB_REGISTRY"))
+            .unwrap_or_else(|| format!("file:{}", hub_dir.join("registry.json").display()));
+        let replica = flag("--replica").or_else(|| env("TAGGART_HUB_REPLICA"));
+        let replica = match replica {
+            Some(r) => r,
+            None if dev => file_url(&hub_dir.join("replica")),
+            None => return Err("--replica (TAGGART_HUB_REPLICA) is required: file://DIR or s3://BUCKET/PREFIX".into()),
+        };
+        let archive = flag("--archive").or_else(|| env("TAGGART_HUB_ARCHIVE")).unwrap_or_else(|| hub_dir.join("archive").display().to_string());
+        let auth = match env("JWT_SECRET") {
+            _ if dev => Auth::Dev,
+            Some(secret) => Auth::Jwt { secret, issuer: env("JWT_ISSUER"), audience: env("JWT_AUDIENCE") },
+            None => return Err("JWT_SECRET is required, unless --dev".into()),
+        };
+        let taggartd = match flag("--taggartd").or_else(|| env("TAGGARTD")) {
+            Some(s) if s == "self" => this_hub()?,
+            Some(p) => Taggartd::Path(absolute(PathBuf::from(p))),
+            None => match std::env::current_exe().ok().map(|e| e.with_file_name("taggartd")).filter(|p| p.is_file()) {
+                Some(p) => Taggartd::Path(p),
+                None => this_hub()?,
+            },
+        };
+        let public_url = env("TAGGART_HUB_PUBLIC_URL").unwrap_or_else(|| format!("http://{listen}"));
+        let max_running = match env("TAGGART_HUB_MAX_RUNNING") {
+            Some(v) => v.parse().ok().filter(|n| *n > 0).ok_or_else(|| format!("TAGGART_HUB_MAX_RUNNING is a positive number, not {v}"))?,
+            None => 16,
+        };
+        Ok(Config {
+            dev,
+            listen,
+            data,
+            registry,
+            replica: replica.trim_end_matches('/').to_string(),
+            archive,
+            auth,
+            public_url: public_url.trim_end_matches('/').to_string(),
+            authorization_server: env("AUTHORIZATION_SERVER"),
+            litestream: PathBuf::from(flag("--litestream").or_else(|| env("LITESTREAM")).unwrap_or_else(|| "litestream".into())),
+            taggartd,
+            root: absolute(PathBuf::from(flag("--root").or_else(|| env("TAGGART_HUB_ROOT")).unwrap_or_else(|| ".".into()))),
+            law_registry: flag("--law-registry").or_else(|| env("TAGGART_HUB_LAW_REGISTRY")),
+            prebuilt: has("--prebuilt") || env("TAGGART_HUB_PREBUILT").is_some(),
+            embed: has("--embed"),
+            idle_stop: secs("TAGGART_HUB_IDLE_STOP", 30 * 60)?,
+            max_running,
+            session_idle: Duration::from_secs(30 * 60),
+            kernels_dir: env("TAGGART_HUB_KERNELS_DIR").map(|d| absolute(PathBuf::from(d))),
+            default_kernels: list(env("TAGGART_DEFAULT_KERNELS")).into_iter().map(|p| absolute(PathBuf::from(p))).collect(),
+            audit: env("TAGGART_HUB_AUDIT").map(PathBuf::from),
+            admins: list(env("TAGGART_HUB_ADMINS")),
+            start_timeout: secs("TAGGART_HUB_START_TIMEOUT", 120)?,
+        })
+    }
+
+    /// A local configuration under `dir`, for tests: dev auth, `file://`
+    /// replica, nothing from the environment; stores run by the
+    /// `taggart-hub` binary `hub`.
+    pub fn local(dir: &Path, hub: &Path) -> Config {
+        Config {
+            dev: true,
+            listen: "127.0.0.1:0".parse().expect("an address"),
+            data: dir.join("data"),
+            registry: format!("file:{}", dir.join("registry.json").display()),
+            replica: file_url(&dir.join("replica")),
+            archive: dir.join("archive").display().to_string(),
+            auth: Auth::Dev,
+            public_url: "http://localhost:3000".into(),
+            authorization_server: None,
+            litestream: PathBuf::from("litestream"),
+            taggartd: Taggartd::Hub(hub.to_path_buf()),
+            root: absolute(PathBuf::from(".")),
+            law_registry: None,
+            prebuilt: false,
+            embed: false,
+            idle_stop: Duration::from_secs(30 * 60),
+            max_running: 16,
+            session_idle: Duration::from_secs(30 * 60),
+            kernels_dir: None,
+            default_kernels: Vec::new(),
+            audit: Some(dir.join("audit.log")),
+            admins: Vec::new(),
+            start_timeout: Duration::from_secs(300),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dev_mode_needs_nothing_else() {
+        let c = Config::parse(["--dev".to_string()]).unwrap();
+        assert!(matches!(c.auth, Auth::Dev));
+        assert!(c.replica.starts_with("file:///"), "{}", c.replica);
+        assert!(c.registry.starts_with("file:/"), "{}", c.registry);
+        assert!(c.data.ends_with("target/hub"));
+        assert_eq!(c.listen.port(), 3000);
+    }
+
+    #[test]
+    fn flags_are_checked() {
+        assert_eq!(Config::parse(["--help".to_string()]).unwrap_err(), "");
+        assert!(Config::parse(["--bogus".to_string()]).unwrap_err().contains("--bogus"));
+        assert!(Config::parse(["--dev".to_string(), "--listen".to_string()]).unwrap_err().contains("needs a value"));
+        let c = Config::parse(["--dev", "--taggartd", "self", "--replica", "s3://b/p/"].map(String::from)).unwrap();
+        assert_eq!(c.taggartd, Taggartd::Hub(std::env::current_exe().unwrap()));
+        assert_eq!(c.replica, "s3://b/p");
+    }
+}

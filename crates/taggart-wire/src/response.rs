@@ -87,6 +87,8 @@ pub enum Reply {
     Lines(Paged<String>),
     Laws(Vec<LawStatus>),
     Held(Paged<Held>),
+    /// What `suggested` lists.
+    Suggestions(Paged<Suggestion>),
     Blocked(Vec<BlockedProposal>),
     Calls(Paged<Call>),
     Sources(Vec<SourceStatus>),
@@ -442,6 +444,16 @@ pub struct Held {
     pub why: Vec<String>,
 }
 
+/// A `#suggested` claim waiting on an owner, with why it was demoted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Suggestion {
+    #[serde(flatten)]
+    pub resolved: Resolved,
+    /// The reasons the demoting verdicts gave.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub demoted: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlockedProposal {
     pub proposal: u64,
@@ -665,6 +677,17 @@ pub fn examples() -> Vec<Response> {
             next_cursor: Some("v2.e30".into()),
             complete: false,
         }),
+        Reply::Suggestions(Paged::all(vec![Suggestion {
+            resolved: Resolved {
+                id: id.clone(),
+                claim: claim.clone(),
+                belief: Belief { live: true, confidence: 1000, negated: false, sources: vec!["agent:bob".into()] },
+                projection: Projection { visible: true, tags: vec!["suggested".into()] },
+                freshness: None,
+                stamps: BTreeMap::new(),
+            },
+            demoted: vec!["agent:bob does not own mod:a".into()],
+        }])),
         Reply::Claim(None),
         Reply::Why(Why {
             id: id.clone(),

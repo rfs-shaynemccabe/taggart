@@ -537,6 +537,17 @@ impl Service {
         self.engine.sync();
     }
 
+    /// Lets go of the store's write lock while the writer waits for work;
+    /// see [`Sqlite::release`]. Only after a commit.
+    pub(crate) fn release(&self) {
+        Sqlite::release(self.engine.stores());
+    }
+
+    /// Takes the write lock again before the writer works.
+    pub(crate) fn resume(&self) {
+        Sqlite::resume(self.engine.stores());
+    }
+
     /// Calls `hook` after each commit; see [`Sqlite::on_commit`].
     pub(crate) fn on_commit(&self, hook: taggart_sqlite::CommitHook) {
         Sqlite::on_commit(self.engine.stores(), hook);
@@ -926,6 +937,14 @@ impl Service {
             Request::ReviewQueue { queue, page } => {
                 let held = self.engine.review_queue(&queue).into_iter().map(convert::held).collect();
                 Reply::Held(paging::listing("review_queue", self.head(), &page, held, |_, h| h.proposal.to_string())?)
+            }
+            Request::Suggested { scope, page } => {
+                let found = self.engine.suggested(scope.as_deref());
+                let listed = paging::listing("suggested", self.head(), &page, found, |_, r| r.id.0.clone())?;
+                let items = (listed.items.iter())
+                    .map(|r| wire::Suggestion { resolved: convert::resolved(r), demoted: self.engine.suggestion_reasons(&r.id) })
+                    .collect();
+                Reply::Suggestions(Paged { items, total: listed.total, next_cursor: listed.next_cursor, complete: listed.complete })
             }
             Request::Closure { page } => {
                 Reply::Lines(paging::listing("closure", self.head(), &page, self.engine.closure_findings().to_vec(), |i, _| i.to_string())?)

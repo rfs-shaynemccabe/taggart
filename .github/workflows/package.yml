@@ -7,6 +7,12 @@ name: Package
 # artifact and attached to a release, whose notes list the pull requests
 # merged since the release before it.
 #
+# The same build context, built to the Dockerfile's `hub` stage with the
+# pinned Litestream added, is the hosted service's image, taggart-hub, pushed
+# to the ECR repository `taggart` (made if missing) with the same tags. It
+# pushes as the platform's actions role, from the repo secrets ACCOUNT_NUMBER
+# and ACTIONS_ROLE_NAME, and is skipped while they are unset.
+#
 # A merge to main is a prerelease, v<yyyy.mm.dd.run>; a pushed v<version> tag
 # is a full release, whose notes run from the last full release.
 #
@@ -17,7 +23,8 @@ name: Package
 #
 # npm installs come from CodeArtifact, which needs the repo secrets
 # CODEARTIFACT_ACCOUNT_NUMBER, CODEARTIFACT_ROLE_NAME and AWS_REGION
-# (AI-Platform/github-secrets.md).
+# (AI-Platform/github-secrets.md); the ECR push needs ACCOUNT_NUMBER and
+# ACTIONS_ROLE_NAME too, and the repo in that role's OIDC trust policy.
 
 on:
   push:
@@ -162,7 +169,9 @@ jobs:
         run: cargo xtask build-laws
 
       - name: Build the binaries
-        run: cargo build --release --locked -p taggart-cli --features taggart-cli/embed -p taggart-mcp -p taggart-ls
+        run: >-
+          cargo build --release --locked -p taggart-cli --features taggart-cli/embed -p taggart-mcp -p taggart-ls
+          -p taggart-hub --features taggart-hub/aws
 
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
@@ -199,6 +208,10 @@ jobs:
       packages: write
       # The changelog asks which pull request brought each commit.
       pull-requests: read
+      id-token: write
+    env:
+      ECR_ACCOUNT: ${{ secrets.ACCOUNT_NUMBER }}
+      ECR_REPOSITORY: taggart
     steps:
       - uses: actions/checkout@v4
 
@@ -212,6 +225,9 @@ jobs:
         uses: ./.github/actions/package
         with:
           mode: context
+
+      - name: Add Litestream for the hub image
+        run: packaging/fetch-litestream.sh context
 
       - uses: docker/setup-buildx-action@v3
 
@@ -233,16 +249,66 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
           labels: |
             org.opencontainers.image.title=taggart
-            org.opencontainers.image.description=Taggart: taggart, taggartd, taggart-mcp, taggart-ls, and the built laws and extractors, at /opt/taggart
+            org.opencontainers.image.description=Taggart: taggart, taggartd, taggart-mcp, taggart-ls, taggart-hub, and the built laws and extractors, at /opt/taggart
 
       - id: push
         uses: docker/build-push-action@v6
         with:
           context: context
+          target: package
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+      - if: env.ECR_ACCOUNT != ''
+        name: Configure AWS credentials for ECR
+        uses: rfs-internal/rfs-ai-platform-actions/aws-credentials-to-profile@master
+        with:
+          role-arn: arn:aws:iam::${{ secrets.ACCOUNT_NUMBER }}:role/${{ secrets.ACTIONS_ROLE_NAME }}
+          region: ${{ secrets.AWS_REGION }}
+          profile-name: ecr-push
+
+      - if: env.ECR_ACCOUNT != ''
+        id: ecr
+        env:
+          AWS_PROFILE: ecr-push
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - if: env.ECR_ACCOUNT != ''
+        name: Make the ECR repository if it is missing
+        env:
+          AWS_PROFILE: ecr-push
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+        run: >-
+          aws ecr describe-repositories --repository-names "$ECR_REPOSITORY" >/dev/null ||
+          aws ecr create-repository --repository-name "$ECR_REPOSITORY" --image-tag-mutability MUTABLE
+
+      - if: env.ECR_ACCOUNT != ''
+        id: hub-meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}
+          tags: |
+            type=edge,branch=main
+            type=sha,format=long
+            type=raw,value=${{ needs.version.outputs.version }},enable=${{ needs.version.outputs.release == 'prerelease' }}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+          labels: |
+            org.opencontainers.image.title=taggart-hub
+            org.opencontainers.image.description=taggart-hub: Taggart stores served over HTTP and MCP, replicated with Litestream
+
+      - if: env.ECR_ACCOUNT != ''
+        uses: docker/build-push-action@v6
+        with:
+          context: context
+          target: hub
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: false
+          tags: ${{ steps.hub-meta.outputs.tags }}
+          labels: ${{ steps.hub-meta.outputs.labels }}
 
       # Makes the release's tag on the commit when there is none. A tag made
       # with the workflow's token starts no workflow, so this doesn't run twice.

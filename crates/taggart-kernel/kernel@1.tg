@@ -190,6 +190,12 @@ PART-OF MUST IS Relation
   HAS property: transitive, acyclic
 HAS-PART MUST IS Relation
   INVERSE PART-OF
+DISMISSES MUST IS Relation
+  HAS gloss: "Principal X, owning a scope a #suggested claim is about, declines it: the claim leaves review and is not promoted"
+  DOMAIN Principal
+  RANGE Claim
+  ADMITS MUST
+  HAS scope: timeless
 ACCEPTS MUST IS Relation
   HAS gloss: "Principal X, accountable for node Y, approved revision @rev of it; restores the lineage an agent's or pair's edit broke"
   DOMAIN Principal
@@ -564,7 +570,7 @@ scope MUST IS ContextKey
 kernel-root MUST IS ContextKey
   HAS role: provenance
 #suggested MUST IS Tag
-  HAS gloss: "Demoted, or held below the evidence bar; not a belief until promoted"
+  HAS gloss: "Demoted, or held below the evidence bar; not a belief until promoted, which a live untagged assertion of the claim does (an owner writing it)"
 #contested MUST IS Tag
   HAS role: projection-only
 
@@ -686,7 +692,7 @@ grammar/claim MUST IS Law
   HAS part: claim
   HAS stability: upgradable
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#grammar/claim@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#grammar/claim@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:grammar-claim}}`
 grammar/rule MUST IS Law
@@ -695,7 +701,7 @@ grammar/rule MUST IS Law
   HAS part: rule-text
   HAS stability: upgradable
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#grammar/rule@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#grammar/rule@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:grammar-rule}}`
 
@@ -707,7 +713,7 @@ law/claim-key MUST IS Law
   HAS stability: frozen
   HAS reads: relation
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/claim-key@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/claim-key@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:law-claim-key}}`
 
@@ -746,6 +752,11 @@ grammar/host MUST IS Law
   HAS stability: core
   HAS reads: `terms: reads, fuel, abi`
   HAS gloss: "Laws run as WebAssembly components on wasmtime, on every hook. A law sees its hook's input and the queries its HAS reads allow, with no clock, network, filesystem, or randomness, under a fuel limit. A trap, fuel exhaustion, or an undeclared query rejects that write only"
+law/dismissal MUST IS Law
+  HAS stability: core
+  HAS reads: `terms: DISMISSES, OWNS, #suggested`
+  HAS hook: admit
+  HAS gloss: "X MUST DISMISSES $C is written by X, or by whoever acts for X, about a live #suggested claim C, and X owns a scope containing C's subject; anything else is rejected with why"
 grammar/proposal MUST IS Law
   HAS stability: core
   HAS reads: `terms: implementation, conformance, matches`
@@ -762,7 +773,7 @@ law/install MUST IS Law
   HAS reads: owners
   HAS reads: `terms: Dialect, store, OWNS, overrides, scope, fuel, instances(Stability), instances(HookKind)`
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/install@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/install@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:law-install}}`
 law/expects MUST IS Law
@@ -773,7 +784,7 @@ law/expects MUST IS Law
   HAS verdicts: pass, demote, reject
   HAS stability: upgradable
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/expects@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/expects@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:law-expects}}`
 law/closure MUST IS Law
@@ -783,7 +794,7 @@ law/closure MUST IS Law
   HAS verdicts: pass, reject
   HAS stability: upgradable
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/closure@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/closure@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:law-closure}}`
 law/grant-kind MUST IS Law
@@ -794,7 +805,7 @@ law/grant-kind MUST IS Law
   HAS stability: upgradable
   HAS reads: relation, owners
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/grant-kind@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/grant-kind@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:law-grant-kind}}`
 law/grant-admissibility MUST IS Law
@@ -805,7 +816,7 @@ law/grant-admissibility MUST IS Law
   HAS stability: upgradable
   HAS reads: source
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/grant-admissibility@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/grant-admissibility@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:law-grant-admissibility}}`
 law/rule-authority MUST IS Law
@@ -815,7 +826,7 @@ law/rule-authority MUST IS Law
   HAS stability: upgradable
   HAS reads: owner
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/rule-authority@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/rule-authority@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:law-rule-authority}}`
 law/type-check-declare MUST IS Law
@@ -825,7 +836,7 @@ law/type-check-declare MUST IS Law
   HAS stability: upgradable
   HAS reads: relation
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/type-check-declare@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/type-check-declare@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:law-type-check-declare}}`
 law/chain MUST IS Law
@@ -836,7 +847,7 @@ law/chain MUST IS Law
   HAS stability: upgradable
   HAS reads: rules, relation, depth-limit
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/chain@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/chain@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:law-chain}}`
 
@@ -847,7 +858,7 @@ law/rank MUST IS Law
   HAS part: rank
   HAS stability: upgradable
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/rank@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/rank@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:law-rank}}`
 law/confidence MUST IS Law
@@ -855,7 +866,7 @@ law/confidence MUST IS Law
   HAS part: confidence
   HAS stability: upgradable
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/confidence@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/confidence@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:law-confidence}}`
 
@@ -866,7 +877,7 @@ law/confront MUST IS Law
   HAS stability: upgradable
   HAS reads: owners, ancestors
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/confront@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/confront@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:law-confront}}`
   HAS cell: `* observed x normative -> SATISFIES, VIOLATES as observed`
@@ -882,7 +893,7 @@ law/independence MUST IS Law
   HAS reads: assertions
   HAS reads: `policy: partition-merge-similarity`
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/independence@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/independence@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:law-independence}}`
   HAS cell: `* empirical x empirical -> CORROBORATES, CONTRADICTS as empirical`
@@ -896,7 +907,7 @@ law/genesis MUST IS Law
   HAS stability: upgradable
   HAS reads: owner
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/genesis@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/genesis@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:law-genesis}}`
 law/admits MUST IS Law
@@ -907,7 +918,7 @@ law/admits MUST IS Law
   HAS stability: upgradable
   HAS reads: grants
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/admits@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/admits@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:law-admits}}`
 law/type-check MUST IS Law
@@ -918,7 +929,7 @@ law/type-check MUST IS Law
   HAS stability: upgradable
   HAS reads: relation, types, extends
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/type-check@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/type-check@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:law-type-check}}`
 law/exists MUST IS Law
@@ -928,7 +939,7 @@ law/exists MUST IS Law
   HAS stability: upgradable
   HAS reads: existence
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/exists@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/exists@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:law-exists}}`
 law/acyclic MUST IS Law
@@ -938,18 +949,18 @@ law/acyclic MUST IS Law
   HAS stability: upgradable
   HAS reads: relation, ancestors
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/acyclic@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/acyclic@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:law-acyclic}}`
 law/normative-write MUST IS Law
-  HAS reads: `terms: OWNS, PART-OF, inherits_down, along`
+  HAS reads: `terms: OWNS, PART-OF, inherits_down, along, DISMISSES`
   HAS hook: admit
   HAS stratum: 3
   HAS verdicts: pass, demote, reject, split
   HAS stability: upgradable
   HAS reads: owners, ancestors, source
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/normative-write@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/normative-write@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:law-normative-write}}`
 law/delegation MUST IS Law
@@ -960,7 +971,7 @@ law/delegation MUST IS Law
   HAS stability: upgradable
   HAS reads: source, lineage, owners, ancestors, types
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/delegation@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/delegation@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:law-delegation}}`
 law/lineage MUST IS Law
@@ -971,7 +982,7 @@ law/lineage MUST IS Law
   HAS stability: upgradable
   HAS reads: lineage
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/lineage@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/lineage@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:law-lineage}}`
 law/continuity-norms MUST IS Law
@@ -983,7 +994,7 @@ law/continuity-norms MUST IS Law
   HAS stability: upgradable
   HAS reads: owners, assertions, ancestors, source
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/continuity-norms@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/continuity-norms@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:law-continuity-norms}}`
 law/review MUST IS Law
@@ -996,7 +1007,7 @@ law/review MUST IS Law
   HAS reads: source, assertions, review-load
   HAS reads: `policy: review-budget, review-band, evidence-partitions, partition-merge-similarity`
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/review@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/review@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:law-review}}`
 
@@ -1008,7 +1019,7 @@ law/valid-time MUST IS Law
   HAS stability: frozen
   HAS reads: relation
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/valid-time@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/valid-time@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:law-valid-time}}`
 law/existence MUST IS Law
@@ -1019,7 +1030,7 @@ law/existence MUST IS Law
   HAS stability: frozen
   HAS reads: existence, source, owners, ancestors, pinned
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/existence@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/existence@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:law-existence}}`
 
@@ -1032,7 +1043,7 @@ law/replay MUST IS Law
   HAS stability: frozen
   HAS reads: source
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/replay@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/replay@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:law-replay}}`
 
@@ -1045,7 +1056,7 @@ law/belief MUST IS Law
   HAS reads: `policy: rank, confidence-floor`
   HAS reads: descends
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/belief@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/belief@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:law-belief}}`
 law/projection MUST IS Law
@@ -1056,7 +1067,7 @@ law/projection MUST IS Law
   HAS reads: `policy: rank, confidence-floor, review-band`
   HAS reads: descends
   HAS matches: all
-  HAS implementation: `@taggart/kernel-laws@1.0.0#law/projection@sha256:{{kernel-laws}}`
+  HAS implementation: `@rfsmart/taggart-kernel-laws@1.0.0#law/projection@sha256:{{kernel-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:law-projection}}`
 

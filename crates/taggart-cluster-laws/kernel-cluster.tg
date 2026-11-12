@@ -108,6 +108,6 @@ law/cluster-writes MUST IS Law
   HAS reads: types
   HAS reads: extends
   HAS reads: lineage
-  HAS implementation: `@taggart/cluster-laws@1.0.0#law/cluster-writes@sha256:{{cluster-laws}}`
+  HAS implementation: `@rfsmart/taggart-cluster-laws@1.0.0#law/cluster-writes@sha256:{{cluster-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:cluster-writes}}`

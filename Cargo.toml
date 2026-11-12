@@ -29,6 +29,7 @@ members = [
     "crates/taggart-confluence-producer",
     "crates/taggart-ls",
     "crates/taggart-mcp",
+    "crates/taggart-hub",
     "xtask",
 ]
 # Law packages build only for wasm32-unknown-unknown, and the test sources
@@ -57,6 +58,7 @@ default-members = [
     "crates/taggart-confluence-producer",
     "crates/taggart-ls",
     "crates/taggart-mcp",
+    "crates/taggart-hub",
     "xtask",
 ]
 

@@ -1,6 +1,6 @@
 [package]
 name = "taggart-cluster-laws"
-description = "@taggart/cluster-laws: the laws of the kernel/cluster plug-in kernel, as one wasm component."
+description = "@rfsmart/taggart-cluster-laws: the laws of the kernel/cluster plug-in kernel, as one wasm component."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
