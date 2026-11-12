@@ -241,8 +241,12 @@ pub fn acyclic(a: AdmitInput) -> Verdict {
 
 /// The scopes a norm is about: the owned or accepted node for `OWNS` and
 /// `ACCEPTS`, both ends for a negative norm (it constrains both, D6), and the
-/// subject otherwise.
+/// subject otherwise. A dismissal is about none: the core's `law/dismissal`
+/// judges it.
 pub(crate) fn norm_scopes(w: &WriteView) -> Vec<String> {
+    if w.key.relation == "DISMISSES" {
+        return Vec::new();
+    }
     let object = object_node(w);
     if matches!(w.key.relation.as_str(), "OWNS" | "ACCEPTS") {
         return object.into_iter().collect();

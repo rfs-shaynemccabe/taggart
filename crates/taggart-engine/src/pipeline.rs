@@ -178,6 +178,9 @@ impl<B: Backend> Engine<B> {
         if let Some(why) = self.root_check(&write, &key.key.relation) {
             return self.rejected(proposal, "law/root", why);
         }
+        if let Some(why) = self.dismissal_check(&write, &key) {
+            return self.rejected(proposal, "law/dismissal", why);
+        }
         if let Some(law) = self.blocking_law(&write, &key.id) {
             return self.block(proposal, write, Some(key.id), law);
         }
@@ -500,6 +503,9 @@ impl<B: Backend> Engine<B> {
         };
         if let Some(why) = self.root_check(&write, &key.key.relation) {
             return refused("law/root", why);
+        }
+        if let Some(why) = self.dismissal_check(&write, &key) {
+            return refused("law/dismissal", why);
         }
         if let Some(law) = self.blocking_law(&write, &key.id) {
             return Check { outcome: SubmitOutcome::Blocked { proposal, law }, judged: Vec::new() };
@@ -1067,7 +1073,7 @@ mod tests {
             part: None,
             stratum: 0,
             pin: Ok(Pin {
-                package: "@taggart/test-laws".into(),
+                package: "@rfsmart/taggart-test-laws".into(),
                 version: "0.1.0".into(),
                 export: export.into(),
                 fingerprint: tests.fingerprint.clone(),

@@ -140,12 +140,12 @@ extractor:cluster on app:shop@r1:
 > :fresh Summary[mod:app:shop/src/billing/tax.ts]
 Summary[mod:app:shop/src/billing/tax.ts] is fresh (derive by recipe/file-summary) at basis {{hash}}
    inputs: mod:app:shop/src/billing/tax.ts@{{hash}}
-   refreshed@g{{hash}} by producer:inference at basis {{hash}} (seq 10379)
+   refreshed@g{{hash}} by producer:inference at basis {{hash}} (seq 10401)
    no refresh is offered
 > :fresh Domain[cluster:app:shop/src/billing/invoice.ts]
 Domain[cluster:app:shop/src/billing/invoice.ts] is fresh (integrate by recipe/domain) at basis {{hash}}
    inputs: Summary[mod:app:shop/src/billing/payments.ts]@g{{hash}}, Summary[mod:app:shop/src/billing/tax.ts]@g{{hash}}, Summary[mod:app:shop/src/billing/invoice.ts]@g{{hash}}
-   refreshed@g{{hash}} by producer:inference at basis {{hash}} (seq 10407)
+   refreshed@g{{hash}} by producer:inference at basis {{hash}} (seq 10429)
    no refresh is offered
    verification is due: nobody has reconstructed its inputs from it
 > :? ?m LIKELY USES ?p

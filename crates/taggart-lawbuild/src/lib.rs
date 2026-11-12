@@ -71,12 +71,13 @@ pub fn kernel_text(label: &str) -> Result<String> {
     fs::read_to_string(&path).with_context(|| path.display().to_string())
 }
 
-/// Fixture versions of `@taggart/test-laws`, each built with
+/// Fixture versions of `@rfsmart/taggart-test-laws`, each built with
 /// `TAGGART_TEST_LAWS_VERSION` set, for the law dependency tests.
 pub const TEST_LAW_VERSIONS: [&str; 3] = ["1.0.0", "1.1.0", "2.0.0"];
 
-/// The npm scope every workspace package publishes under.
-pub const SCOPE: &str = "@taggart";
+/// The npm scope every workspace package publishes under, as
+/// `@rfsmart/taggart-<package>`.
+pub const SCOPE: &str = "@rfsmart";
 
 /// Where the built laws, sources and caches are found.
 pub const HOME_ENV: &str = "TAGGART_HOME";
@@ -358,7 +359,7 @@ fn package_dir(b: &BuiltLaws) -> Result<PathBuf> {
 }
 
 /// Publishes built law packages into [`registry_dir`], at most once per
-/// process: `@taggart/<package>` at each built version.
+/// process: `@rfsmart/taggart-<package>` at each built version.
 pub fn publish_laws(built: &[BuiltLaws]) -> Result<PathBuf> {
     static PUBLISHED: OnceLock<Mutex<bool>> = OnceLock::new();
     let mut done = PUBLISHED.get_or_init(|| Mutex::new(false)).lock().unwrap();
@@ -377,8 +378,8 @@ pub fn publish_laws(built: &[BuiltLaws]) -> Result<PathBuf> {
             .map(|b| Ok((b.version().to_string(), package_dir(b)?)))
             .collect::<Result<_>>()?;
         let versions: Vec<(&str, &Path)> = dirs.iter().map(|(v, d)| (v.as_str(), d.as_path())).collect();
-        taggart_runner::registry::publish_all(&registry, &format!("{SCOPE}/{package}"), &versions)
-            .with_context(|| format!("publishing {SCOPE}/{package}"))?;
+        taggart_runner::registry::publish_all(&registry, &format!("{SCOPE}/taggart-{package}"), &versions)
+            .with_context(|| format!("publishing {SCOPE}/taggart-{package}"))?;
         for (_, dir) in dirs {
             let _ = fs::remove_dir_all(dir);
         }

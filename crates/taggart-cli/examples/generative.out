@@ -35,7 +35,7 @@ writing as agent:bob
 > :fresh Summary[mod:tax]
 Summary[mod:tax] is fresh (derive by recipe/file-summary) at basis {{hash}}
    inputs: mod:tax@r1
-   refreshed@g{{hash}} by agent:bob at basis {{hash}} (seq 8993)
+   refreshed@g{{hash}} by agent:bob at basis {{hash}} (seq 9015)
    no refresh is offered
 > :get Summary[mod:tax] LIKELY IS FileSummary
 %1 Summary[mod:tax] LIKELY IS FileSummary [513fbb9a] 100% from rule/file-summaries

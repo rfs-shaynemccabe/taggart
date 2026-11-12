@@ -1,4 +1,4 @@
-//! `@taggart/cluster-laws`: the laws kernel/cluster ships.
+//! `@rfsmart/taggart-cluster-laws`: the laws kernel/cluster ships.
 //!
 //! `law/cluster-writes` narrows what the similarity vocabulary may say. The
 //! grants already keep it empirical; this law keeps `extractor:cluster`

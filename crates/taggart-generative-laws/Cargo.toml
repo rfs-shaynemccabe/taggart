@@ -1,6 +1,6 @@
 [package]
 name = "taggart-generative-laws"
-description = "@taggart/generative-laws: the laws of the kernel/generative plug-in kernel, as one wasm component."
+description = "@rfsmart/taggart-generative-laws: the laws of the kernel/generative plug-in kernel, as one wasm component."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

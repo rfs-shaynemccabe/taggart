@@ -32,9 +32,11 @@ impl Pin {
         })
     }
 
-    /// The package name without its scope: `kernel-laws`.
+    /// The package name without its scope, or the `taggart-` prefix the
+    /// workspace's packages carry under it: `kernel-laws`.
     pub fn short_name(&self) -> &str {
-        self.package.rsplit('/').next().unwrap_or(&self.package)
+        let name = self.package.rsplit('/').next().unwrap_or(&self.package);
+        name.strip_prefix("taggart-").unwrap_or(name)
     }
 }
 
@@ -134,12 +136,12 @@ mod tests {
     #[test]
     fn pins_parse() {
         let fp = "ab".repeat(32);
-        let p = Pin::parse(&format!("@taggart/kernel-laws@1.0.0#law/claim-key@sha256:{fp}")).unwrap();
-        assert_eq!(p.package, "@taggart/kernel-laws");
+        let p = Pin::parse(&format!("@rfsmart/taggart-kernel-laws@1.0.0#law/claim-key@sha256:{fp}")).unwrap();
+        assert_eq!(p.package, "@rfsmart/taggart-kernel-laws");
         assert_eq!(p.version, "1.0.0");
         assert_eq!(p.export, "law/claim-key");
         assert_eq!(p.short_name(), "kernel-laws");
-        assert!(Pin::parse("@taggart/kernel-laws@1.0.0#law/x@sha256:{{kernel-laws}}").is_err());
+        assert!(Pin::parse("@rfsmart/taggart-kernel-laws@1.0.0#law/x@sha256:{{kernel-laws}}").is_err());
         assert!(Pin::parse("law/x").is_err());
     }
 }

@@ -1,4 +1,4 @@
-//! `@taggart/kernel-laws`: the root laws of `kernel@1` for the first milestone.
+//! `@rfsmart/taggart-kernel-laws`: the root laws of `kernel@1` for the first milestone.
 //!
 //! One component; the host passes the law's `#export` name and this package
 //! dispatches on it. Every law is a pure function of its input and the store

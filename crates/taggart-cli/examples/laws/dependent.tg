@@ -5,7 +5,7 @@ law/dependent MUST IS Law
   HAS hook: admit
   HAS stratum: 3
   HAS matches: `writes using REQUIRES`
-  HAS implementation: `@taggart/test-laws@1.0.0#law/test-dependent@sha256:{{test-laws@1.0.0}}`
+  HAS implementation: `@rfsmart/taggart-test-laws@1.0.0#law/test-dependent@sha256:{{test-laws@1.0.0}}`
   HAS requires: `law/base passes sha256:{{suite:base-compat}}`
   HAS requires: `law/base since sha256:{{test-laws@1.0.0}}`
   HAS requires: `law/base version >=1.0.0, <3`

@@ -78,11 +78,11 @@ leaf law/base @ {{test-laws@1.1.0}} supersedes {{test-laws@1.0.0}}
   4 sha256:{{hash}}
   5 sha256:{{hash}}
 the proof verifies
-> :resolve @taggart/test-laws#law/test-base >=1.0.0, <2
+> :resolve @rfsmart/taggart-test-laws#law/test-base >=1.0.0, <2
 law/base accepts it, and so does every law that requires something of it
-@taggart/test-laws@1.1.0#law/test-base@sha256:{{test-laws@1.1.0}}
-> :resolve @taggart/test-laws#law/test-base >=1.0.0
+@rfsmart/taggart-test-laws@1.1.0#law/test-base@sha256:{{test-laws@1.1.0}}
+> :resolve @rfsmart/taggart-test-laws#law/test-base >=1.0.0
 law/base accepts it, and so does every law that requires something of it
-@taggart/test-laws@1.1.0#law/test-base@sha256:{{test-laws@1.1.0}}
+@rfsmart/taggart-test-laws@1.1.0#law/test-base@sha256:{{test-laws@1.1.0}}
 > :replay
 replay reproduces the store: every claim's series, supports and intervals match

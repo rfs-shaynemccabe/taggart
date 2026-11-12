@@ -10,7 +10,7 @@ fn law(label: &str, export: &str, extra: &str) -> String {
         "{label} MUST IS Law
   HAS hook: admit
   HAS stratum: 2
-  HAS implementation: `@taggart/test-laws@0.1.0#{export}@sha256:{{{{test-laws}}}}`
+  HAS implementation: `@rfsmart/taggart-test-laws@0.1.0#{export}@sha256:{{{{test-laws}}}}`
 {extra}"
     )
 }

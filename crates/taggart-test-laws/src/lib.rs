@@ -1,4 +1,4 @@
-//! `@taggart/test-laws`: laws that exercise the host and the engine's failure paths.
+//! `@rfsmart/taggart-test-laws`: laws that exercise the host and the engine's failure paths.
 
 use std::hint::black_box;
 use std::sync::atomic::{AtomicU64, Ordering};

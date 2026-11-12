@@ -1,9 +1,12 @@
 //! The SQLite backend (ARCHITECTURE section 10.1, D10).
 //!
 //! Every port works on one connection to one file in WAL mode, inside a
-//! transaction that is always open: [`Backend::sync`] commits it and opens
-//! the next, so what the engine wrote between two syncs becomes durable
-//! together or not at all. Facts, the projection, and the log's revisions
+//! transaction that is open whenever the engine works: [`Backend::sync`]
+//! commits it and opens the next, so what the engine wrote between two syncs
+//! becomes durable together or not at all. A writer with nothing to do
+//! [`Sqlite::release`]s the write lock the transaction holds, so another
+//! process may write the file (Litestream records its position and
+//! checkpoints so), and [`Sqlite::resume`]s before it works again. Facts, the projection, and the log's revisions
 //! read through an access-epoch cache ([`cache`]); the rest of the log,
 //! blobs, the queue, and state read SQL directly. The vector index uses
 //! sqlite-vec, compiled in.
@@ -36,6 +39,9 @@ pub use state::SqliteState;
 
 const SCHEMA: &str = include_str!("../schema.sql");
 const SCHEMA_VERSION: i64 = 3;
+
+/// How long the writer waits for the write lock another process holds.
+const WRITER_BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// How a store is opened.
 #[derive(Clone, Debug)]
@@ -130,6 +136,19 @@ impl Sqlite {
         }
         ok(db.conn.execute_batch("BEGIN;"));
         ok(db.conn.query_row("SELECT coalesce(max(seq), 0) FROM log", [], |r| r.get(0)))
+    }
+
+    /// Commits the writer's transaction and opens none, so the write lock
+    /// is free until [`Sqlite::resume`]. Only between syncs: nothing may
+    /// be written until then.
+    pub fn release(stores: &Stores<Sqlite>) {
+        stores.log.db.commit();
+    }
+
+    /// Opens the writer's transaction again after [`Sqlite::release`],
+    /// waiting out another process's write.
+    pub fn resume(stores: &Stores<Sqlite>) {
+        stores.log.db.begin();
     }
 
     /// Ends a reader's transaction, so the writer may checkpoint past it.
@@ -241,6 +260,7 @@ impl Db {
         conn.pragma_update(None, "journal_mode", "WAL").map_err(fail)?;
         conn.pragma_update(None, "synchronous", "NORMAL").map_err(fail)?;
         conn.pragma_update(None, "foreign_keys", "ON").map_err(fail)?;
+        conn.busy_timeout(WRITER_BUSY_TIMEOUT).map_err(fail)?;
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).map_err(fail)?;
         match version {
             0 => {
@@ -285,6 +305,15 @@ impl Db {
 
     /// Commits the open transaction and opens the next.
     fn sync(&self) {
+        self.commit();
+        self.begin();
+    }
+
+    /// Commits the open transaction, if there is one.
+    fn commit(&self) {
+        if self.conn.is_autocommit() {
+            return;
+        }
         ok(self.conn.execute_batch("COMMIT;"));
         if let Some(hook) = self.hook.borrow_mut().as_mut() {
             let head: Seq = ok(self.conn.query_row("SELECT coalesce(max(seq), 0) FROM log", [], |r| r.get(0)));
@@ -293,11 +322,17 @@ impl Db {
             touched.dedup();
             hook(head, touched);
         }
-        ok(self.conn.execute_batch("BEGIN IMMEDIATE;"));
+    }
+
+    /// Opens a transaction holding the write lock, if none is open.
+    fn begin(&self) {
+        if self.conn.is_autocommit() {
+            ok(self.conn.execute_batch("BEGIN IMMEDIATE;"));
+        }
     }
 
     fn abandon(&self) {
-        if !self.abandoned.replace(true) {
+        if !self.abandoned.replace(true) && !self.conn.is_autocommit() {
             ok(self.conn.execute_batch("ROLLBACK;"));
         }
     }

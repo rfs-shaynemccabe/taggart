@@ -14,7 +14,7 @@ const GATE: &str = "law/gate MUST IS Law
   HAS hook: admit
   HAS stratum: 3
   HAS matches: `writes using IMPLEMENTS`
-  HAS implementation: `@taggart/test-laws@0.1.0#law/test-gate@sha256:{{test-laws}}`
+  HAS implementation: `@rfsmart/taggart-test-laws@0.1.0#law/test-gate@sha256:{{test-laws}}`
 ";
 
 // ------------------------------------------------------------ resolution
@@ -75,7 +75,7 @@ fn doctored(name: &str, edit: impl FnOnce(&Path, &mut Manifest)) -> LawResolver 
     manifest.entries.insert("default".into(), Entry::Law { component: "test-laws.wasm".into() });
     edit(&dir, &mut manifest);
     manifest.write(&dir).unwrap();
-    registry::publish(&root.join("registry"), "@taggart/test-laws", "0.1.0", &dir).unwrap();
+    registry::publish(&root.join("registry"), "@rfsmart/taggart-test-laws", "0.1.0", &dir).unwrap();
     LawResolver::new(Registry::dir(&root.join("registry")), root.join("cache"))
 }
 
@@ -251,7 +251,7 @@ fn base(version: &str, supersedes: Option<&str>) -> String {
   HAS hook: admit
   HAS stratum: 3
   HAS matches: `writes using IMPLEMENTS`
-  HAS implementation: `@taggart/test-laws@{version}#law/test-base@sha256:{{{{test-laws@{version}}}}}`
+  HAS implementation: `@rfsmart/taggart-test-laws@{version}#law/test-base@sha256:{{{{test-laws@{version}}}}}`
 {lineage}"
     )
 }
@@ -262,7 +262,7 @@ fn dependent(label: &str, requires: &[&str]) -> String {
   HAS hook: admit
   HAS stratum: 3
   HAS matches: `writes using REQUIRES`
-  HAS implementation: `@taggart/test-laws@1.0.0#law/test-dependent@sha256:{{{{test-laws@1.0.0}}}}`
+  HAS implementation: `@rfsmart/taggart-test-laws@1.0.0#law/test-dependent@sha256:{{{{test-laws@1.0.0}}}}`
 "
     );
     for r in requires {
@@ -352,7 +352,7 @@ fn an_upgrade_that_breaks_a_dependent_is_refused_and_the_old_pin_stays() {
     assert_eq!(h.engine.law_resolved("law/base"), Some(true));
 
     let chosen = r
-        .resolve_where("@taggart/test-laws", "law/test-base", ">=1.0.0", |pin| h.engine.check_upgrade("law/base", pin))
+        .resolve_where("@rfsmart/taggart-test-laws", "law/test-base", ">=1.0.0", |pin| h.engine.check_upgrade("law/base", pin))
         .unwrap();
     assert_eq!((chosen.version.as_str(), chosen.fingerprint), ("1.1.0", fp("1.1.0")), "2.0.0 is skipped");
 }
@@ -360,13 +360,13 @@ fn an_upgrade_that_breaks_a_dependent_is_refused_and_the_old_pin_stays() {
 #[test]
 fn resolve_picks_the_highest_version_in_the_range() {
     let r = law_resolver("deps-resolve");
-    let pin = r.resolve("@taggart/test-laws", "law/test-base", ">=1.0.0, <2").unwrap();
+    let pin = r.resolve("@rfsmart/taggart-test-laws", "law/test-base", ">=1.0.0, <2").unwrap();
     assert_eq!(pin.version, "1.1.0");
-    assert_eq!(pin.to_string(), format!("@taggart/test-laws@1.1.0#law/test-base@sha256:{}", fp("1.1.0")));
+    assert_eq!(pin.to_string(), format!("@rfsmart/taggart-test-laws@1.1.0#law/test-base@sha256:{}", fp("1.1.0")));
     assert!(r.cache.law(&pin.fingerprint).is_file(), "the pin it returns is vendored");
-    assert_eq!(r.resolve("@taggart/test-laws", "law/test-base", ">=1.0.0").unwrap().version, "2.0.0");
-    let none = r.resolve("@taggart/test-laws", "law/test-base", ">=3").unwrap_err();
-    assert!(none.to_string().contains("no version of @taggart/test-laws satisfies `>=3`"), "{none}");
+    assert_eq!(r.resolve("@rfsmart/taggart-test-laws", "law/test-base", ">=1.0.0").unwrap().version, "2.0.0");
+    let none = r.resolve("@rfsmart/taggart-test-laws", "law/test-base", ">=3").unwrap_err();
+    assert!(none.to_string().contains("no version of @rfsmart/taggart-test-laws satisfies `>=3`"), "{none}");
 }
 
 #[test]

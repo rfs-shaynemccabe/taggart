@@ -203,7 +203,7 @@ grammar/signature MUST IS Law
   HAS hook: parse
   HAS part: signature
   HAS stability: upgradable
-  HAS implementation: `@taggart/generative-laws@1.0.0#grammar/signature@sha256:{{generative-laws}}`
+  HAS implementation: `@rfsmart/taggart-generative-laws@1.0.0#grammar/signature@sha256:{{generative-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:signature}}`
 
@@ -218,7 +218,7 @@ law/recipe-contract MUST IS Law
   HAS reads: types
   HAS reads: extends
   HAS reads: attributes
-  HAS implementation: `@taggart/generative-laws@1.0.0#law/recipe-contract@sha256:{{generative-laws}}`
+  HAS implementation: `@rfsmart/taggart-generative-laws@1.0.0#law/recipe-contract@sha256:{{generative-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:recipe-contract}}`
 
@@ -227,7 +227,7 @@ law/freshness MUST IS Law
   HAS hook: resolve
   HAS part: freshness
   HAS stability: upgradable
-  HAS implementation: `@taggart/generative-laws@1.0.0#law/freshness@sha256:{{generative-laws}}`
+  HAS implementation: `@rfsmart/taggart-generative-laws@1.0.0#law/freshness@sha256:{{generative-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:freshness}}`
 
@@ -242,6 +242,6 @@ law/refresh MUST IS Law
   HAS reads: embedding-check
   HAS reads: refresh-load
   HAS reads: attributes
-  HAS implementation: `@taggart/generative-laws@1.0.0#law/refresh@sha256:{{generative-laws}}`
+  HAS implementation: `@rfsmart/taggart-generative-laws@1.0.0#law/refresh@sha256:{{generative-laws}}`
   HAS abi: `taggart:law@1.0.0`
   HAS conformance: `sha256:{{suite:refresh}}`

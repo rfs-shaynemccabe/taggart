@@ -34,7 +34,7 @@ fn wait_budget() -> Duration {
 }
 
 /// What a tool call reports progress through.
-type Notify<'a> = &'a mut dyn FnMut(&Value);
+pub type Notify<'a> = &'a mut dyn FnMut(&Value);
 
 /// What a server talks to: the store's daemon, or a stand-in in tests.
 pub trait Session {
@@ -43,6 +43,31 @@ pub trait Session {
     fn tier(&self) -> Class;
     /// The tier granted, once connected.
     fn granted(&self) -> Option<Class>;
+    /// Why the store's tools cannot be called yet, when the session has no
+    /// store to call: a session that chooses its store later says so here.
+    fn unbound(&self) -> Option<Error> {
+        None
+    }
+    /// What to do when the daemon does not answer.
+    fn unreachable_hint(&self) -> String {
+        "taggart-mcp starts taggartd when nobody is listening; its log is beside the store, as <store>.taggartd.log".into()
+    }
+}
+
+/// Tools a server offers beside the store's operations, such as choosing
+/// which store a session talks to. They are listed after `help` and `wait`
+/// and asked before the store's tools, and are given the session, to rebind
+/// or to read.
+pub trait Extension<S> {
+    /// Its tools' MCP definitions.
+    fn tools(&self, session: &S) -> Vec<Value>;
+    /// What a call of `name` answers, as the result's structured content, or
+    /// `None` if it is not one of its tools.
+    fn call(&mut self, session: &mut S, name: &str, arguments: &Value) -> Option<Result<Value, Refusal>>;
+    /// What it adds to the server's instructions.
+    fn instructions(&self) -> Option<String> {
+        None
+    }
 }
 
 impl Session for Daemon {
@@ -63,6 +88,7 @@ pub struct Server<S> {
     session: S,
     /// Whether the session has been told it was granted less than it asked.
     told_grant: bool,
+    extension: Option<Box<dyn Extension<S> + Send>>,
 }
 
 fn rpc_error(id: Value, code: i64, message: impl Into<String>, data: Option<Value>) -> Value {
@@ -108,7 +134,22 @@ fn resource_call(uri: &str) -> Option<(&'static str, Value)> {
 
 impl<S: Session> Server<S> {
     pub fn new(session: S) -> Server<S> {
-        Server { session, told_grant: false }
+        Server { session, told_grant: false, extension: None }
+    }
+
+    /// The server with `extension`'s tools beside the store's.
+    pub fn with_extension(mut self, extension: impl Extension<S> + Send + 'static) -> Server<S> {
+        self.extension = Some(Box::new(extension));
+        self
+    }
+
+    /// The session it talks through.
+    pub fn session(&self) -> &S {
+        &self.session
+    }
+
+    pub fn session_mut(&mut self) -> &mut S {
+        &mut self.session
     }
 
     /// Serves `input` until it ends, answering on `output`.
@@ -178,7 +219,7 @@ impl<S: Session> Server<S> {
         let result = match method {
             "initialize" => Ok(self.initialize(&params)),
             "ping" => Ok(json!({})),
-            "tools/list" => Ok(json!({ "tools": tools::listed(self.session.tier()).iter().map(|t| t.definition()).collect::<Vec<_>>() })),
+            "tools/list" => Ok(self.list_tools()),
             "tools/call" => self.call_tool(&params, notify),
             "resources/list" => Ok(resources()),
             "resources/templates/list" => Ok(templates()),
@@ -191,24 +232,38 @@ impl<S: Session> Server<S> {
         })
     }
 
+    fn list_tools(&self) -> Value {
+        let mut listed: Vec<Value> = tools::listed(self.session.tier()).iter().map(|t| t.definition()).collect();
+        if let Some(x) = &self.extension {
+            listed.splice(2..2, x.tools(&self.session));
+        }
+        json!({ "tools": listed })
+    }
+
     fn initialize(&self, params: &Value) -> Value {
         let asked = params.get("protocolVersion").and_then(Value::as_str);
         let version = asked.filter(|v| VERSIONS.contains(v)).unwrap_or(VERSIONS[0]);
+        let instructions = match self.extension.as_ref().and_then(|x| x.instructions()) {
+            Some(more) => format!("{INSTRUCTIONS}\n{more}"),
+            None => INSTRUCTIONS.to_string(),
+        };
         json!({
             "protocolVersion": version,
             "capabilities": { "tools": { "listChanged": false }, "resources": {} },
             "serverInfo": { "name": "taggart-mcp", "title": "Taggart", "version": env!("CARGO_PKG_VERSION") },
-            "instructions": INSTRUCTIONS,
+            "instructions": instructions,
         })
     }
 
     /// Sends a request, as a response or an error saying why it was not answered.
     fn send(&mut self, request: Request) -> (Response, Option<String>) {
+        if let Some(e) = self.session.unbound() {
+            return (Response::err(0, e), None);
+        }
         let response = self.session.call(request).unwrap_or_else(|e| {
             Response::err(
                 0,
-                Error::new(ErrorCode::Engine, format!("the store's daemon did not answer: {e}"))
-                    .hint("taggart-mcp starts taggartd when nobody is listening; its log is beside the store, as <store>.taggartd.log"),
+                Error::new(ErrorCode::Engine, format!("the store's daemon did not answer: {e}")).hint(self.session.unreachable_hint()),
             )
         });
         let note = match self.session.granted() {
@@ -227,6 +282,14 @@ impl<S: Session> Server<S> {
             return Ok(tools::guide());
         }
         let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
+        if let Some(x) = &mut self.extension {
+            match x.call(&mut self.session, name, &arguments) {
+                Some(Ok(out)) => return Ok(tools::structured(out)),
+                Some(Err(Refusal::Error(e))) => return Ok(tools::error(e)),
+                Some(Err(Refusal::Unknown(n))) => return Err((-32602, format!("unknown tool: {n}"), None)),
+                None => {}
+            }
+        }
         let token = params.pointer("/_meta/progressToken").cloned();
         if name == tools::wait().name {
             let Some(id) = arguments.get("id").and_then(Value::as_u64) else {
@@ -468,6 +531,68 @@ mod tests {
         let r = ask(&mut s, "resources/read", json!({ "uri": GUIDE_URI }));
         assert_eq!(r["result"]["contents"][0]["text"], tools::GUIDE);
         assert!(s.session.sent.is_empty(), "help needs no daemon");
+    }
+
+    /// A stub that has no store until the `bind` tool gives it one.
+    struct Unbound {
+        stub: Stub,
+        bound: bool,
+    }
+
+    impl Session for Unbound {
+        fn call(&mut self, request: Request) -> Result<Response, String> {
+            self.stub.call(request)
+        }
+
+        fn tier(&self) -> Class {
+            self.stub.tier
+        }
+
+        fn granted(&self) -> Option<Class> {
+            self.stub.granted
+        }
+
+        fn unbound(&self) -> Option<Error> {
+            (!self.bound).then(|| Error::bad_request("no store yet").hint("call `bind`"))
+        }
+    }
+
+    struct Binder;
+
+    impl Extension<Unbound> for Binder {
+        fn tools(&self, _: &Unbound) -> Vec<Value> {
+            vec![json!({ "name": "bind", "inputSchema": { "type": "object" } })]
+        }
+
+        fn call(&mut self, session: &mut Unbound, name: &str, _: &Value) -> Option<Result<Value, Refusal>> {
+            (name == "bind").then(|| {
+                session.bound = true;
+                Ok(json!({ "bound": true }))
+            })
+        }
+
+        fn instructions(&self) -> Option<String> {
+            Some("- Call `bind` first.".into())
+        }
+    }
+
+    #[test]
+    fn an_extension_adds_tools_and_rebinds_the_session() {
+        let stub = Stub { tier: Class::Read, granted: None, sent: Vec::new() };
+        let mut s = Server::new(Unbound { stub, bound: false }).with_extension(Binder);
+        let r = s.handle(json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} })).unwrap();
+        assert!(r["result"]["instructions"].as_str().unwrap().ends_with("- Call `bind` first."));
+        let r = s.handle(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {} })).unwrap();
+        let names: Vec<&str> = r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(names[..3], ["help", "wait", "bind"]);
+        let call = |s: &mut Server<Unbound>, name: &str| {
+            s.handle(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name } })).unwrap()
+        };
+        let r = call(&mut s, "head");
+        assert_eq!(r["result"]["structuredContent"]["error"]["hint"], "call `bind`");
+        assert!(s.session().stub.sent.is_empty(), "an unbound session sends nothing");
+        assert_eq!(call(&mut s, "bind")["result"]["structuredContent"]["bound"], true);
+        assert_eq!(call(&mut s, "head")["result"]["structuredContent"]["value"]["seq"], 7);
     }
 
     #[test]

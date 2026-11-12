@@ -82,7 +82,7 @@ fn gate(suite: &str) -> String {
   HAS hook: admit
   HAS stratum: 3
   HAS matches: `writes using IMPLEMENTS`
-  HAS implementation: `@taggart/test-laws@0.1.0#law/test-gate@sha256:{{{{test-laws}}}}`
+  HAS implementation: `@rfsmart/taggart-test-laws@0.1.0#law/test-gate@sha256:{{{{test-laws}}}}`
   HAS conformance: `sha256:{}`
 ",
         sha256_hex(suite.as_bytes())

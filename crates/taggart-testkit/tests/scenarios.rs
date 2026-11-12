@@ -146,7 +146,7 @@ const GATE: &str = "law/gate MUST IS Law
   HAS hook: admit
   HAS stratum: 3
   HAS matches: `writes using IMPLEMENTS`
-  HAS implementation: `@taggart/test-laws@0.1.0#law/test-gate@sha256:{{test-laws}}`
+  HAS implementation: `@rfsmart/taggart-test-laws@0.1.0#law/test-gate@sha256:{{test-laws}}`
 ";
 
 /// 6. A law whose artifact goes missing after its install blocks the writes
@@ -210,7 +210,7 @@ const SPIN: &str = "law/spin MUST IS Law
   HAS stratum: 3
   HAS fuel: 2000000
   HAS matches: `writes by agent:eve`
-  HAS implementation: `@taggart/test-laws@0.1.0#law/test-spin@sha256:{{test-laws}}`
+  HAS implementation: `@rfsmart/taggart-test-laws@0.1.0#law/test-spin@sha256:{{test-laws}}`
 ";
 
 /// 7. A law that never halts runs out of fuel and rejects the write it was

@@ -86,10 +86,14 @@ pub fn belief(r: ResolveInput) -> Belief {
 /// The view's filters apply first: a view that sees no live assertion hides
 /// the claim. `#contested` when a ranked assertion disputes the top one at a
 /// confidence inside the review band or above it. `#suggested` claims are
-/// hidden unless asked for; they are not beliefs until promoted.
+/// hidden unless asked for; they are not beliefs until promoted, which a seen
+/// assertion without the tag does.
 pub fn projection(r: ResolveInput) -> Projection {
     let seen: Vec<&AssertionView> = in_view(&r).into_iter().filter(|a| a.confidence > 0).collect();
     let mut tags: Vec<String> = seen.iter().flat_map(|a| a.tags.clone()).collect();
+    if seen.iter().any(|a| !a.tags.iter().any(|t| t == "suggested")) {
+        tags.retain(|t| t != "suggested");
+    }
     let filtered = r.view != ViewFilter::default();
     let ranked = ranked(&r);
     let band = query::policy("review-band").and_then(|b| band_low(&b)).unwrap_or(1);

@@ -71,10 +71,16 @@ const USAGE: &str = "usage: taggartd --store FILE [--owner PRINCIPAL] [--no-gene
 /// store's socket. Exits with [`taggart_wire::LOCKED_EXIT`] if another
 /// process holds the store.
 pub fn run() -> ExitCode {
+    run_with(std::env::args().skip(1))
+}
+
+/// [`run`] with `args` for its flags, for a binary that is `taggartd` as
+/// one of its commands.
+pub fn run_with(args: impl Iterator<Item = String>) -> ExitCode {
     let base = std::env::current_dir().unwrap_or_default();
     let mut options = Options::new(base.clone());
     let mut idle = server::default_idle();
-    let mut it = std::env::args().skip(1);
+    let mut it = args;
     while let Some(arg) = it.next() {
         match options.take_flag(&arg, &mut it, &base) {
             Ok(true) => continue,
