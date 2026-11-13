@@ -2,6 +2,8 @@
 //! Agent Studio's `types/taggart.ts` mirrors. Field names are camelCase on
 //! the wire; times are seconds since the Unix epoch.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use taggart_wire::{Class, NotVendored, Outcome, Why};
 
@@ -124,6 +126,10 @@ pub struct Member {
     /// The scopes an invitation's person will own once they claim it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub owns: Vec<String>,
+    /// A service's (`app:`) API key fingerprint: a token exchanged for that
+    /// key acts as this member over MCP.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<String>,
 }
 
 /// `PUT /v1/stores/{id}/members/{principal}`.
@@ -137,6 +143,10 @@ pub struct PutMember {
     /// that name them by oid can be read.
     #[serde(default)]
     pub email: Option<String>,
+    /// The API key fingerprint a service (`app:<name>`) is bound to;
+    /// required for one, refused for anyone else.
+    #[serde(default)]
+    pub api_key: Option<String>,
 }
 
 /// A scope's owner: the claim `principal MUST OWNS scope`.
@@ -195,6 +205,15 @@ pub struct Dialect {
     pub url: String,
 }
 
+/// An installed dialect with its text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DialectText {
+    #[serde(flatten)]
+    pub record: Dialect,
+    pub text: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewKind {
@@ -234,6 +253,10 @@ pub struct ReviewPage {
     /// The scopes the caller owns, which the items fall under.
     pub scopes: Vec<String>,
     pub next_cursor: Option<String>,
+    /// The proposers' emails, when they are members: a person's own, and
+    /// for `agent:<oid>` the email of the `person:<oid>` it acts for.
+    #[serde(default)]
+    pub emails: BTreeMap<String, String>,
 }
 
 /// `GET /v1/stores/{id}/review/{claimId}`.

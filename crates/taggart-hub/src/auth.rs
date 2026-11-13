@@ -4,7 +4,13 @@
 //! Tokens are checked as `rfsmart-oauth-consumer` checks them: HS256 only,
 //! pinned to the shared secret; `exp` required, `nbf` and `iat` not in the
 //! future, `iss` and `aud` when configured, each with 10 s of tolerance.
-//! Service tokens (`platform: "internal"`) name no user and are refused.
+//! An on-behalf token (`platform: "internal"`, minted by another service for
+//! its user) is taken only when it is addressed to this hub and from a
+//! service the hub trusts ([`OnBehalf`]); the caller is still the user, and
+//! [`Identity::via`] names the service. Only MCP takes them.
+//!
+//! A token exchanged for a Studio-issued API key carries the key's
+//! fingerprint as `apiKey`: a store can admit a service by that key.
 //!
 //! A person is `person:<oid>`, the Entra object id, which never changes;
 //! `userPrincipal`, an email that can, is kept only to claim invitations
@@ -22,6 +28,7 @@ use crate::config::Auth;
 pub const DEV_PRINCIPAL_HEADER: &str = "x-taggart-dev-principal";
 pub const DEV_ROLES_HEADER: &str = "x-taggart-dev-roles";
 pub const DEV_EMAIL_HEADER: &str = "x-taggart-dev-email";
+pub const DEV_API_KEY_HEADER: &str = "x-taggart-dev-api-key";
 
 /// The platform role that may do anything in any store.
 pub const PLATFORM_ADMIN: &str = "PlatformAdministrator";
@@ -35,32 +42,64 @@ pub struct Identity {
     pub roles: Vec<String>,
     /// The caller's email, lower-cased: a token's `userPrincipal`.
     pub email: Option<String>,
+    /// The fingerprint of the API key the token was exchanged for.
+    pub api_key: Option<String>,
+    /// The service that sent an on-behalf token for this user.
+    pub via: Option<String>,
 }
 
 impl Identity {
     pub fn platform_admin(&self) -> bool {
         self.roles.iter().any(|r| r == PLATFORM_ADMIN)
     }
+
+    /// Who is calling, finer than the principal: the same person with
+    /// another key, or through a service, is another caller.
+    pub fn caller(&self) -> String {
+        format!("{} key={} via={}", self.principal, self.api_key.as_deref().unwrap_or(""), self.via.as_deref().unwrap_or(""))
+    }
 }
 
-/// The caller, from the request's `Authorization` and dev headers.
-pub fn identify(auth: &Auth, authorization: Option<&str>, dev: DevHeaders<'_>, now: i64) -> Result<Identity, String> {
+/// Which on-behalf tokens the hub takes: those addressed to `audience`,
+/// from one of `from`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OnBehalf {
+    pub audience: String,
+    pub from: Vec<String>,
+}
+
+/// The caller, from the request's `Authorization` and dev headers;
+/// on-behalf tokens only as `on_behalf` allows, none when it is `None`.
+pub fn identify(auth: &Auth, authorization: Option<&str>, dev: DevHeaders<'_>, on_behalf: Option<&OnBehalf>, now: i64) -> Result<Identity, String> {
     match auth {
         Auth::Dev => {
             let p = dev.principal.ok_or("no X-Taggart-Dev-Principal header")?.trim();
             let principal = if p.contains(':') { p.to_string() } else { format!("person:{p}") };
             check_principal(&principal)?;
             let roles = dev.roles.map(|r| r.split(',').map(str::trim).filter(|r| !r.is_empty()).map(String::from).collect()).unwrap_or_default();
-            Ok(Identity { principal, roles, email: dev.email.map(normal_email) })
+            let api_key = dev.api_key.map(str::trim).filter(|k| !k.is_empty()).map(String::from);
+            Ok(Identity { principal, roles, email: dev.email.map(normal_email), api_key, via: None })
         }
         Auth::JwtSecretIn { .. } => Err("the hub has not read its JWT secret".into()),
         Auth::Jwt { secret, issuer, audience } => {
             let header = authorization.ok_or("no Authorization header")?;
             let token = header.strip_prefix("Bearer ").ok_or("the Authorization header is not a Bearer token")?.trim();
-            let claims = verify(token, secret, issuer.as_deref(), audience.as_deref(), now)?;
-            if claims.get("platform").and_then(Value::as_str) == Some("internal") {
-                return Err("service tokens name no user; the hub takes a user's token".into());
-            }
+            let claims = verify(token, secret, None, None, now)?;
+            let text = |k: &str| claims.get(k).and_then(Value::as_str).filter(|v| !v.is_empty());
+            let via = if text("platform") == Some("internal") {
+                let Some(ob) = on_behalf else {
+                    return Err("service tokens name no user; the hub takes a user's token".into());
+                };
+                let from = text("from").ok_or("the on-behalf token names no service in `from`")?;
+                if !ob.from.iter().any(|s| s == from) {
+                    return Err(format!("the hub does not take on-behalf tokens from {from}"));
+                }
+                check_claims(&claims, None, Some(&ob.audience)).map_err(|_| "the on-behalf token is not addressed to this hub".to_string())?;
+                Some(from.to_string())
+            } else {
+                check_claims(&claims, issuer.as_deref(), audience.as_deref())?;
+                None
+            };
             let oid = claims
                 .get("oid")
                 .and_then(Value::as_str)
@@ -74,7 +113,8 @@ pub fn identify(auth: &Auth, authorization: Option<&str>, dev: DevHeaders<'_>, n
                 Some(Value::String(r)) => vec![r.clone()],
                 _ => Vec::new(),
             };
-            Ok(Identity { principal, roles, email })
+            let api_key = text("apiKey").map(String::from);
+            Ok(Identity { principal, roles, email, api_key, via })
         }
     }
 }
@@ -85,6 +125,7 @@ pub struct DevHeaders<'a> {
     pub principal: Option<&'a str>,
     pub roles: Option<&'a str>,
     pub email: Option<&'a str>,
+    pub api_key: Option<&'a str>,
 }
 
 /// An email as invitations are keyed: trimmed and lower-cased.
@@ -135,6 +176,12 @@ pub fn verify(token: &str, secret: &str, issuer: Option<&str>, audience: Option<
             _ => return Err(format!("the token's {k} is in the future")),
         }
     }
+    check_claims(&claims, issuer, audience)?;
+    Ok(claims)
+}
+
+/// Whether verified claims are from `issuer` and for `audience`, each when given.
+fn check_claims(claims: &Value, issuer: Option<&str>, audience: Option<&str>) -> Result<(), String> {
     if let Some(iss) = issuer {
         if claims.get("iss").and_then(Value::as_str) != Some(iss) {
             return Err("the token's issuer is not the platform's".into());
@@ -150,11 +197,16 @@ pub fn verify(token: &str, secret: &str, issuer: Option<&str>, audience: Option<
             return Err("the token is not for this audience".into());
         }
     }
-    Ok(claims)
+    Ok(())
 }
 
 fn decode(part: &str) -> Option<Value> {
     serde_json::from_slice(&URL_SAFE_NO_PAD.decode(part).ok()?).ok()
+}
+
+/// A token's `exp`, read without verifying it: for one verified already.
+pub fn expiry(token: &str) -> Option<i64> {
+    decode(token.split('.').nth(1)?)?.get("exp")?.as_i64()
 }
 
 /// An HS256 token with `claims`, for tests and local tools.
@@ -190,11 +242,41 @@ mod tests {
     }
 
     fn who(t: &str) -> Result<Identity, String> {
-        identify(&jwt(), Some(t), DevHeaders::default(), NOW)
+        identify(&jwt(), Some(t), DevHeaders::default(), None, NOW)
     }
 
     fn dev(principal: Option<&str>, roles: Option<&str>) -> Result<Identity, String> {
-        identify(&Auth::Dev, None, DevHeaders { principal, roles, email: None }, NOW)
+        identify(&Auth::Dev, None, DevHeaders { principal, roles, ..Default::default() }, None, NOW)
+    }
+
+    #[test]
+    fn a_token_from_an_api_key_names_the_key() {
+        let id = who(&token(json!({ "apiKey": "sk-1a2b" }))).unwrap();
+        assert_eq!(id.api_key.as_deref(), Some("sk-1a2b"));
+        assert_eq!(who(&token(json!({}))).unwrap().api_key, None);
+        assert_ne!(id.caller(), who(&token(json!({}))).unwrap().caller(), "another key is another caller");
+    }
+
+    #[test]
+    fn on_behalf_tokens_only_from_trusted_services_to_this_hub() {
+        let ob = OnBehalf { audience: "_svc:taggart-hub".into(), from: vec!["_svc:inference-server".into()] };
+        let obo = |extra: Value| {
+            let base = json!({ "platform": "internal", "from": "_svc:inference-server", "to": "_svc:taggart-hub", "iss": "_svc:inference-server", "aud": "_svc:taggart-hub" });
+            let mut c = base.as_object().unwrap().clone();
+            for (k, v) in extra.as_object().unwrap() {
+                c.insert(k.clone(), v.clone());
+            }
+            identify(&jwt(), Some(&token(Value::Object(c))), DevHeaders::default(), Some(&ob), NOW)
+        };
+        let id = obo(json!({})).unwrap();
+        assert_eq!(id.principal, "person:3f2a5c1e-8b7d-4c1a-9e2f-0a1b2c3d4e5f");
+        assert_eq!(id.via.as_deref(), Some("_svc:inference-server"));
+        assert!(obo(json!({ "from": "_svc:mallory" })).unwrap_err().contains("_svc:mallory"));
+        assert!(obo(json!({ "aud": "_svc:mcp-gateway" })).unwrap_err().contains("addressed"));
+        assert!(obo(json!({ "from": null })).unwrap_err().contains("from"));
+        let t = token(json!({ "platform": "internal", "from": "_svc:inference-server", "aud": "_svc:taggart-hub" }));
+        assert!(identify(&jwt(), Some(&t), DevHeaders::default(), None, NOW).unwrap_err().contains("service tokens"), "not where they are not taken");
+        assert!(identify(&jwt(), Some(&token(json!({}))), DevHeaders::default(), Some(&ob), NOW).unwrap().via.is_none());
     }
 
     #[test]
@@ -226,7 +308,7 @@ mod tests {
         let none = format!("Bearer {}.{}.", URL_SAFE_NO_PAD.encode(br#"{"alg":"none"}"#), URL_SAFE_NO_PAD.encode(b"{}"));
         assert!(who(&none).unwrap_err().contains("HS256"));
         let dev_only = DevHeaders { principal: Some("person:x"), ..Default::default() };
-        assert!(identify(&jwt(), None, dev_only, NOW).is_err(), "the dev header is ignored with tokens");
+        assert!(identify(&jwt(), None, dev_only, None, NOW).is_err(), "the dev header is ignored with tokens");
     }
 
     #[test]
@@ -237,7 +319,8 @@ mod tests {
         assert_eq!(dev(Some("agent:bot"), None).unwrap().principal, "agent:bot");
         assert!(dev(None, None).is_err());
         assert!(dev(Some("email:ann@example.com"), None).unwrap_err().contains("invitation"));
-        let id = identify(&Auth::Dev, None, DevHeaders { principal: Some("ann"), roles: None, email: Some(" Ann@Example.com ") }, NOW).unwrap();
+        let id = identify(&Auth::Dev, None, DevHeaders { principal: Some("ann"), email: Some(" Ann@Example.com "), api_key: Some("k1"), ..Default::default() }, None, NOW).unwrap();
         assert_eq!(id.email.as_deref(), Some("ann@example.com"));
+        assert_eq!(id.api_key.as_deref(), Some("k1"));
     }
 }

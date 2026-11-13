@@ -7,8 +7,16 @@
 //! one bound to that store. `?tier=read|write|govern` caps a session's
 //! tier below the caller's membership. A request that asks for progress
 //! is answered as an event stream, any other as JSON, and notifications
-//! with 202. A session is the caller's alone, takes one request at a time,
-//! and is forgotten after 30 minutes without one.
+//! with 202. A session is the caller's alone (the person, with the same API
+//! key and through the same service), takes one request at a time, and is
+//! forgotten after 30 minutes without one.
+//!
+//! No one reaches a store over MCP as themselves. A token exchanged for an
+//! API key that a store binds to a service member (`app:<name>`) acts as
+//! that service. Otherwise a member person acts as their agent,
+//! `agent:<oid>`, at their tier capped at write; it owns no scope, so its
+//! rules wait for review as suggestions. The hub records it as an `Agent`,
+//! glossed with the person's email, the first time it reaches each store.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -24,22 +32,72 @@ use serde_json::{json, Value};
 use taggart_mcp::server::Notify;
 use taggart_mcp::tools::Refusal;
 use taggart_mcp::{Daemon, Extension, Server, Session};
-use taggart_wire::{Class, Error, ErrorCode, Request, Response as WireResponse};
+use taggart_wire::{ClaimInput, Class, Error, ErrorCode, Reply, Request, Response as WireResponse};
 use tokio_stream::StreamExt as _;
 
 use crate::api::{Store, Tier};
 use crate::auth::Identity;
+use crate::config::HUB_PRINCIPAL;
 use crate::supervisor::Hold;
-use crate::{identify, Hub, HubError, Need};
+use crate::{identify, Hub, HubError, HubResult};
 
 pub const SESSION_HEADER: &str = "mcp-session-id";
 
 /// The store a session talks to.
 struct Bound {
     store: Store,
+    /// Who the session acts as there.
+    principal: String,
     tier: Tier,
     daemon: Daemon,
     _hold: Hold,
+}
+
+/// The most an agent may do: it writes, and governs nothing.
+const AGENT_TIER: Tier = Tier::Write;
+
+impl Hub {
+    /// Who `who` acts as in store `id` over MCP, and at what tier: the
+    /// service its API key is bound to there, else its person's agent. A
+    /// store neither reaches is not found.
+    pub fn mcp_access(&self, who: &Identity, id: &str) -> HubResult<(Store, String, Tier)> {
+        let store = self.store(id)?;
+        if let Some(key) = &who.api_key {
+            let service = self.registry.members(id)?.into_iter().find(|m| m.principal.starts_with("app:") && m.api_key.as_deref() == Some(key));
+            if let Some(m) = service {
+                return Ok((store, m.principal, m.tier));
+            }
+        }
+        if let (Some(oid), Some(access)) = (who.principal.strip_prefix("person:"), self.access(who, id)?) {
+            let agent = format!("agent:{oid}");
+            self.record_agent(&store, &agent, who.email.as_deref())?;
+            return Ok((store, agent, access.tier.min(AGENT_TIER)));
+        }
+        Err(HubError::not_found(format!("no store {id}")))
+    }
+
+    /// Writes that `agent` is an `Agent`, glossed with its person's email,
+    /// before it writes anything: once per store and process.
+    fn record_agent(&self, store: &Store, agent: &str, email: Option<&str>) -> HubResult<()> {
+        if self.agent_recorded(&store.id, agent) {
+            return Ok(());
+        }
+        let mut claims = vec![format!("{agent} MUST IS Agent")];
+        if let Some(e) = email {
+            claims.push(crate::invites::gloss_claim(agent, &format!("{e}'s agent")));
+        }
+        let mut d = self.attach_hub(store, Class::Write)?;
+        let write = Request::Write { claims: claims.iter().cloned().map(ClaimInput::Text).collect(), stamp: false, request_key: None };
+        let Reply::Outcomes(outcomes) = crate::call(&mut d, write)? else {
+            return Err(HubError::internal("write answered something else"));
+        };
+        if let Some((claim, o)) = claims.iter().zip(&outcomes).find(|(_, o)| !o.is_committed()) {
+            return Err(HubError::unavailable(format!("the store did not take {claim}: {}", o.why.join("; "))));
+        }
+        self.mark_agent_recorded(&store.id, agent);
+        self.audit(HUB_PRINCIPAL, &store.id, "record_agent", agent, email.unwrap_or("no email"));
+        Ok(())
+    }
 }
 
 pub struct HubSession {
@@ -61,12 +119,12 @@ impl HubSession {
     /// Binds the session to `id`, if the caller may use it.
     fn bind(&mut self, id: &str) -> Result<&Bound, HubError> {
         let hub = self.hub().map_err(HubError::unavailable)?;
-        let (store, access) = hub.require(&self.identity, id, Need::Member(Tier::Read))?;
-        let tier = access.tier.min(self.cap);
+        let (store, principal, tier) = hub.mcp_access(&self.identity, id)?;
+        let tier = tier.min(self.cap);
         let db = hub.supervisor.ensure(&store).map_err(HubError::unavailable)?;
-        let daemon = Daemon::attach(db, &self.identity.principal, tier.class());
+        let daemon = Daemon::attach(db, &principal, tier.class());
         let hold = hub.supervisor.hold(&store.id);
-        Ok(self.bound.insert(Bound { store, tier, daemon, _hold: hold }))
+        Ok(self.bound.insert(Bound { store, principal, tier, daemon, _hold: hold }))
     }
 }
 
@@ -125,7 +183,7 @@ fn refusal(e: HubError) -> Refusal {
 }
 
 fn bound_json(b: &Bound) -> Value {
-    json!({ "store": b.store.id, "name": b.store.name, "tier": b.tier })
+    json!({ "store": b.store.id, "name": b.store.name, "tier": b.tier, "as": b.principal })
 }
 
 impl Extension<HubSession> for StoreTools {
@@ -151,7 +209,10 @@ impl Extension<HubSession> for StoreTools {
                 let current = session.bound.as_ref().map(|b| b.store.id.clone());
                 let items: Vec<Value> = stores
                     .into_iter()
-                    .map(|(s, a)| json!({ "store": s.id, "name": s.name, "description": s.description, "tier": a.tier.min(session.cap), "current": current.as_deref() == Some(s.id.as_str()) }))
+                    .map(|(s, a)| {
+                        let tier = a.tier.min(AGENT_TIER).min(session.cap);
+                        json!({ "store": s.id, "name": s.name, "description": s.description, "tier": tier, "current": current.as_deref() == Some(s.id.as_str()) })
+                    })
                     .collect();
                 Ok(json!({ "stores": items }))
             })()
@@ -171,7 +232,8 @@ impl Extension<HubSession> for StoreTools {
 }
 
 pub struct McpSession {
-    pub principal: String,
+    /// [`Identity::caller`] of whoever started it.
+    pub caller: String,
     server: Mutex<Server<HubSession>>,
     last_used: Mutex<Instant>,
 }
@@ -277,8 +339,8 @@ async fn post(hub: Arc<Hub>, store: Option<String>, q: HashMap<String, String>, 
     let (id, session, created) = match session_id {
         Some(id) => match hub.sessions.get(&id) {
             None => return json_status(StatusCode::NOT_FOUND, rpc_error(Value::Null, -32001, "no such session: it ended or expired; initialize a new one")),
-            Some(s) if s.principal != identity.principal => {
-                return json_status(StatusCode::FORBIDDEN, rpc_error(Value::Null, -32001, "this session belongs to another principal"))
+            Some(s) if s.caller != identity.caller() => {
+                return json_status(StatusCode::FORBIDDEN, rpc_error(Value::Null, -32001, "this session belongs to another caller"))
             }
             Some(s) => (id, s, false),
         },
@@ -352,8 +414,8 @@ fn open_session(hub: &Arc<Hub>, identity: Identity, cap: Tier, store: Option<Str
     } else {
         hub.registry.memberships(&identity.principal)?.iter().map(|m| m.tier).max().unwrap_or(Tier::Read)
     };
-    let principal = identity.principal.clone();
-    let mut session = HubSession { hub: Arc::downgrade(hub), identity, cap, listed: most.min(cap), bound: None };
+    let caller = identity.caller();
+    let mut session = HubSession { hub: Arc::downgrade(hub), identity, cap, listed: most.min(AGENT_TIER).min(cap), bound: None };
     let server = match store {
         Some(id) => {
             session.bind(&id)?;
@@ -361,7 +423,7 @@ fn open_session(hub: &Arc<Hub>, identity: Identity, cap: Tier, store: Option<Str
         }
         None => Server::new(session).with_extension(StoreTools),
     };
-    Ok(McpSession { principal, server: Mutex::new(server), last_used: Mutex::new(Instant::now()) })
+    Ok(McpSession { caller, server: Mutex::new(server), last_used: Mutex::new(Instant::now()) })
 }
 
 pub async fn get() -> Response {
@@ -380,7 +442,7 @@ pub async fn delete(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response
     };
     match hub.sessions.get(id) {
         None => StatusCode::NOT_FOUND.into_response(),
-        Some(s) if s.principal != identity.principal => StatusCode::FORBIDDEN.into_response(),
+        Some(s) if s.caller != identity.caller() => StatusCode::FORBIDDEN.into_response(),
         Some(_) => {
             hub.sessions.remove(id);
             StatusCode::NO_CONTENT.into_response()

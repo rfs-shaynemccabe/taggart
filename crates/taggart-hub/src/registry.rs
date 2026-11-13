@@ -354,6 +354,7 @@ mod tests {
             email: None,
             pending: false,
             owns: Vec::new(),
+            api_key: None,
         };
         r.put_member(&m).unwrap();
         r.put_member(&Member { tier: Tier::Govern, ..m.clone() }).unwrap();

@@ -125,6 +125,7 @@ impl Hub {
             email: Some(email.to_string()),
             pending: false,
             owns: Vec::new(),
+            api_key: None,
         };
         self.registry.put_member(&member)?;
         self.registry.delete_member(&store.id, &invite.principal)?;

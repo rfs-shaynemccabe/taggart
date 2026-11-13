@@ -26,7 +26,11 @@ pub const USAGE: &str = "usage: taggart-hub [--dev] [--listen ADDR] [--data DIR]
   --prebuilt      taggartd takes laws an earlier build left under target/ (TAGGART_HUB_PREBUILT)
   --embed         taggartd embeds with bge-small
 Also: JWT_SECRET (or ASM_PATH, a Secrets Manager secret holding OAuth.JWTSecret), JWT_ISSUER, JWT_AUDIENCE,
-AUTHORIZATION_SERVER, TAGGART_HUB_PUBLIC_URL, TAGGART_HUB_CODEARTIFACT_ROLE (a role to fetch the token as),
+TAGGART_HUB_AUTH_SERVER_URL (the Authentication-Server MCP clients sign in through; no sign-in without it),
+TAGGART_HUB_OAUTH_TABLE (a DynamoDB table for that sign-in; default DATA/oauth.json),
+TAGGART_HUB_SERVICE_IDENTITY (the audience of on-behalf tokens MCP takes, e.g. _svc:taggart-hub; none without it),
+TAGGART_HUB_TRUSTED_SERVICES (comma-separated services whose on-behalf tokens MCP takes),
+TAGGART_HUB_PUBLIC_URL, TAGGART_HUB_CODEARTIFACT_ROLE (a role to fetch the token as),
 TAGGART_HUB_IDLE_STOP (seconds), TAGGART_HUB_MAX_RUNNING, TAGGART_DEFAULT_KERNELS (comma-separated
 files), TAGGART_HUB_KERNELS_DIR, TAGGART_HUB_AUDIT (file), TAGGART_HUB_ADMINS (comma-separated principals),
 TAGGART_HUB_PENDING_DOMAINS (comma-separated email domains members may be invited by before they sign in).";
@@ -67,7 +71,14 @@ pub struct Config {
     pub auth: Auth,
     /// The URL clients reach the hub at, for discovery.
     pub public_url: String,
-    pub authorization_server: Option<String>,
+    /// The Authentication-Server whose Entra login the hub's own sign-in
+    /// for MCP clients sends people through; that sign-in is off without it.
+    pub auth_server_url: Option<String>,
+    /// The DynamoDB table the sign-in keeps clients, logins and codes in;
+    /// `DATA/oauth.json` when `None`.
+    pub oauth_table: Option<String>,
+    /// The on-behalf tokens MCP takes; none when `None`.
+    pub on_behalf: Option<crate::auth::OnBehalf>,
     pub litestream: PathBuf,
     pub taggartd: Taggartd,
     pub root: PathBuf,
@@ -203,7 +214,10 @@ impl Config {
             archive,
             auth,
             public_url: public_url.trim_end_matches('/').to_string(),
-            authorization_server: env("AUTHORIZATION_SERVER"),
+            auth_server_url: env("TAGGART_HUB_AUTH_SERVER_URL").map(|u| u.trim_end_matches('/').to_string()),
+            oauth_table: env("TAGGART_HUB_OAUTH_TABLE"),
+            on_behalf: env("TAGGART_HUB_SERVICE_IDENTITY")
+                .map(|audience| crate::auth::OnBehalf { audience, from: list(env("TAGGART_HUB_TRUSTED_SERVICES")) }),
             litestream: PathBuf::from(flag("--litestream").or_else(|| env("LITESTREAM")).unwrap_or_else(|| "litestream".into())),
             taggartd,
             root: absolute(PathBuf::from(flag("--root").or_else(|| env("TAGGART_HUB_ROOT")).unwrap_or_else(|| ".".into()))),
@@ -237,7 +251,9 @@ impl Config {
             archive: dir.join("archive").display().to_string(),
             auth: Auth::Dev,
             public_url: "http://localhost:3000".into(),
-            authorization_server: None,
+            auth_server_url: None,
+            oauth_table: None,
+            on_behalf: None,
             litestream: PathBuf::from("litestream"),
             taggartd: Taggartd::Hub(hub.to_path_buf()),
             root: absolute(PathBuf::from(".")),

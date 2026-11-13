@@ -4381,6 +4381,7 @@ dependencies = [
  "aws-sdk-secretsmanager",
  "axum",
  "base64 0.22.1",
+ "getrandom 0.3.4",
  "hmac 0.12.1",
  "http-body-util",
  "libc",
@@ -4397,6 +4398,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tower",
+ "url",
 ]
 
 [[package]]

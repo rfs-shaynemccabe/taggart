@@ -176,6 +176,7 @@ pub async fn create_store(State(hub): State<Arc<Hub>>, Caller(who): Caller, Json
             email: who.email.clone(),
             pending: false,
             owns: Vec::new(),
+            api_key: None,
         };
         hub.registry.put_member(&admin)?;
         hub.audit(&who.principal, &id, "create_store", &id, "created");
@@ -250,6 +251,7 @@ pub async fn put_member(
         if !principal.contains(':') {
             return Err(HubError::bad_request(format!("{principal:?} is not a principal, such as person:<oid> or email:ann@example.com")));
         }
+        let api_key = check_member_key(&hub, &id, &principal, body.api_key.as_deref())?;
         let detail = format!("{} store_admin={}", body.tier.class().name(), body.store_admin);
         if let Some(email) = invites::invited(&hub, &principal)? {
             let principal = invites::principal(&email);
@@ -264,6 +266,7 @@ pub async fn put_member(
                 email: Some(email),
                 pending: true,
                 owns,
+                api_key: None,
             };
             hub.registry.put_member(&m)?;
             hub.recheck_invitations();
@@ -297,6 +300,7 @@ pub async fn put_member(
             email,
             pending: false,
             owns: Vec::new(),
+            api_key,
         };
         hub.registry.put_member(&m)?;
         hub.audit(&who.principal, &id, "put_member", &principal, &detail);
@@ -322,10 +326,49 @@ pub async fn delete_member(State(hub): State<Arc<Hub>>, Caller(who): Caller, Pat
 fn kind_claim(principal: &str) -> Option<String> {
     let kind = match principal.split_once(':')?.0 {
         "person" => "Human",
-        "agent" => "Agent",
+        "agent" | "app" => "Agent",
         _ => return None,
     };
     Some(format!("{principal} MUST IS {kind}"))
+}
+
+/// Whether `key` is an API key fingerprint, as the Authentication-Server makes them.
+fn is_fingerprint(key: &str) -> bool {
+    let starts = key.chars().next().is_some_and(|c| c.is_ascii_alphanumeric());
+    starts && key.len() <= 64 && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+}
+
+/// The key a member is bound to: a service (`app:<name>`) needs one, no one
+/// else takes one, and one key is one service in a store. An agent is a
+/// member's own on MCP, so new `agent:` members are refused; one added
+/// before that may still be changed.
+fn check_member_key(hub: &Hub, store: &str, principal: &str, key: Option<&str>) -> HubResult<Option<String>> {
+    let refused = |why: String| HubError::new(StatusCode::UNPROCESSABLE_ENTITY, "refused", why);
+    let key = key.map(str::trim).filter(|k| !k.is_empty());
+    if principal == HUB_PRINCIPAL {
+        return Err(refused(format!("{HUB_PRINCIPAL} is the hub itself, which every store has already")));
+    }
+    if principal.starts_with("agent:") && hub.registry.member(store, principal)?.is_none() {
+        return Err(refused(
+            "agents are not added as members: a member's agent is agent:<oid> on MCP, at most at the write tier; add a service as app:<name> with its API key".into(),
+        ));
+    }
+    if !principal.starts_with("app:") {
+        return match key {
+            Some(_) => Err(HubError::bad_request("only a service (app:<name>) is bound to an API key")),
+            None => Ok(None),
+        };
+    }
+    let Some(key) = key else {
+        return Err(HubError::bad_request(format!("{principal} is a service, so it needs the fingerprint of the API key it calls with, as apiKey")));
+    };
+    if !is_fingerprint(key) {
+        return Err(HubError::bad_request(format!("{key:?} is not an API key fingerprint: up to 64 letters, digits, dots and hyphens")));
+    }
+    if let Some(other) = hub.registry.members(store)?.into_iter().find(|m| m.principal != principal && m.api_key.as_deref() == Some(key)) {
+        return Err(refused(format!("that API key is already {} in {store}", other.principal)));
+    }
+    Ok(Some(key.to_string()))
 }
 
 /// The size of a database's write-ahead log, which holds what is not yet
@@ -456,6 +499,24 @@ pub async fn list_dialects(State(hub): State<Arc<Hub>>, Caller(who): Caller, Pat
         let mut ds = hub.registry.dialects(&id)?;
         ds.sort_by_key(|d| d.at);
         Ok(Json(ds))
+    })
+    .await
+}
+
+/// An installed dialect's text, by sha: the latest install of it.
+pub async fn get_dialect(State(hub): State<Arc<Hub>>, Caller(who): Caller, Path((id, sha)): Path<(String, String)>) -> HubResult<Json<DialectText>> {
+    if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(HubError::bad_request(format!("{sha:?} is not a dialect's sha256, 64 hex digits")));
+    }
+    let sha = sha.to_ascii_lowercase();
+    blocking(move || {
+        hub.require(&who, &id, Need::Member(Tier::Read))?;
+        let record = hub.registry.dialects(&id)?.into_iter().filter(|d| d.sha == sha).max_by_key(|d| d.at);
+        let Some(record) = record else {
+            return Err(HubError::not_found(format!("{id} has no dialect {sha}")));
+        };
+        let text = hub.archive.get(&id, &sha)?.ok_or_else(|| HubError::not_found(format!("the text of {} ({sha}) is not in the archive", record.label)))?;
+        Ok(Json(DialectText { record, text }))
     })
     .await
 }

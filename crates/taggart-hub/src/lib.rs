@@ -15,6 +15,7 @@ pub mod codeartifact;
 pub mod config;
 pub mod invites;
 pub mod mcp;
+pub mod oauth;
 pub mod registry;
 pub mod review;
 pub mod secrets;
@@ -134,9 +135,13 @@ pub struct Hub {
     pub archive: Box<dyn Archive>,
     pub supervisor: Supervisor,
     pub sessions: mcp::Sessions,
+    /// The sign-in for MCP clients; `None` in dev mode or with no auth server.
+    pub oauth: Option<Box<dyn oauth::OAuthStore>>,
     audit: Mutex<Option<File>>,
     /// The people whose invitations this process has claimed already.
     invitations_checked: Mutex<HashSet<String>>,
+    /// The `<store> <agent>` pairs whose kind this process has written.
+    agents_recorded: Mutex<HashSet<String>>,
 }
 
 impl Hub {
@@ -156,6 +161,10 @@ impl Hub {
         }
         let registry = registry::open(&config.registry, runtime)?;
         let archive = archive::open(&config.archive, runtime)?;
+        let oauth = match (&config.auth, &config.auth_server_url) {
+            (Auth::Jwt { .. }, Some(_)) => Some(oauth::open(config.oauth_table.as_deref(), config.data.join("oauth.json"), runtime)?),
+            _ => None,
+        };
         let audit = match &config.audit {
             Some(p) => Some(OpenOptions::new().create(true).append(true).open(p).map_err(|e| format!("{}: {e}", p.display()))?),
             None => None,
@@ -167,9 +176,19 @@ impl Hub {
             config,
             registry,
             archive,
+            oauth,
             audit: Mutex::new(audit),
             invitations_checked: Mutex::new(HashSet::new()),
+            agents_recorded: Mutex::new(HashSet::new()),
         }))
+    }
+
+    fn agent_recorded(&self, store: &str, agent: &str) -> bool {
+        self.agents_recorded.lock().expect("the agents lock").contains(&format!("{store} {agent}"))
+    }
+
+    fn mark_agent_recorded(&self, store: &str, agent: &str) {
+        self.agents_recorded.lock().expect("the agents lock").insert(format!("{store} {agent}"));
     }
 
     fn invitations_checked(&self, principal: &str) -> bool {
@@ -285,11 +304,18 @@ pub fn unauthorized(hub: &Hub, why: &str) -> Response {
     r
 }
 
-/// The caller, once any invitations to their email are theirs.
+/// The caller, once any invitations to their email are theirs. On-behalf
+/// tokens are taken here as the hub's configuration says; REST routes, as
+/// [`Caller`], refuse them.
 pub async fn identify(hub: &Arc<Hub>, headers: &HeaderMap) -> Result<Identity, Response> {
     let h = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
-    let dev = auth::DevHeaders { principal: h(auth::DEV_PRINCIPAL_HEADER), roles: h(auth::DEV_ROLES_HEADER), email: h(auth::DEV_EMAIL_HEADER) };
-    let who = auth::identify(&hub.config.auth, h("authorization"), dev, now() as i64).map_err(|why| unauthorized(hub, &why))?;
+    let dev = auth::DevHeaders {
+        principal: h(auth::DEV_PRINCIPAL_HEADER),
+        roles: h(auth::DEV_ROLES_HEADER),
+        email: h(auth::DEV_EMAIL_HEADER),
+        api_key: h(auth::DEV_API_KEY_HEADER),
+    };
+    let who = auth::identify(&hub.config.auth, h("authorization"), dev, hub.config.on_behalf.as_ref(), now() as i64).map_err(|why| unauthorized(hub, &why))?;
     if who.email.is_some() {
         let (h, w) = (hub.clone(), who.clone());
         if let Err(e) = blocking(move || h.claim_invitations(&w)).await {
@@ -303,12 +329,18 @@ impl FromRequestParts<Arc<Hub>> for Caller {
     type Rejection = Response;
 
     async fn from_request_parts(parts: &mut Parts, hub: &Arc<Hub>) -> Result<Caller, Response> {
-        identify(hub, &parts.headers).await.map(Caller)
+        let who = identify(hub, &parts.headers).await?;
+        if let Some(service) = &who.via {
+            return Err(unauthorized(hub, &format!("an on-behalf token from {service} reaches the hub's MCP only")));
+        }
+        Ok(Caller(who))
     }
 }
 
+/// RFC 9728 metadata. The hub is its own authorization server, when it
+/// has one.
 async fn protected_resource(State(hub): State<Arc<Hub>>) -> Json<serde_json::Value> {
-    let servers: Vec<&str> = hub.config.authorization_server.as_deref().into_iter().collect();
+    let servers: Vec<&str> = hub.oauth.as_ref().map(|_| hub.config.public_url.as_str()).into_iter().collect();
     Json(json!({
         "resource": format!("{}/mcp", hub.config.public_url),
         "authorization_servers": servers,
@@ -323,6 +355,11 @@ pub fn router(hub: Arc<Hub>) -> Router {
         .route("/healthz", get(|| async { "ok" }))
         .route("/.well-known/oauth-protected-resource", get(protected_resource))
         .route("/.well-known/oauth-protected-resource/mcp", get(protected_resource))
+        .route("/.well-known/oauth-authorization-server", get(oauth::metadata))
+        .route("/oauth/register", post(oauth::register))
+        .route("/oauth/authorize", get(oauth::authorize))
+        .route(oauth::CALLBACK_PATH, get(oauth::entra_callback))
+        .route("/oauth/token", post(oauth::token))
         .route("/mcp", post(mcp::post_unbound).get(mcp::get).delete(mcp::delete))
         .route("/mcp/s/{store}", post(mcp::post_bound).get(mcp::get).delete(mcp::delete))
         .route("/v1/me", get(admin::me))
@@ -333,6 +370,7 @@ pub fn router(hub: Arc<Hub>) -> Router {
         .route("/v1/stores/{id}/owners", get(admin::list_owners).put(admin::put_owner).delete(admin::delete_owner))
         .route("/v1/stores/{id}/dialects", get(admin::list_dialects).post(admin::install_dialect))
         .route("/v1/stores/{id}/dialects/validate", post(admin::validate_dialect))
+        .route("/v1/stores/{id}/dialects/{sha}", get(admin::get_dialect))
         .route("/v1/stores/{id}/review", get(review::list))
         .route("/v1/stores/{id}/review/{claim}", get(review::detail))
         .route("/v1/stores/{id}/review/{claim}/approve", post(review::approve))

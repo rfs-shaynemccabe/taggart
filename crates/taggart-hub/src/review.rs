@@ -135,6 +135,21 @@ fn items(d: &mut Daemon, scopes: &[String]) -> HubResult<Vec<ReviewItem>> {
     Ok(out)
 }
 
+/// The emails of the members behind `items`' proposers, so a reviewer who
+/// cannot list members still sees who proposed what.
+fn proposer_emails(hub: &Hub, store: &str, items: &[ReviewItem]) -> HubResult<BTreeMap<String, String>> {
+    let people: HashMap<String, String> =
+        hub.registry.members(store)?.into_iter().filter_map(|m| Some((m.principal, m.email?))).collect();
+    Ok(items
+        .iter()
+        .flat_map(|i| &i.proposer)
+        .filter_map(|p| {
+            let oid = p.strip_prefix("person:").or_else(|| p.strip_prefix("agent:"))?;
+            Some((p.clone(), people.get(&format!("person:{oid}"))?.clone()))
+        })
+        .collect())
+}
+
 /// How many items a page of the list has.
 const PAGE: usize = 50;
 
@@ -155,7 +170,8 @@ pub async fn list(State(hub): State<Arc<Hub>>, Caller(who): Caller, Path(id): Pa
         };
         let page: Vec<ReviewItem> = all.iter().skip(start).take(PAGE).cloned().collect();
         let next_cursor = (start + page.len() < all.len()).then(|| page.last().map(|i| i.id.clone())).flatten();
-        Ok(Json(ReviewPage { items: page, scopes: owned, next_cursor }))
+        let emails = proposer_emails(&hub, &id, &page)?;
+        Ok(Json(ReviewPage { items: page, scopes: owned, next_cursor, emails }))
     })
     .await
 }

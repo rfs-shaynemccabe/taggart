@@ -74,12 +74,19 @@ impl TestHub {
     }
 
     fn send(&self, method: Method, path: &str, headers: &[(&str, &str)], body: Option<Value>) -> Answer {
+        match body {
+            Some(b) => self.send_raw(method, path, headers, Some(("application/json", b.to_string()))),
+            None => self.send_raw(method, path, headers, None),
+        }
+    }
+
+    fn send_raw(&self, method: Method, path: &str, headers: &[(&str, &str)], body: Option<(&str, String)>) -> Answer {
         let mut req = HttpRequest::builder().method(method).uri(path);
         for (k, v) in headers {
             req = req.header(*k, *v);
         }
         let req = match body {
-            Some(b) => req.header("content-type", "application/json").body(Body::from(b.to_string())),
+            Some((kind, b)) => req.header("content-type", kind).body(Body::from(b)),
             None => req.body(Body::empty()),
         }
         .unwrap();
@@ -198,17 +205,25 @@ struct Mcp<'a> {
     h: &'a TestHub,
     path: String,
     who: String,
+    /// Sent with every request: a dev email or API key.
+    with: Vec<(&'static str, String)>,
     session: Option<String>,
     id: u64,
 }
 
 impl<'a> Mcp<'a> {
     fn new(h: &'a TestHub, path: &str, who: &str) -> Mcp<'a> {
-        Mcp { h, path: path.into(), who: who.into(), session: None, id: 0 }
+        Mcp { h, path: path.into(), who: who.into(), with: Vec::new(), session: None, id: 0 }
+    }
+
+    fn with(mut self, header: &'static str, value: &str) -> Mcp<'a> {
+        self.with.push((header, value.into()));
+        self
     }
 
     fn post(&mut self, message: Value, extra: &[(&str, &str)]) -> Answer {
         let mut headers = vec![("x-taggart-dev-principal", self.who.as_str()), ("accept", "application/json, text/event-stream")];
+        headers.extend(self.with.iter().map(|(k, v)| (*k, v.as_str())));
         let session = self.session.clone();
         if let Some(s) = &session {
             headers.push(("mcp-session-id", s.as_str()));
@@ -251,8 +266,10 @@ fn agents_reach_stores_over_mcp() {
     let dir = tempfile::tempdir().unwrap();
     let h = TestHub::new(dir.path(), |_| {});
     let id = h.create("Agents");
-    let a = h.rest(Method::PUT, &format!("/v1/stores/{id}/members/agent:eve"), ADMIN, Some(json!({ "tier": "write" })));
+    let a = h.rest(Method::PUT, &format!("/v1/stores/{id}/members/person:eve"), ADMIN, Some(json!({ "tier": "write" })));
     assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+    let a = h.rest(Method::PUT, &format!("/v1/stores/{id}/members/agent:eve"), ADMIN, Some(json!({ "tier": "write" })));
+    assert_eq!(a.status, StatusCode::UNPROCESSABLE_ENTITY, "agents are not members of their own: {}", a.text);
 
     // Without a principal, a 401 says where to find out how to authenticate.
     let a = h.send(Method::POST, "/mcp", &[], Some(json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} })));
@@ -262,8 +279,8 @@ fn agents_reach_stores_over_mcp() {
     assert_eq!(a.body["resource"], "http://localhost:3000/mcp", "{}", a.text);
     assert_eq!(h.send(Method::GET, "/mcp", &[], None).status, StatusCode::METHOD_NOT_ALLOWED);
 
-    // An unbound session chooses its store.
-    let mut eve = Mcp::new(&h, "/mcp", "agent:eve");
+    // An unbound session chooses its store; a person reaches it as their agent.
+    let mut eve = Mcp::new(&h, "/mcp", "person:eve").with("x-taggart-dev-email", "eve@example.com");
     let init = eve.initialize();
     assert_eq!(init.status, StatusCode::OK, "{}", init.text);
     assert!(init.body["result"]["instructions"].as_str().unwrap().contains("use_store"));
@@ -280,7 +297,7 @@ fn agents_reach_stores_over_mcp() {
     let (out, is_error) = eve.call("use_store", json!({ "store": id }));
     assert!(!is_error, "{out}");
     let (out, _) = eve.call("current_store", json!({}));
-    assert_eq!(out["current"]["store"], id.as_str(), "{out}");
+    assert_eq!((out["current"]["store"].as_str(), out["current"]["as"].as_str()), (Some(id.as_str()), Some("agent:eve")), "{out}");
     let (out, is_error) = eve.call("head", json!({}));
     assert!(!is_error && out["value"]["seq"].as_u64().unwrap() > 0, "{out}");
     let (out, is_error) = eve.call("write", json!({ "claims": ["path:x MUST IS Scope"] }));
@@ -288,6 +305,16 @@ fn agents_reach_stores_over_mcp() {
     assert_eq!(out["value"][0]["status"], "committed_with_changes", "an agent's norm is a suggestion: {out}");
     let (out, _) = eve.call("suggested", json!({}));
     assert_eq!(out["value"]["items"].as_array().unwrap().len(), 1, "{out}");
+    let (out, _) = eve.call("query", json!({ "pattern": "agent:eve MUST IS ?k" }));
+    assert_eq!(out["value"]["items"][0]["bindings"]["k"], "Agent", "recorded on first contact: {out}");
+    let (out, _) = eve.call("query", json!({ "pattern": "agent:eve MUST HAS gloss: ?g" }));
+    assert!(out["value"]["items"][0]["bindings"]["g"].as_str().unwrap().contains("eve@example.com's agent"), "{out}");
+
+    // Even a platform admin's agent governs nothing.
+    let mut root = Mcp::new(&h, &format!("/mcp/s/{id}"), ADMIN);
+    assert_eq!(root.initialize().status, StatusCode::OK);
+    let tools = root.tools();
+    assert!(tools.contains(&"write".to_string()) && !tools.contains(&"settle".to_string()), "{tools:?}");
 
     // A request that asks for progress is answered as an event stream.
     eve.id += 1;
@@ -296,15 +323,18 @@ fn agents_reach_stores_over_mcp() {
     assert!(a.headers["content-type"].to_str().unwrap().starts_with("text/event-stream"), "{:?}", a.headers);
     assert!(a.text.contains("event: message") && a.text.contains("\"seq\""), "{}", a.text);
 
-    // The session is eve's alone.
-    let mut mallory = Mcp::new(&h, "/mcp", "agent:mallory");
+    // The session is eve's alone, and not hers with another key.
+    let mut mallory = Mcp::new(&h, "/mcp", "person:mallory");
     mallory.session = eve.session.clone();
     assert_eq!(mallory.ask("tools/list", json!({})).status, StatusCode::FORBIDDEN);
-    let mut stranger = Mcp::new(&h, &format!("/mcp/s/{id}"), "agent:mallory");
+    let mut keyed = Mcp::new(&h, "/mcp", "person:eve").with("x-taggart-dev-api-key", "k-eve");
+    keyed.session = eve.session.clone();
+    assert_eq!(keyed.ask("tools/list", json!({})).status, StatusCode::FORBIDDEN);
+    let mut stranger = Mcp::new(&h, &format!("/mcp/s/{id}"), "person:mallory");
     assert_eq!(stranger.initialize().status, StatusCode::NOT_FOUND, "a store is not found by those who may not use it");
 
     // A bound session, capped to read.
-    let mut reader = Mcp::new(&h, &format!("/mcp/s/{id}?tier=read"), "agent:eve");
+    let mut reader = Mcp::new(&h, &format!("/mcp/s/{id}?tier=read"), "person:eve");
     assert_eq!(reader.initialize().status, StatusCode::OK);
     let tools = reader.tools();
     assert!(!tools.contains(&"use_store".to_string()) && !tools.contains(&"write".to_string()), "{tools:?}");
@@ -315,9 +345,59 @@ fn agents_reach_stores_over_mcp() {
 
     // Ending a session.
     let s = eve.session.clone().unwrap();
-    let a = h.send(Method::DELETE, "/mcp", &[("x-taggart-dev-principal", "agent:eve"), ("mcp-session-id", &s)], None);
+    let a = h.send(Method::DELETE, "/mcp", &[("x-taggart-dev-principal", "person:eve"), ("mcp-session-id", &s)], None);
     assert_eq!(a.status, StatusCode::NO_CONTENT);
     assert_eq!(eve.ask("tools/list", json!({})).status, StatusCode::NOT_FOUND);
+}
+
+#[test]
+fn services_act_by_their_api_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = TestHub::new(dir.path(), |_| {});
+    let (a_id, b_id) = (h.create("Service A"), h.create("Service B"));
+    for id in [&a_id, &b_id] {
+        let a = h.rest(Method::PUT, &format!("/v1/stores/{id}/members/person:sam"), ADMIN, Some(json!({ "tier": "write" })));
+        assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+    }
+    let put = |principal: &str, body: Value| h.rest(Method::PUT, &format!("/v1/stores/{a_id}/members/{principal}"), ADMIN, Some(body));
+
+    // A service is bound to one key; no one else is.
+    assert_eq!(put("app:probe", json!({ "tier": "write" })).status, StatusCode::BAD_REQUEST, "a service needs a key");
+    assert_eq!(put("app:probe", json!({ "tier": "write", "apiKey": "not a key" })).status, StatusCode::BAD_REQUEST);
+    assert_eq!(put("person:pat", json!({ "tier": "read", "apiKey": "k-probe" })).status, StatusCode::BAD_REQUEST);
+    assert_eq!(put("app:taggart-hub", json!({ "tier": "write", "apiKey": "k-hub" })).status, StatusCode::UNPROCESSABLE_ENTITY);
+    let a = put("app:probe", json!({ "tier": "write", "apiKey": "k-probe" }));
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+    assert_eq!(a.body["apiKey"], "k-probe");
+    assert_eq!(put("app:other", json!({ "tier": "read", "apiKey": "k-probe" })).status, StatusCode::UNPROCESSABLE_ENTITY, "one key, one service");
+    let a = h.rest(Method::GET, &format!("/v1/stores/{a_id}/members"), ADMIN, None);
+    assert!(a.body.as_array().unwrap().iter().any(|m| m["principal"] == "app:probe" && m["apiKey"] == "k-probe"), "{}", a.text);
+
+    // With that key, sam's token acts as the service in A, whose rules are suggestions too.
+    let mut probe = Mcp::new(&h, &format!("/mcp/s/{a_id}"), "person:sam").with("x-taggart-dev-api-key", "k-probe");
+    assert_eq!(probe.initialize().status, StatusCode::OK);
+    let (out, _) = probe.call("query", json!({ "pattern": "app:probe MUST IS ?k" }));
+    assert_eq!(out["value"]["items"][0]["bindings"]["k"], "Agent", "{out}");
+    let (out, _) = probe.call("write", json!({ "claims": ["path:p MUST IS Scope"] }));
+    assert_eq!(out["value"][0]["status"], "committed_with_changes", "{out}");
+    let (out, _) = probe.call("suggested", json!({}));
+    assert!(out.to_string().contains("\"app:probe\"") && !out.to_string().contains("agent:sam"), "{out}");
+
+    // The same key where it binds no service, and sam without it, are sam's agent.
+    let mut elsewhere = Mcp::new(&h, &format!("/mcp/s/{b_id}"), "person:sam").with("x-taggart-dev-api-key", "k-probe");
+    assert_eq!(elsewhere.initialize().status, StatusCode::OK);
+    elsewhere.call("write", json!({ "claims": ["path:q MUST IS Scope"] }));
+    let (out, _) = elsewhere.call("suggested", json!({}));
+    assert!(out.to_string().contains("\"agent:sam\"") && !out.to_string().contains("app:probe"), "{out}");
+    let mut sam = Mcp::new(&h, &format!("/mcp/s/{a_id}"), "person:sam");
+    assert_eq!(sam.initialize().status, StatusCode::OK);
+    sam.call("write", json!({ "claims": ["path:r MUST IS Scope"] }));
+    let (out, _) = sam.call("suggested", json!({}));
+    assert!(out.to_string().contains("\"agent:sam\""), "{out}");
+
+    // Nor does a key reach a store its service is not in for a stranger.
+    let mut stranger = Mcp::new(&h, &format!("/mcp/s/{b_id}"), "person:zed").with("x-taggart-dev-api-key", "k-probe");
+    assert_eq!(stranger.initialize().status, StatusCode::NOT_FOUND);
 }
 
 #[test]
@@ -384,6 +464,22 @@ fn admins_manage_stores_and_dialects() {
     assert_eq!(a.body.as_array().unwrap().len(), 1, "{}", a.text);
     assert_eq!(a.body[0]["installedBy"], ADMIN);
 
+    // Any member reads an installed dialect's text, by sha; nobody else learns of it.
+    let sha = a.body[0]["sha"].as_str().unwrap().to_string();
+    let a = h.rest(Method::GET, &format!("/v1/stores/{id}/dialects/{sha}"), "person:bob", None);
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+    assert_eq!((a.body["label"].as_str(), a.body["sha"].as_str(), a.body["text"].as_str()), (Some("dialect/code"), Some(sha.as_str()), Some(text.as_str())));
+    assert_eq!(a.body["installedBy"], ADMIN);
+    assert_eq!(h.rest(Method::GET, &format!("/v1/stores/{id}/dialects/{}", sha.to_uppercase()), "person:bob", None).status, StatusCode::OK);
+    assert_eq!(h.rest(Method::GET, &format!("/v1/stores/{id}/dialects/{sha}"), "person:carol", None).status, StatusCode::NOT_FOUND);
+    assert_eq!(h.rest(Method::GET, &format!("/v1/stores/{id}/dialects/not-a-sha"), "person:bob", None).status, StatusCode::BAD_REQUEST);
+    let a = h.rest(Method::GET, &format!("/v1/stores/{id}/dialects/{}", "0".repeat(64)), "person:bob", None);
+    assert_eq!(a.status, StatusCode::NOT_FOUND, "a sha never installed: {}", a.text);
+    std::fs::remove_file(url.strip_prefix("file://").unwrap()).unwrap();
+    let a = h.rest(Method::GET, &format!("/v1/stores/{id}/dialects/{sha}"), "person:bob", None);
+    assert_eq!(a.status, StatusCode::NOT_FOUND, "a text gone from the archive: {}", a.text);
+    assert!(a.text.contains("not in the archive"), "{}", a.text);
+
     // A dialect the store would refuse leaves it untouched.
     let head = h.head(&id);
     let bad = json!({ "label": "dialect/bad", "text": "Thing MUST IS Type\nlaw/x MUST IS Law\n  HAS implementation: `@nobody/nothing@1.0.0#law/x@sha256:00`\n  HAS hook: admit\n" });
@@ -409,16 +505,18 @@ fn owners_review_what_agents_suggest() {
         &id,
         &["path:web/ MUST IS Scope", "mod:a MUST IS Module", "mod:a MUST PART-OF path:web/", "cap:y MUST IS Capability", "cap:z MUST IS Capability", "cap:w MUST IS Capability"],
     );
-    for (who, tier) in [("agent:eve", "write"), ("person:ann", "write"), ("person:bob", "write")] {
+    for (who, tier) in [("person:eve", "write"), ("person:ann", "write"), ("person:bob", "write")] {
         let a = h.rest(Method::PUT, &format!("/v1/stores/{id}/members/{who}"), ADMIN, Some(json!({ "tier": tier })));
         assert_eq!(a.status, StatusCode::OK, "{}", a.text);
     }
+    let a = h.rest(Method::PUT, &format!("/v1/stores/{id}/members/person:eve"), ADMIN, Some(json!({ "tier": "write", "email": "eve@example.com" })));
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text);
     let a = h.rest(Method::PUT, &format!("/v1/stores/{id}/owners"), ADMIN, Some(json!({ "principal": "person:ann", "scope": "path:web/" })));
     assert_eq!(a.status, StatusCode::OK, "{}", a.text);
     h.declare(&id, &["person:bob MUST IS Human"]);
 
     // An agent proposes norms in a scope it does not own.
-    let mut eve = Mcp::new(&h, &format!("/mcp/s/{id}"), "agent:eve");
+    let mut eve = Mcp::new(&h, &format!("/mcp/s/{id}"), "person:eve");
     assert_eq!(eve.initialize().status, StatusCode::OK);
     for cap in ["cap:y", "cap:z", "cap:w"] {
         let (out, _) = eve.call("write", json!({ "claims": [format!("mod:a MUST REQUIRES {cap}")] }));
@@ -436,6 +534,7 @@ fn owners_review_what_agents_suggest() {
     let (y, z, w) = (id_of("cap:y"), id_of("cap:z"), id_of("cap:w"));
     assert_eq!(items[0]["kind"], "suggested");
     assert_eq!(items[0]["proposer"], json!(["agent:eve"]));
+    assert_eq!(a.body["emails"], json!({ "agent:eve": "eve@example.com" }), "the owner, not an admin, sees whose agent it is");
     assert!(items[0]["reasons"].as_array().unwrap().iter().any(|r| r.as_str().unwrap().contains("own")), "{}", a.text);
     let a = review("person:bob");
     assert!(a.body["items"].as_array().unwrap().is_empty(), "bob owns nothing: {}", a.text);
@@ -531,4 +630,198 @@ fn invitations_by_email_become_memberships_on_first_sign_in() {
 
     let audit = std::fs::read_to_string(dir.path().join("audit.log")).unwrap();
     assert!(audit.contains("\"action\":\"claim_invitation\""), "{audit}");
+}
+
+const SECRET: &str = "a-test-secret";
+const AUTH_SERVER: &str = "https://auth.example.com";
+const CURSOR: &str = "cursor://anysphere.cursor-retrieval/oauth/callback";
+
+/// A platform JWT for the Entra user `oid`.
+fn platform_token(oid: &str) -> String {
+    let exp = taggart_hub::now() + 3600;
+    taggart_hub::auth::sign(&json!({ "oid": oid, "userPrincipal": format!("{oid}@example.com"), "exp": exp }), SECRET)
+}
+
+fn location(a: &Answer) -> url::Url {
+    let l = a.headers.get("location").unwrap_or_else(|| panic!("no Location: {} {}", a.status, a.text));
+    url::Url::parse(l.to_str().unwrap()).unwrap()
+}
+
+fn param(u: &url::Url, name: &str) -> Option<String> {
+    u.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v.into_owned())
+}
+
+fn challenge(verifier: &str) -> String {
+    use base64::Engine as _;
+    use sha2::Digest as _;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(verifier.as_bytes()))
+}
+
+fn path_and_query(u: &url::Url) -> String {
+    format!("{}?{}", u.path(), u.query().unwrap_or(""))
+}
+
+impl TestHub {
+    /// `/oauth/authorize`, followed to the login reference the
+    /// Authentication-Server would bring back.
+    fn authorize(&self, client: &str, verifier: &str, state: &str) -> String {
+        let q = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("client_id", client)
+            .append_pair("redirect_uri", CURSOR)
+            .append_pair("response_type", "code")
+            .append_pair("code_challenge", &challenge(verifier))
+            .append_pair("code_challenge_method", "S256")
+            .append_pair("state", state)
+            .finish();
+        let a = self.send(Method::GET, &format!("/oauth/authorize?{q}"), &[], None);
+        assert!(a.status.is_redirection(), "{} {}", a.status, a.text);
+        let kickoff = location(&a);
+        assert!(kickoff.as_str().starts_with(&format!("{AUTH_SERVER}/v1/oauth/authenticate?")), "{kickoff}");
+        assert_eq!(param(&kickoff, "provider").as_deref(), Some("entra-login"));
+        // The Authentication-Server decodes `callback` once more than a query value.
+        let once = param(&kickoff, "callback").unwrap();
+        let callback: String = url::form_urlencoded::parse(format!("c={once}").as_bytes()).next().unwrap().1.into_owned();
+        let callback = url::Url::parse(&callback).unwrap();
+        assert_eq!(callback.as_str().split('?').next(), Some("http://localhost:3000/oauth/entra/callback"));
+        path_and_query(&callback)
+    }
+
+    /// The Authentication-Server's bounce back with `token`, to the client's redirect.
+    fn come_back(&self, callback: &str, token: &str) -> url::Url {
+        let a = self.send(Method::GET, &format!("{callback}&token={token}"), &[], None);
+        assert!(a.status.is_redirection(), "{} {}", a.status, a.text);
+        location(&a)
+    }
+
+    fn redeem(&self, client: &str, code: &str, verifier: &str) -> Answer {
+        let form = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("grant_type", "authorization_code")
+            .append_pair("code", code)
+            .append_pair("code_verifier", verifier)
+            .append_pair("client_id", client)
+            .append_pair("redirect_uri", CURSOR)
+            .finish();
+        self.send_raw(Method::POST, "/oauth/token", &[], Some(("application/x-www-form-urlencoded", form)))
+    }
+
+    fn initialize_as(&self, path: &str, token: &str) -> Answer {
+        let message = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "0" } } });
+        let bearer = format!("Bearer {token}");
+        self.send(Method::POST, path, &[("authorization", &bearer), ("accept", "application/json, text/event-stream")], Some(message))
+    }
+}
+
+#[test]
+fn mcp_clients_sign_in_through_the_platform_and_membership_decides() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = TestHub::new(dir.path(), |c| {
+        c.auth = taggart_hub::config::Auth::Jwt { secret: SECRET.into(), issuer: None, audience: None };
+        c.auth_server_url = Some(AUTH_SERVER.into());
+        c.on_behalf = Some(taggart_hub::auth::OnBehalf { audience: "_svc:taggart-hub".into(), from: vec!["_svc:inference-server".into()] });
+    });
+    let root = format!("Bearer {}", platform_token("root"));
+    let a = h.send(Method::POST, "/v1/stores", &[("authorization", &root)], Some(json!({ "name": "Signed In" })));
+    assert_eq!(a.status, StatusCode::CREATED, "{}", a.text);
+    let id = a.body["id"].as_str().unwrap().to_string();
+    let a = h.send(Method::PUT, &format!("/v1/stores/{id}/members/person:ann"), &[("authorization", &root)], Some(json!({ "tier": "read" })));
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+
+    // Discovery names the hub as its own authorization server.
+    let a = h.send(Method::GET, "/.well-known/oauth-protected-resource/mcp", &[], None);
+    assert_eq!(a.body["authorization_servers"], json!(["http://localhost:3000"]), "{}", a.text);
+    let a = h.send(Method::GET, "/.well-known/oauth-authorization-server", &[], None);
+    assert_eq!(a.body["issuer"], "http://localhost:3000", "{}", a.text);
+    assert_eq!(a.body["token_endpoint"], "http://localhost:3000/oauth/token");
+    assert_eq!(a.body["code_challenge_methods_supported"], json!(["S256"]));
+
+    // Registration takes https, loopback http and private-use schemes.
+    let a = h.send(Method::POST, "/oauth/register", &[], Some(json!({ "client_name": "Evil", "redirect_uris": ["http://evil.example/cb"] })));
+    assert_eq!((a.status, a.body["error"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_redirect_uri")), "{}", a.text);
+    let a = h.send(Method::POST, "/oauth/register", &[], Some(json!({ "client_name": "Cursor", "redirect_uris": [CURSOR, "http://127.0.0.1:5555/cb"], "logo_uri": "ignored" })));
+    assert_eq!(a.status, StatusCode::CREATED, "{}", a.text);
+    let client = a.body["client_id"].as_str().unwrap().to_string();
+
+    // A redirect URI the client did not register is never redirected to.
+    let q = format!("client_id={client}&redirect_uri=https%3A%2F%2Fevil.example%2Fcb&response_type=code&code_challenge=x&code_challenge_method=S256");
+    let a = h.send(Method::GET, &format!("/oauth/authorize?{q}"), &[], None);
+    assert_eq!(a.status, StatusCode::BAD_REQUEST, "{}", a.text);
+    assert!(a.headers.get("location").is_none());
+    // Nor is a challenge method other than S256 accepted; that is said on the client's callback.
+    let q = format!("client_id={client}&redirect_uri={}&response_type=code&code_challenge=x&code_challenge_method=plain&state=s0", url::form_urlencoded::byte_serialize(CURSOR.as_bytes()).collect::<String>());
+    let back = location(&h.send(Method::GET, &format!("/oauth/authorize?{q}"), &[], None));
+    assert_eq!((param(&back, "error").as_deref(), param(&back, "state").as_deref()), (Some("invalid_request"), Some("s0")));
+
+    // Ann signs in: the code redeems, once, for the platform token.
+    let verifier = "ann-verifier-0123456789-0123456789-0123456789";
+    let callback = h.authorize(&client, verifier, "s1");
+    let ann = platform_token("ann");
+    let back = h.come_back(&callback, &ann);
+    assert!(back.as_str().starts_with(CURSOR), "{back}");
+    assert_eq!(param(&back, "state").as_deref(), Some("s1"));
+    assert_eq!(param(&back, "iss").as_deref(), Some("http://localhost:3000"));
+    let code = param(&back, "code").unwrap();
+    let a = h.send(Method::GET, &format!("{callback}&token={ann}"), &[], None);
+    assert_eq!(a.status, StatusCode::BAD_REQUEST, "a login reference is used once: {}", a.text);
+    let a = h.redeem(&client, &code, verifier);
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+    assert_eq!(a.body["access_token"], ann.as_str());
+    assert_eq!(a.body["token_type"], "Bearer");
+    assert!(a.body["expires_in"].as_i64().unwrap() > 3500, "{}", a.text);
+    assert_eq!(a.headers["cache-control"], "no-store");
+    let a = h.redeem(&client, &code, verifier);
+    assert_eq!((a.status, a.body["error"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_grant")), "a code is used once: {}", a.text);
+
+    // A wrong verifier spends the code for nothing.
+    let code = param(&h.come_back(&h.authorize(&client, verifier, "s2"), &ann), "code").unwrap();
+    let a = h.redeem(&client, &code, "someone-elses-verifier-0123456789-0123456789");
+    assert_eq!((a.status, a.body["error"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_grant")), "{}", a.text);
+    assert_eq!(h.redeem(&client, &code, verifier).status, StatusCode::BAD_REQUEST);
+
+    // Entra refusing, or a token that does not verify, is access_denied on the client's callback.
+    let callback = h.authorize(&client, verifier, "s3");
+    let back = location(&h.send(Method::GET, &format!("{callback}&error=access_denied&error_description=declined"), &[], None));
+    assert_eq!((param(&back, "error").as_deref(), param(&back, "state").as_deref()), (Some("access_denied"), Some("s3")));
+    let forged = taggart_hub::auth::sign(&json!({ "oid": "ann", "exp": taggart_hub::now() + 3600 }), "not-the-secret");
+    let back = h.come_back(&h.authorize(&client, verifier, "s4"), &forged);
+    assert_eq!(param(&back, "error").as_deref(), Some("access_denied"));
+    assert!(param(&back, "code").is_none());
+
+    // Anyone the platform signs in gets a token; the store's membership decides.
+    let bob = platform_token("bob");
+    let code = param(&h.come_back(&h.authorize(&client, verifier, "s5"), &bob), "code").unwrap();
+    assert_eq!(h.redeem(&client, &code, verifier).status, StatusCode::OK);
+    let store = format!("/mcp/s/{id}");
+    let a = h.initialize_as(&store, &ann);
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+    let a = h.initialize_as(&store, &bob);
+    assert_eq!(a.status, StatusCode::NOT_FOUND, "{}", a.text);
+    assert!(a.text.contains(&format!("no store {id}")), "{}", a.text);
+
+    // A trusted service's on-behalf token for ann reaches MCP, and only MCP.
+    let obo = |from: &str| {
+        let exp = taggart_hub::now() + 30;
+        let claims = json!({ "oid": "ann", "userPrincipal": "ann@example.com", "platform": "internal", "from": from, "to": "_svc:taggart-hub", "iss": from, "aud": "_svc:taggart-hub", "exp": exp });
+        taggart_hub::auth::sign(&claims, SECRET)
+    };
+    let a = h.initialize_as(&store, &obo("_svc:inference-server"));
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+    let a = h.send(Method::GET, "/v1/me", &[("authorization", &format!("Bearer {}", obo("_svc:inference-server")))], None);
+    assert_eq!(a.status, StatusCode::UNAUTHORIZED, "{}", a.text);
+    assert_eq!(h.initialize_as(&store, &obo("_svc:mallory")).status, StatusCode::UNAUTHORIZED);
+
+    let audit = std::fs::read_to_string(dir.path().join("audit.log")).unwrap();
+    assert!(audit.contains("\"action\":\"sign_in\"") && audit.contains("person:ann"), "{audit}");
+}
+
+#[test]
+fn a_dev_hub_takes_no_sign_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = TestHub::new(dir.path(), |c| c.auth_server_url = Some(AUTH_SERVER.into()));
+    let a = h.send(Method::GET, "/.well-known/oauth-protected-resource/mcp", &[], None);
+    assert_eq!(a.body["authorization_servers"], json!([]), "{}", a.text);
+    let a = h.send(Method::GET, "/.well-known/oauth-authorization-server", &[], None);
+    assert_eq!(a.status, StatusCode::NOT_FOUND);
+    assert!(a.text.contains("X-Taggart-Dev-Principal"), "{}", a.text);
+    let a = h.send(Method::POST, "/oauth/register", &[], Some(json!({ "redirect_uris": [CURSOR] })));
+    assert_eq!(a.status, StatusCode::NOT_FOUND);
 }

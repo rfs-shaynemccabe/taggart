@@ -8,6 +8,8 @@ pub trait Archive: Send + Sync {
     fn put(&self, store: &str, label: &str, sha: &str, text: &str) -> Result<String, String>;
     /// Where a text with `sha` installed in `store` is kept.
     fn url(&self, store: &str, sha: &str) -> String;
+    /// The text with `sha` installed in `store`, if it is kept.
+    fn get(&self, store: &str, sha: &str) -> Result<Option<String>, String>;
 }
 
 /// The archive a location names: `s3://BUCKET/PREFIX` (with the `aws`
@@ -48,6 +50,15 @@ impl Archive for DirArchive {
 
     fn url(&self, store: &str, sha: &str) -> String {
         format!("file://{}", self.path(store, sha).display())
+    }
+
+    fn get(&self, store: &str, sha: &str) -> Result<Option<String>, String> {
+        let path = self.path(store, sha);
+        match std::fs::read_to_string(&path) {
+            Ok(text) => Ok(Some(text)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        }
     }
 }
 
@@ -98,6 +109,19 @@ mod s3 {
 
         fn url(&self, store: &str, sha: &str) -> String {
             format!("s3://{}/{}", self.bucket, self.key(store, sha))
+        }
+
+        fn get(&self, store: &str, sha: &str) -> Result<Option<String>, String> {
+            let get = self.client.get_object().bucket(&self.bucket).key(self.key(store, sha)).send();
+            self.runtime.block_on(async {
+                let out = match get.await {
+                    Ok(out) => out,
+                    Err(e) if e.as_service_error().is_some_and(|e| e.is_no_such_key()) => return Ok(None),
+                    Err(e) => return Err(format!("s3: {e}")),
+                };
+                let bytes = out.body.collect().await.map_err(|e| format!("s3: {e}"))?.into_bytes();
+                String::from_utf8(bytes.to_vec()).map(Some).map_err(|_| format!("s3: {} is not UTF-8", self.key(store, sha)))
+            })
         }
     }
 }
