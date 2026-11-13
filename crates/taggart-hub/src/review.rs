@@ -259,7 +259,7 @@ pub async fn approve(
             hub.audit(&who.principal, &id, "approve", &item.id, "not written: it would not commit as written");
             return Ok(Json(Decision { demoted: true, ..checked }));
         }
-        let write = Request::Write { claims: vec![ClaimInput::Text(text)], stamp: false, request_key: Some(format!("approve:{}", item.id)) };
+        let write = Request::Write { claims: vec![ClaimInput::Text(text)], stamp: false, request_key: None };
         let done = decision(outcomes(call(&mut d, write)?)?);
         let outcome = if done.committed { "approved" } else { "written, not as written" };
         hub.audit(&who.principal, &id, "approve", &item.id, &note.map_or(outcome.to_string(), |n| format!("{outcome}: {n}")));
@@ -304,7 +304,7 @@ pub async fn reject(
             let c = contrary(&claim).ok_or_else(|| HubError::bad_request("only a norm has a contrary; this claim is not normative"))?;
             claims.push(ClaimInput::Text(c));
         }
-        let write = Request::Write { claims, stamp: false, request_key: Some(format!("reject:{}", item.id)) };
+        let write = Request::Write { claims, stamp: false, request_key: None };
         let done = decision(outcomes(call(&mut d, write)?)?);
         let outcome = if done.committed { "rejected" } else { "refused" };
         hub.audit(&who.principal, &id, "reject", &item.id, &body.note.map_or(outcome.to_string(), |n| format!("{outcome}: {n}")));

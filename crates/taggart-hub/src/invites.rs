@@ -103,7 +103,7 @@ impl Hub {
         let write = Request::Write {
             claims: claims.iter().cloned().map(ClaimInput::Text).collect(),
             stamp: false,
-            request_key: Some(format!("resolve:{}:{person}", store.id)),
+            request_key: None,
         };
         let Reply::Outcomes(outcomes) = call(&mut d, write)? else {
             return Err(HubError::internal("write answered something else"));

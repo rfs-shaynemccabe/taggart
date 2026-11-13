@@ -278,8 +278,7 @@ pub async fn put_member(
         if !claims.is_empty() {
             check_node("principal", &principal)?;
             let mut d = hub.attach_hub(&store, Class::Write)?;
-            let key = format!("member:{principal}:{}", email.as_deref().unwrap_or(""));
-            let write = Request::Write { claims: claims.iter().cloned().map(ClaimInput::Text).collect(), stamp: false, request_key: Some(key) };
+            let write = Request::Write { claims: claims.iter().cloned().map(ClaimInput::Text).collect(), stamp: false, request_key: None };
             let Reply::Outcomes(outcomes) = call(&mut d, write)? else {
                 return Err(HubError::internal("write answered something else"));
             };
@@ -396,8 +395,7 @@ pub async fn put_owner(State(hub): State<Arc<Hub>>, Caller(who): Caller, Path(id
         let mut d = hub.attach_hub(&store, Class::Write)?;
         let mut claims: Vec<ClaimInput> = kind_claim(&body.principal).into_iter().map(ClaimInput::Text).collect();
         claims.push(ClaimInput::Text(format!("{} MUST OWNS {}", body.principal, body.scope)));
-        let key = format!("owner:{}:{}", body.principal, body.scope);
-        let outcomes = match call(&mut d, Request::Write { claims, stamp: false, request_key: Some(key) })? {
+        let outcomes = match call(&mut d, Request::Write { claims, stamp: false, request_key: None })? {
             Reply::Outcomes(o) => o,
             r => return Err(HubError::internal(format!("write answered {r:?}"))),
         };

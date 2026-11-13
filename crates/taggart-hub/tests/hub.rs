@@ -343,16 +343,27 @@ fn admins_manage_stores_and_dialects() {
     assert!(a.body["head"].as_u64().unwrap() > 0, "{}", a.text);
     assert_eq!(a.body["access"]["tier"], "read");
 
-    // Owners.
+    // Owners: a scope must exist first, and a refusal is not remembered
+    // against the same request once it does.
+    let ann = json!({ "principal": "person:ann", "scope": "path:web/" });
+    let owned_by_ann = |who: &str| {
+        let a = h.rest(Method::GET, &format!("/v1/stores/{id}/owners"), who, None);
+        a.body.as_array().unwrap().iter().any(|o| o["principal"] == "person:ann")
+    };
+    let a = h.rest(Method::PUT, &format!("/v1/stores/{id}/owners"), ADMIN, Some(ann.clone()));
+    assert_eq!(a.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", a.text);
     h.declare(&id, &["path:web/ MUST IS Scope"]);
-    let a = h.rest(Method::PUT, &format!("/v1/stores/{id}/owners"), ADMIN, Some(json!({ "principal": "person:ann", "scope": "path:web/" })));
+    let a = h.rest(Method::PUT, &format!("/v1/stores/{id}/owners"), ADMIN, Some(ann.clone()));
     assert_eq!(a.status, StatusCode::OK, "{}", a.text);
-    let a = h.rest(Method::GET, &format!("/v1/stores/{id}/owners"), "person:bob", None);
-    assert!(a.body.as_array().unwrap().iter().any(|o| o["principal"] == "person:ann"), "{}", a.text);
-    let a = h.rest(Method::DELETE, &format!("/v1/stores/{id}/owners"), ADMIN, Some(json!({ "principal": "person:ann", "scope": "path:web/" })));
+    assert!(owned_by_ann("person:bob"));
+    let a = h.rest(Method::DELETE, &format!("/v1/stores/{id}/owners"), ADMIN, Some(ann.clone()));
     assert_eq!(a.status, StatusCode::NO_CONTENT, "{}", a.text);
-    let a = h.rest(Method::GET, &format!("/v1/stores/{id}/owners"), ADMIN, None);
-    assert!(!a.body.as_array().unwrap().iter().any(|o| o["principal"] == "person:ann"), "{}", a.text);
+    assert!(!owned_by_ann(ADMIN));
+    let a = h.rest(Method::PUT, &format!("/v1/stores/{id}/owners"), ADMIN, Some(ann.clone()));
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+    assert!(owned_by_ann(ADMIN), "adding an owner back writes the claim again");
+    let a = h.rest(Method::DELETE, &format!("/v1/stores/{id}/owners"), ADMIN, Some(ann));
+    assert_eq!(a.status, StatusCode::NO_CONTENT, "{}", a.text);
 
     // Dialects: validated on a scratch copy, then installed and archived.
     let text = std::fs::read_to_string(repo().join("crates/taggart-testkit/fixtures/dialect-code.tg")).unwrap();
