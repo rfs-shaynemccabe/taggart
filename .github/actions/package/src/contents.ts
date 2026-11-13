@@ -21,12 +21,22 @@ export const BOOT_CACHES = ['law-cache', 'source-cache'] as const
 const NOT_SHIPPED = new Set(['corpus', 'tests', 'examples', 'node_modules', 'target'])
 
 /**
- * Whether `path`, relative to the checkout and `/`-separated, is a kernel or dialect
- * text the package carries, at the path `:install` is given in a checkout.
+ * Whether `path`, relative to the checkout and `/`-separated, is a file the package
+ * carries at its checkout path: a kernel or dialect text, as `:install` is given it,
+ * or a law crate's suite or prompt, which stamping a text hashes and a kernel's
+ * `file://crates/...` pins read.
  */
 export function shipsText(path: string): boolean {
-    if (!path.startsWith('crates/') || !path.endsWith('.tg')) return false
-    return !path.split('/').some((part) => NOT_SHIPPED.has(part))
+    if (!path.startsWith('crates/')) return false
+    const parts = path.split('/')
+    if (parts.some((part) => NOT_SHIPPED.has(part))) return false
+    if (path.endsWith('.tg')) return true
+    const [, , dir, file, ...rest] = parts
+    if (file === undefined || rest.length > 0) return false
+    return (
+        (dir === 'suites' && file.endsWith('.suite')) ||
+        (dir === 'prompts' && file.endsWith('.md'))
+    )
 }
 
 /** What a checkout lacks to be packaged, each with the step that makes it. */

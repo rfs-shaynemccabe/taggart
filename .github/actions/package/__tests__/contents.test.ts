@@ -19,9 +19,21 @@ describe('shipsText', () => {
         }
     })
 
-    it('ships nothing outside crates/ or that is not a .tg', () => {
+    it("ships a crate's suites and prompts, which stamping and file:// pins read", () => {
+        expect(shipsText('crates/taggart-generative-laws/suites/refresh.suite')).toBe(
+            true,
+        )
+        expect(
+            shipsText('crates/taggart-generative-laws/prompts/taggart-claims.md'),
+        ).toBe(true)
+    })
+
+    it('ships nothing outside crates/ or that is not a .tg, a suite or a prompt', () => {
         expect(shipsText('cookbooks/a.tg')).toBe(false)
         expect(shipsText('crates/taggart-kernel/README.md')).toBe(false)
+        expect(shipsText('crates/taggart-kernel/src/suites/a.suite')).toBe(false)
+        expect(shipsText('crates/taggart-kernel/suites/a.md')).toBe(false)
+        expect(shipsText('crates/x/tests/prompts/a.md')).toBe(false)
     })
 })
 

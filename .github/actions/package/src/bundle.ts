@@ -36,7 +36,10 @@ export interface Bundled {
     claims: number
 }
 
-/** The kernel and dialect texts in the checkout, relative to it and `/`-separated. */
+/**
+ * The kernel and dialect texts, and the law crates' suites and prompts, in the
+ * checkout, relative to it and `/`-separated.
+ */
 export async function shippedTexts(root: string): Promise<string[]> {
     const entries = await readdir(join(root, 'crates'), { recursive: true })
     return entries

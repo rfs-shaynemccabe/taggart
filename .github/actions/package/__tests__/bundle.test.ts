@@ -26,6 +26,9 @@ function builtCheckout(skip: string[] = []) {
         'crates/taggart-kernel/kernel@1.tg': 'kernel',
         'crates/taggart-testkit/fixtures/dialect-code.tg': 'dialect',
         'crates/taggart-syntax/corpus/claim/basics.tg': 'corpus',
+        'crates/taggart-generative-laws/suites/refresh.suite': 'suite',
+        'crates/taggart-generative-laws/prompts/taggart-claims.md': 'prompt',
+        'crates/taggart-generative-laws/README.md': 'not shipped',
     }
     for (const s of skip) delete files[s]
     return tempTree(files)
@@ -53,9 +56,11 @@ function goodRunner(overrides: Parameters<typeof fakeRunner>[0] = {}) {
 }
 
 describe('shippedTexts', () => {
-    it('finds the kernel and dialect texts, leaving out corpora', async () => {
+    it('finds the kernel and dialect texts and the law suites and prompts, leaving out corpora', async () => {
         const root = await builtCheckout()
         await expect(shippedTexts(root)).resolves.toEqual([
+            'crates/taggart-generative-laws/prompts/taggart-claims.md',
+            'crates/taggart-generative-laws/suites/refresh.suite',
             'crates/taggart-kernel/kernel@1.tg',
             'crates/taggart-testkit/fixtures/dialect-code.tg',
         ])

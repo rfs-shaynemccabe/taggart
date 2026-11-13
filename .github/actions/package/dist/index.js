@@ -26435,8 +26435,13 @@ var TARGET_DIRS = ["laws", "registry", "sources", "embed-model"];
 var BOOT_CACHES = ["law-cache", "source-cache"];
 var NOT_SHIPPED = /* @__PURE__ */ new Set(["corpus", "tests", "examples", "node_modules", "target"]);
 function shipsText(path6) {
-  if (!path6.startsWith("crates/") || !path6.endsWith(".tg")) return false;
-  return !path6.split("/").some((part) => NOT_SHIPPED.has(part));
+  if (!path6.startsWith("crates/")) return false;
+  const parts = path6.split("/");
+  if (parts.some((part) => NOT_SHIPPED.has(part))) return false;
+  if (path6.endsWith(".tg")) return true;
+  const [, , dir, file, ...rest] = parts;
+  if (file === void 0 || rest.length > 0) return false;
+  return dir === "suites" && file.endsWith(".suite") || dir === "prompts" && file.endsWith(".md");
 }
 function missing(exists2) {
   const out = [];
