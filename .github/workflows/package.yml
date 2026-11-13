@@ -9,7 +9,8 @@ name: Package
 #
 # The same build context, built to the Dockerfile's `hub` stage with the
 # pinned Litestream added, is the hosted service's image, taggart-hub, pushed
-# to the ECR repository `taggart` (made if missing) with the same tags. It
+# to the ECR repository `ai-platform/taggart` (made if missing) with the same
+# tags; the Terraform repo's deploys look for `ai-platform/<module>`. It
 # pushes as the platform's actions role, from the repo secrets ACCOUNT_NUMBER
 # and ACTIONS_ROLE_NAME, and is skipped while they are unset.
 #
@@ -211,7 +212,7 @@ jobs:
       id-token: write
     env:
       ECR_ACCOUNT: ${{ secrets.ACCOUNT_NUMBER }}
-      ECR_REPOSITORY: taggart
+      ECR_REPOSITORY: ai-platform/taggart
     steps:
       - uses: actions/checkout@v4
 
