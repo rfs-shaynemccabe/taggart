@@ -99,6 +99,13 @@ impl Tier {
     }
 }
 
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// A store's member: `person:<oid>` or `agent:<name>`, or an invitation,
+/// `email:<address>`, that becomes the person's membership the first time
+/// they call the hub.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Member {
@@ -108,6 +115,15 @@ pub struct Member {
     pub store_admin: bool,
     pub added_by: String,
     pub added_at: u64,
+    /// The person's email, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    /// An invitation, not yet claimed.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pending: bool,
+    /// The scopes an invitation's person will own once they claim it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub owns: Vec<String>,
 }
 
 /// `PUT /v1/stores/{id}/members/{principal}`.
@@ -117,6 +133,10 @@ pub struct PutMember {
     pub tier: Tier,
     #[serde(default)]
     pub store_admin: bool,
+    /// A person's email, written into the store as their gloss so claims
+    /// that name them by oid can be read.
+    #[serde(default)]
+    pub email: Option<String>,
 }
 
 /// A scope's owner: the claim `principal MUST OWNS scope`.
@@ -125,7 +145,10 @@ pub struct PutMember {
 pub struct Owner {
     pub principal: String,
     pub scope: String,
+    /// Empty for an invitation's scope, which is not yet a claim.
     pub claim_id: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pending: bool,
 }
 
 /// `PUT` and `DELETE /v1/stores/{id}/owners`.

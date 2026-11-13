@@ -344,7 +344,17 @@ mod tests {
         assert!(r.create_store(&store("a")).unwrap());
         assert!(!r.create_store(&store("a")).unwrap(), "an id is taken once");
         r.set_status("a", StoreStatus::Active).unwrap();
-        let m = Member { store: "a".into(), principal: "person:b".into(), tier: Tier::Write, store_admin: false, added_by: "person:a".into(), added_at: 2 };
+        let m = Member {
+            store: "a".into(),
+            principal: "person:b".into(),
+            tier: Tier::Write,
+            store_admin: false,
+            added_by: "person:a".into(),
+            added_at: 2,
+            email: None,
+            pending: false,
+            owns: Vec::new(),
+        };
         r.put_member(&m).unwrap();
         r.put_member(&Member { tier: Tier::Govern, ..m.clone() }).unwrap();
 

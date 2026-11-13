@@ -17,7 +17,68 @@ pub const DEFAULT: &str = "file://target/registry";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Registry {
     pub base: String,
-    token: Option<String>,
+    token: Token,
+}
+
+/// The bearer token sent with a registry's HTTP requests.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Token {
+    source: TokenSource,
+    /// The hosts it is sent to, by suffix; every host when empty.
+    hosts: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum TokenSource {
+    None,
+    Value(String),
+    /// Read on every request, so whoever writes it can refresh it under a
+    /// long-running daemon.
+    File(PathBuf),
+}
+
+fn env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+impl Token {
+    fn from_env() -> Token {
+        let source = match (env("TAGGART_REGISTRY_TOKEN_FILE"), env("TAGGART_REGISTRY_TOKEN")) {
+            (Some(file), _) => TokenSource::File(PathBuf::from(file)),
+            (None, Some(token)) => TokenSource::Value(token),
+            (None, None) => TokenSource::None,
+        };
+        let hosts = env("TAGGART_REGISTRY_TOKEN_HOSTS")
+            .map(|h| h.split(',').map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).collect())
+            .unwrap_or_default();
+        Token { source, hosts }
+    }
+
+    /// The token to send to `url`, if any.
+    fn for_url(&self, url: &str) -> Result<Option<String>, String> {
+        if !self.hosts.is_empty() {
+            let host = host(url);
+            if !self.hosts.iter().any(|h| host == *h || host.ends_with(&format!(".{h}"))) {
+                return Ok(None);
+            }
+        }
+        match &self.source {
+            TokenSource::None => Ok(None),
+            TokenSource::Value(t) => Ok(Some(t.clone())),
+            TokenSource::File(path) => {
+                let text = std::fs::read_to_string(path).map_err(|e| format!("the registry token at {}: {e}", path.display()))?;
+                Ok(Some(text.trim().to_string()).filter(|t| !t.is_empty()))
+            }
+        }
+    }
+}
+
+/// The lowercased host of an `http(s)://` URL, without userinfo or port.
+fn host(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let authority = authority.rsplit_once('@').map_or(authority, |(_, a)| a);
+    authority.split(':').next().unwrap_or("").to_ascii_lowercase()
 }
 
 enum Base<'a> {
@@ -26,10 +87,14 @@ enum Base<'a> {
 }
 
 impl Registry {
-    /// A registry at `base`, with a bearer token from `TAGGART_REGISTRY_TOKEN`.
+    /// A registry at `base`, with a bearer token from
+    /// `TAGGART_REGISTRY_TOKEN_FILE` (read on each request) or
+    /// `TAGGART_REGISTRY_TOKEN`, sent only to the hosts
+    /// `TAGGART_REGISTRY_TOKEN_HOSTS` lists (comma-separated, matching
+    /// subdomains too) when it is set.
     pub fn new(base: impl Into<String>) -> Registry {
         let base = base.into().trim_end_matches('/').to_string();
-        Registry { base, token: std::env::var("TAGGART_REGISTRY_TOKEN").ok().filter(|t| !t.is_empty()) }
+        Registry { base, token: Token::from_env() }
     }
 
     /// `TAGGART_REGISTRY`, else [`DEFAULT`].
@@ -51,7 +116,7 @@ impl Registry {
 
     fn http(&self, url: &str) -> Result<Vec<u8>, String> {
         let mut req = ureq::get(url);
-        if let Some(t) = &self.token {
+        if let Some(t) = self.token.for_url(url)? {
             req = req.header("Authorization", format!("Bearer {t}"));
         }
         let resp = req.call().map_err(|e| format!("GET {url}: {e}"))?;
@@ -127,4 +192,40 @@ pub fn publish_all(registry: &Path, name: &str, versions: &[(&str, &Path)]) -> s
     }
     let text = serde_json::to_string_pretty(&meta).map_err(std::io::Error::other)?;
     crate::write_atomic(&meta_path, text.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scratch;
+
+    #[test]
+    fn hosts_are_lowercased_without_userinfo_or_port() {
+        assert_eq!(host("https://Repo-1.d.codeartifact.us-east-1.amazonaws.com/npm/r/"), "repo-1.d.codeartifact.us-east-1.amazonaws.com");
+        assert_eq!(host("http://u:p@example.com:8080/x?y"), "example.com");
+        assert_eq!(host("https://example.com"), "example.com");
+    }
+
+    #[test]
+    fn a_token_file_is_read_on_every_request() {
+        let dir = scratch("registry-token");
+        let path = dir.join("token");
+        let token = Token { source: TokenSource::File(path.clone()), hosts: Vec::new() };
+        assert!(token.for_url("https://r.example/p").unwrap_err().contains("registry token"));
+        std::fs::write(&path, "one\n").unwrap();
+        assert_eq!(token.for_url("https://r.example/p").unwrap().as_deref(), Some("one"));
+        std::fs::write(&path, "two").unwrap();
+        assert_eq!(token.for_url("https://r.example/p").unwrap().as_deref(), Some("two"));
+    }
+
+    #[test]
+    fn a_token_goes_only_to_the_hosts_named() {
+        let token = Token { source: TokenSource::Value("t".into()), hosts: vec!["codeartifact.example".into()] };
+        assert_eq!(token.for_url("https://d-1.d.codeartifact.example/npm/r").unwrap().as_deref(), Some("t"));
+        assert_eq!(token.for_url("https://codeartifact.example/x").unwrap().as_deref(), Some("t"));
+        assert_eq!(token.for_url("https://evil.example/x").unwrap(), None);
+        assert_eq!(token.for_url("https://notcodeartifact.example/x").unwrap(), None);
+        let anywhere = Token { source: TokenSource::Value("t".into()), hosts: Vec::new() };
+        assert_eq!(anywhere.for_url("https://evil.example/x").unwrap().as_deref(), Some("t"));
+    }
 }

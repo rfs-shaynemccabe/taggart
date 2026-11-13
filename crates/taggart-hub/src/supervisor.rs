@@ -316,6 +316,18 @@ impl Supervisor {
         args
     }
 
+    /// What a daemon needs in its environment to authenticate to the
+    /// CodeArtifact domain, and only there.
+    fn registry_token_env(&self) -> Vec<(&'static str, String)> {
+        match &self.config.codeartifact {
+            Some(domain) => vec![
+                ("TAGGART_REGISTRY_TOKEN_FILE", crate::codeartifact::token_file(&self.config.data).display().to_string()),
+                ("TAGGART_REGISTRY_TOKEN_HOSTS", domain.host.clone()),
+            ],
+            None => Vec::new(),
+        }
+    }
+
     fn start(&self, store: &Store) -> Result<Child, String> {
         let id = &store.id;
         let creating = store.status == StoreStatus::Creating;
@@ -340,6 +352,7 @@ impl Supervisor {
             .arg(self.litestream_config(id))
             .arg("-exec")
             .arg(&exec)
+            .envs(self.registry_token_env())
             .current_dir(&self.config.root)
             .stdin(Stdio::null())
             .stdout(out)
@@ -371,6 +384,7 @@ impl Supervisor {
         let err = out.try_clone().map_err(|e| e.to_string())?;
         let child = Command::new(program)
             .args(args)
+            .envs(self.registry_token_env())
             .current_dir(&self.config.root)
             .stdin(Stdio::null())
             .stdout(out)

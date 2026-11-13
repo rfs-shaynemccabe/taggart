@@ -13,9 +13,9 @@ use taggart_mcp::Daemon;
 use taggart_wire::{ClaimInput, Class, Installed, Page, Reply, Request};
 
 use crate::api::*;
-use crate::auth::Identity;
+use crate::auth::{normal_email, Identity};
 use crate::config::HUB_PRINCIPAL;
-use crate::{blocking, call, now, Caller, Hub, HubError, HubResult, Need};
+use crate::{blocking, call, invites, now, Caller, Hub, HubError, HubResult, Need};
 
 /// The stores `who` may use, with what it may do in each.
 pub fn stores_for(hub: &Hub, who: &Identity) -> HubResult<Vec<(Store, Access)>> {
@@ -166,7 +166,17 @@ pub async fn create_store(State(hub): State<Arc<Hub>>, Caller(who): Caller, Json
         // database or its replica.
         hub.registry.set_status(&id, StoreStatus::Active)?;
         store.status = StoreStatus::Active;
-        let admin = Member { store: id.clone(), principal: who.principal.clone(), tier: Tier::Govern, store_admin: true, added_by: who.principal.clone(), added_at: now() };
+        let admin = Member {
+            store: id.clone(),
+            principal: who.principal.clone(),
+            tier: Tier::Govern,
+            store_admin: true,
+            added_by: who.principal.clone(),
+            added_at: now(),
+            email: who.email.clone(),
+            pending: false,
+            owns: Vec::new(),
+        };
         hub.registry.put_member(&admin)?;
         hub.audit(&who.principal, &id, "create_store", &id, "created");
         Ok((StatusCode::CREATED, Json(store)))
@@ -238,23 +248,59 @@ pub async fn put_member(
     blocking(move || {
         let (store, _) = hub.require(&who, &id, Need::StoreAdmin)?;
         if !principal.contains(':') {
-            return Err(HubError::bad_request(format!("{principal:?} is not a principal, such as person:ann@example.com")));
+            return Err(HubError::bad_request(format!("{principal:?} is not a principal, such as person:<oid> or email:ann@example.com")));
         }
-        if let Some(kind) = kind_claim(&principal) {
+        let detail = format!("{} store_admin={}", body.tier.class().name(), body.store_admin);
+        if let Some(email) = invites::invited(&hub, &principal)? {
+            let principal = invites::principal(&email);
+            let owns = hub.registry.member(&id, &principal)?.map(|m| m.owns).unwrap_or_default();
+            let m = Member {
+                store: id.clone(),
+                principal: principal.clone(),
+                tier: body.tier,
+                store_admin: body.store_admin,
+                added_by: who.principal.clone(),
+                added_at: now(),
+                email: Some(email),
+                pending: true,
+                owns,
+            };
+            hub.registry.put_member(&m)?;
+            hub.recheck_invitations();
+            hub.audit(&who.principal, &id, "put_member", &principal, &format!("invited, {detail}"));
+            return Ok(Json(m));
+        }
+        let email = body.email.as_deref().map(normal_email).filter(|e| !e.is_empty());
+        let mut claims: Vec<String> = kind_claim(&principal).into_iter().collect();
+        if let (Some(e), true) = (&email, principal.starts_with("person:")) {
+            claims.push(invites::gloss_claim(&principal, e));
+        }
+        if !claims.is_empty() {
             check_node("principal", &principal)?;
             let mut d = hub.attach_hub(&store, Class::Write)?;
-            let write = Request::Write { claims: vec![ClaimInput::Text(kind.clone())], stamp: false, request_key: Some(format!("kind:{principal}")) };
+            let key = format!("member:{principal}:{}", email.as_deref().unwrap_or(""));
+            let write = Request::Write { claims: claims.iter().cloned().map(ClaimInput::Text).collect(), stamp: false, request_key: Some(key) };
             let Reply::Outcomes(outcomes) = call(&mut d, write)? else {
                 return Err(HubError::internal("write answered something else"));
             };
-            if let Some(o) = outcomes.iter().find(|o| !o.is_committed()) {
+            if let Some((claim, o)) = claims.iter().zip(&outcomes).find(|(_, o)| !o.is_committed()) {
                 let why = o.why.join("; ");
-                return Err(HubError::new(StatusCode::UNPROCESSABLE_ENTITY, "refused", format!("the store did not take {kind}: {why}")));
+                return Err(HubError::new(StatusCode::UNPROCESSABLE_ENTITY, "refused", format!("the store did not take {claim}: {why}")));
             }
         }
-        let m = Member { store: id.clone(), principal: principal.clone(), tier: body.tier, store_admin: body.store_admin, added_by: who.principal.clone(), added_at: now() };
+        let m = Member {
+            store: id.clone(),
+            principal: principal.clone(),
+            tier: body.tier,
+            store_admin: body.store_admin,
+            added_by: who.principal.clone(),
+            added_at: now(),
+            email,
+            pending: false,
+            owns: Vec::new(),
+        };
         hub.registry.put_member(&m)?;
-        hub.audit(&who.principal, &id, "put_member", &principal, &format!("{} store_admin={}", body.tier.class().name(), body.store_admin));
+        hub.audit(&who.principal, &id, "put_member", &principal, &detail);
         Ok(Json(m))
     })
     .await
@@ -300,7 +346,7 @@ pub fn owners(daemon: &mut Daemon, principal: Option<&str>) -> HubResult<Vec<Own
             .into_iter()
             .filter_map(|r| {
                 let p = principal.map(String::from).or_else(|| r.bindings.get("p").cloned())?;
-                Some(Owner { principal: p, scope: r.bindings.get("s")?.clone(), claim_id: r.claims.first()?.0.clone() })
+                Some(Owner { principal: p, scope: r.bindings.get("s")?.clone(), claim_id: r.claims.first()?.0.clone(), pending: false })
             })
             .collect()),
         r => Err(HubError::internal(format!("query answered {r:?}"))),
@@ -311,7 +357,11 @@ pub async fn list_owners(State(hub): State<Arc<Hub>>, Caller(who): Caller, Path(
     blocking(move || {
         let (store, _) = hub.require(&who, &id, Need::Member(Tier::Read))?;
         let mut d = hub.attach_hub(&store, Class::Read)?;
-        Ok(Json(owners(&mut d, None)?))
+        let mut all = owners(&mut d, None)?;
+        for m in hub.registry.members(&id)?.into_iter().filter(|m| m.pending) {
+            all.extend(m.owns.iter().map(|scope| Owner { principal: m.principal.clone(), scope: scope.clone(), claim_id: String::new(), pending: true }));
+        }
+        Ok(Json(all))
     })
     .await
 }
@@ -330,6 +380,19 @@ pub async fn put_owner(State(hub): State<Arc<Hub>>, Caller(who): Caller, Path(id
         let (store, _) = hub.require(&who, &id, Need::StoreAdmin)?;
         check_node("principal", &body.principal)?;
         check_node("scope", &body.scope)?;
+        if let Some(email) = invites::invited(&hub, &body.principal)? {
+            let principal = invites::principal(&email);
+            let Some(mut invite) = hub.registry.member(&id, &principal)? else {
+                return Err(HubError::not_found(format!("{email} is not invited to {id}: add them as a member first")));
+            };
+            if !invite.owns.contains(&body.scope) {
+                invite.owns.push(body.scope.clone());
+                hub.registry.put_member(&invite)?;
+            }
+            hub.recheck_invitations();
+            hub.audit(&who.principal, &id, "put_owner", &format!("{principal} OWNS {}", body.scope), "pending");
+            return Ok(Json(Owner { principal, scope: body.scope, claim_id: String::new(), pending: true }));
+        }
         let mut d = hub.attach_hub(&store, Class::Write)?;
         let mut claims: Vec<ClaimInput> = kind_claim(&body.principal).into_iter().map(ClaimInput::Text).collect();
         claims.push(ClaimInput::Text(format!("{} MUST OWNS {}", body.principal, body.scope)));
@@ -348,7 +411,7 @@ pub async fn put_owner(State(hub): State<Arc<Hub>>, Caller(who): Caller, Path(id
         }
         hub.audit(&who.principal, &id, "put_owner", &target, "committed");
         let claim_id = owns.id.as_ref().map(|i| i.0.clone()).unwrap_or_default();
-        Ok(Json(Owner { principal: body.principal, scope: body.scope, claim_id }))
+        Ok(Json(Owner { principal: body.principal, scope: body.scope, claim_id, pending: false }))
     })
     .await
 }
@@ -356,6 +419,17 @@ pub async fn put_owner(State(hub): State<Arc<Hub>>, Caller(who): Caller, Path(id
 pub async fn delete_owner(State(hub): State<Arc<Hub>>, Caller(who): Caller, Path(id): Path<String>, Json(body): Json<PutOwner>) -> HubResult<StatusCode> {
     blocking(move || {
         let (store, _) = hub.require(&who, &id, Need::StoreAdmin)?;
+        if let Some(email) = invites::invited(&hub, &body.principal)? {
+            let principal = invites::principal(&email);
+            let target = format!("{principal} OWNS {}", body.scope);
+            let Some(mut invite) = hub.registry.member(&id, &principal)?.filter(|m| m.owns.contains(&body.scope)) else {
+                return Err(HubError::not_found(format!("{target} is not pending in {id}")));
+            };
+            invite.owns.retain(|s| s != &body.scope);
+            hub.registry.put_member(&invite)?;
+            hub.audit(&who.principal, &id, "delete_owner", &target, "withdrawn");
+            return Ok(StatusCode::NO_CONTENT);
+        }
         let mut d = hub.attach_hub(&store, Class::Write)?;
         let target = format!("{} OWNS {}", body.principal, body.scope);
         let get = Request::Get { view: Default::default(), subject: body.principal.clone(), modality: "MUST".into(), relation: "OWNS".into(), object: body.scope.clone() };

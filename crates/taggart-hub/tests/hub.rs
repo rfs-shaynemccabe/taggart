@@ -459,3 +459,65 @@ fn owners_review_what_agents_suggest() {
     assert!(a.text.contains("law/dismissal"), "{}", a.text);
     assert_eq!(review("person:ann").body["items"].as_array().unwrap().len(), 1);
 }
+
+#[test]
+fn invitations_by_email_become_memberships_on_first_sign_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = TestHub::new(dir.path(), |c| c.pending_domains = vec!["icsfl.com".into()]);
+    let id = h.create("Invites");
+    h.declare(&id, &["path:web/ MUST IS Scope"]);
+    let members = format!("/v1/stores/{id}/members");
+    let owners = format!("/v1/stores/{id}/owners");
+
+    // Only the hub's domains take invitations, and an invitation writes nothing.
+    let a = h.rest(Method::PUT, &format!("{members}/email:eve@example.com"), ADMIN, Some(json!({ "tier": "read" })));
+    assert_eq!(a.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", a.text);
+    let head = h.head(&id);
+    let a = h.rest(Method::PUT, &format!("{members}/email:Alice@ICSFL.com"), ADMIN, Some(json!({ "tier": "write" })));
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+    assert_eq!(a.body["principal"], "email:alice@icsfl.com");
+    assert_eq!(a.body["pending"], true, "{}", a.text);
+    let a = h.rest(Method::PUT, &owners, ADMIN, Some(json!({ "principal": "email:alice@icsfl.com", "scope": "path:web/" })));
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+    assert_eq!(a.body["pending"], true, "{}", a.text);
+    let a = h.rest(Method::PUT, &owners, ADMIN, Some(json!({ "principal": "email:bob@icsfl.com", "scope": "path:web/" })));
+    assert_eq!(a.status, StatusCode::NOT_FOUND, "an owner is invited as a member first: {}", a.text);
+    let a = h.rest(Method::GET, &owners, ADMIN, None);
+    assert!(a.body.as_array().unwrap().iter().any(|o| o["principal"] == "email:alice@icsfl.com" && o["pending"] == true), "{}", a.text);
+    assert_eq!(h.head(&id), head, "nothing is written until she signs in");
+    assert_eq!(h.rest(Method::GET, "/v1/stores", "email:alice@icsfl.com", None).status, StatusCode::UNAUTHORIZED, "no one calls as an invitation");
+
+    // Her first call, by oid with that email, makes the invitation hers.
+    let alice = |path: &str| h.send(Method::GET, path, &[("x-taggart-dev-principal", "person:oid-alice"), ("x-taggart-dev-email", "alice@icsfl.com")], None);
+    let a = alice("/v1/stores");
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+    assert_eq!(a.body[0]["id"], id.as_str(), "{}", a.text);
+    assert_eq!(alice(&format!("/v1/stores/{id}")).body["access"]["tier"], "write");
+    let a = h.rest(Method::GET, &members, ADMIN, None);
+    let rows = a.body.as_array().unwrap();
+    assert!(!rows.iter().any(|m| m["principal"] == "email:alice@icsfl.com"), "{}", a.text);
+    let row = rows.iter().find(|m| m["principal"] == "person:oid-alice").unwrap_or_else(|| panic!("{}", a.text));
+    assert_eq!(row["email"], "alice@icsfl.com");
+    assert_eq!(row["tier"], "write");
+    let a = h.rest(Method::GET, &owners, ADMIN, None);
+    let own = a.body.as_array().unwrap();
+    assert!(own.iter().any(|o| o["principal"] == "person:oid-alice" && o["scope"] == "path:web/" && o["claimId"] != ""), "{}", a.text);
+    assert!(!own.iter().any(|o| o["pending"] == true), "{}", a.text);
+    let mut mcp = Mcp::new(&h, &format!("/mcp/s/{id}"), ADMIN);
+    assert_eq!(mcp.initialize().status, StatusCode::OK);
+    let (out, _) = mcp.call("query", json!({ "pattern": "person:oid-alice MUST IS ?k" }));
+    assert_eq!(out["value"]["items"][0]["bindings"]["k"], "Human", "{out}");
+
+    // Again is a no-op; a later invitation is still picked up.
+    let head = h.head(&id);
+    assert_eq!(alice("/v1/stores").status, StatusCode::OK);
+    assert_eq!(h.head(&id), head);
+    let later = h.create("Later");
+    let a = h.rest(Method::PUT, &format!("/v1/stores/{later}/members/email:alice@icsfl.com"), ADMIN, Some(json!({ "tier": "read" })));
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+    let a = alice("/v1/stores");
+    assert_eq!(a.body.as_array().unwrap().len(), 2, "{}", a.text);
+
+    let audit = std::fs::read_to_string(dir.path().join("audit.log")).unwrap();
+    assert!(audit.contains("\"action\":\"claim_invitation\""), "{audit}");
+}

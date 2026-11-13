@@ -11,12 +11,16 @@ pub mod admin;
 pub mod api;
 pub mod archive;
 pub mod auth;
+pub mod codeartifact;
 pub mod config;
+pub mod invites;
 pub mod mcp;
 pub mod registry;
 pub mod review;
+pub mod secrets;
 pub mod supervisor;
 
+use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::io::Write as _;
 use std::sync::{Arc, Mutex};
@@ -35,7 +39,7 @@ use taggart_wire::{Class, Reply, Request, Transport};
 use crate::api::{Access, ErrorBody, Store, Tier};
 use crate::archive::Archive;
 use crate::auth::Identity;
-use crate::config::{Config, HUB_PRINCIPAL};
+use crate::config::{Auth, Config, HUB_PRINCIPAL};
 use crate::registry::Registry;
 use crate::supervisor::Supervisor;
 
@@ -131,13 +135,25 @@ pub struct Hub {
     pub supervisor: Supervisor,
     pub sessions: mcp::Sessions,
     audit: Mutex<Option<File>>,
+    /// The people whose invitations this process has claimed already.
+    invitations_checked: Mutex<HashSet<String>>,
 }
 
 impl Hub {
     /// The hub `config` describes. `runtime` serves the AWS clients' calls,
     /// which are made from blocking threads; call this outside it.
-    pub fn open(config: Config, runtime: &tokio::runtime::Handle) -> Result<Arc<Hub>, String> {
+    pub fn open(mut config: Config, runtime: &tokio::runtime::Handle) -> Result<Arc<Hub>, String> {
         std::fs::create_dir_all(&config.data).map_err(|e| format!("{}: {e}", config.data.display()))?;
+        if let Auth::JwtSecretIn { asm_path, issuer, audience } = &config.auth {
+            let secret = secrets::jwt_secret(asm_path, runtime)?;
+            config.auth = Auth::Jwt { secret, issuer: issuer.clone(), audience: audience.clone() };
+        }
+        if let Some(domain) = &config.codeartifact {
+            if let Err(e) = codeartifact::start(domain, config.codeartifact_role.as_deref(), &codeartifact::token_file(&config.data), runtime) {
+                eprintln!("taggart-hub: {e}; the daemons get TAGGART_REGISTRY_TOKEN, if set, instead");
+                config.codeartifact = None;
+            }
+        }
         let registry = registry::open(&config.registry, runtime)?;
         let archive = archive::open(&config.archive, runtime)?;
         let audit = match &config.audit {
@@ -152,7 +168,22 @@ impl Hub {
             registry,
             archive,
             audit: Mutex::new(audit),
+            invitations_checked: Mutex::new(HashSet::new()),
         }))
+    }
+
+    fn invitations_checked(&self, principal: &str) -> bool {
+        self.invitations_checked.lock().expect("the invitations lock").contains(principal)
+    }
+
+    fn mark_invitations_checked(&self, principal: &str) {
+        self.invitations_checked.lock().expect("the invitations lock").insert(principal.to_string());
+    }
+
+    /// Has every caller's invitations looked up again on their next
+    /// request: after an invitation is made, for someone already seen.
+    pub fn recheck_invitations(&self) {
+        self.invitations_checked.lock().expect("the invitations lock").clear();
     }
 
     pub fn is_platform_admin(&self, who: &Identity) -> bool {
@@ -254,17 +285,25 @@ pub fn unauthorized(hub: &Hub, why: &str) -> Response {
     r
 }
 
-pub fn identify(hub: &Hub, headers: &HeaderMap) -> Result<Identity, Response> {
+/// The caller, once any invitations to their email are theirs.
+pub async fn identify(hub: &Arc<Hub>, headers: &HeaderMap) -> Result<Identity, Response> {
     let h = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
-    auth::identify(&hub.config.auth, h("authorization"), h(auth::DEV_PRINCIPAL_HEADER), h(auth::DEV_ROLES_HEADER), now() as i64)
-        .map_err(|why| unauthorized(hub, &why))
+    let dev = auth::DevHeaders { principal: h(auth::DEV_PRINCIPAL_HEADER), roles: h(auth::DEV_ROLES_HEADER), email: h(auth::DEV_EMAIL_HEADER) };
+    let who = auth::identify(&hub.config.auth, h("authorization"), dev, now() as i64).map_err(|why| unauthorized(hub, &why))?;
+    if who.email.is_some() {
+        let (h, w) = (hub.clone(), who.clone());
+        if let Err(e) = blocking(move || h.claim_invitations(&w)).await {
+            eprintln!("taggart-hub: claiming {}'s invitations: {}", who.principal, e.message);
+        }
+    }
+    Ok(who)
 }
 
 impl FromRequestParts<Arc<Hub>> for Caller {
     type Rejection = Response;
 
     async fn from_request_parts(parts: &mut Parts, hub: &Arc<Hub>) -> Result<Caller, Response> {
-        identify(hub, &parts.headers).map(Caller)
+        identify(hub, &parts.headers).await.map(Caller)
     }
 }
 

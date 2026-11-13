@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub const USAGE: &str = "usage: taggart-hub [--dev] [--listen ADDR] [--data DIR] [--registry URL] [--replica URL] [--archive URL]
-                   [--litestream PATH] [--taggartd PATH|self] [--root DIR] [--law-registry URL] [--prebuilt] [--embed]
+                   [--litestream PATH] [--taggartd PATH|self] [--root DIR] [--law-registry URL] [--codeartifact URL]
+                   [--prebuilt] [--embed]
        taggart-hub taggartd TAGGARTD_FLAGS...
   --dev           local mode: data, registry, replica and archive under ./target/hub, and the
                   X-Taggart-Dev-Principal header instead of a token
@@ -19,11 +20,16 @@ pub const USAGE: &str = "usage: taggart-hub [--dev] [--listen ADDR] [--data DIR]
                   (TAGGARTD; default taggartd beside this binary if there is one, else self)
   --root          what taggartd's file:// specifiers are relative to (TAGGART_HUB_ROOT; default .)
   --law-registry  taggartd's law registry (TAGGART_HUB_LAW_REGISTRY)
+  --codeartifact  a CodeArtifact repository endpoint, whose domain's token the hub fetches and refreshes
+                  for taggartd's registry requests to that host (TAGGART_HUB_CODEARTIFACT; default the
+                  law registry, when that is CodeArtifact)
   --prebuilt      taggartd takes laws an earlier build left under target/ (TAGGART_HUB_PREBUILT)
   --embed         taggartd embeds with bge-small
-Also: JWT_SECRET, JWT_ISSUER, JWT_AUDIENCE, AUTHORIZATION_SERVER, TAGGART_HUB_PUBLIC_URL,
+Also: JWT_SECRET (or ASM_PATH, a Secrets Manager secret holding OAuth.JWTSecret), JWT_ISSUER, JWT_AUDIENCE,
+AUTHORIZATION_SERVER, TAGGART_HUB_PUBLIC_URL, TAGGART_HUB_CODEARTIFACT_ROLE (a role to fetch the token as),
 TAGGART_HUB_IDLE_STOP (seconds), TAGGART_HUB_MAX_RUNNING, TAGGART_DEFAULT_KERNELS (comma-separated
-files), TAGGART_HUB_KERNELS_DIR, TAGGART_HUB_AUDIT (file), TAGGART_HUB_ADMINS (comma-separated principals).";
+files), TAGGART_HUB_KERNELS_DIR, TAGGART_HUB_AUDIT (file), TAGGART_HUB_ADMINS (comma-separated principals),
+TAGGART_HUB_PENDING_DOMAINS (comma-separated email domains members may be invited by before they sign in).";
 
 /// The principal the hub writes as, and every store's genesis owner.
 pub const HUB_PRINCIPAL: &str = "app:taggart-hub";
@@ -45,6 +51,9 @@ pub enum Auth {
     Dev,
     /// A platform JWT, HS256 with this secret.
     Jwt { secret: String, issuer: Option<String>, audience: Option<String> },
+    /// A platform JWT whose secret is `OAuth.JWTSecret` in this Secrets
+    /// Manager secret; `Hub::open` reads it and makes this `Jwt`.
+    JwtSecretIn { asm_path: String, issuer: Option<String>, audience: Option<String> },
 }
 
 #[derive(Clone, Debug)]
@@ -63,6 +72,10 @@ pub struct Config {
     pub taggartd: Taggartd,
     pub root: PathBuf,
     pub law_registry: Option<String>,
+    /// The CodeArtifact domain whose token the daemons send to its host.
+    pub codeartifact: Option<crate::codeartifact::Domain>,
+    /// A role, in the domain's account, the hub fetches that token as.
+    pub codeartifact_role: Option<String>,
     pub prebuilt: bool,
     pub embed: bool,
     /// How long a store with no use runs before it is stopped.
@@ -80,6 +93,8 @@ pub struct Config {
     /// Principals that are platform administrators besides those whose
     /// token's roles say so.
     pub admins: Vec<String>,
+    /// The email domains members may be invited by before they sign in.
+    pub pending_domains: Vec<String>,
     /// How long to wait for a store's daemon to answer after starting it.
     pub start_timeout: Duration,
 }
@@ -121,7 +136,8 @@ impl Config {
         while let Some(arg) = it.next() {
             match arg.as_str() {
                 "--dev" | "--prebuilt" | "--embed" => flags.push((arg, None)),
-                "--listen" | "--data" | "--registry" | "--replica" | "--archive" | "--litestream" | "--taggartd" | "--root" | "--law-registry" => {
+                "--listen" | "--data" | "--registry" | "--replica" | "--archive" | "--litestream" | "--taggartd" | "--root" | "--law-registry"
+                | "--codeartifact" => {
                     let v = it.next().ok_or_else(|| format!("{arg} needs a value"))?;
                     flags.push((arg, Some(v)));
                 }
@@ -151,10 +167,11 @@ impl Config {
             None => return Err("--replica (TAGGART_HUB_REPLICA) is required: file://DIR or s3://BUCKET/PREFIX".into()),
         };
         let archive = flag("--archive").or_else(|| env("TAGGART_HUB_ARCHIVE")).unwrap_or_else(|| hub_dir.join("archive").display().to_string());
-        let auth = match env("JWT_SECRET") {
+        let auth = match (env("JWT_SECRET"), env("ASM_PATH")) {
             _ if dev => Auth::Dev,
-            Some(secret) => Auth::Jwt { secret, issuer: env("JWT_ISSUER"), audience: env("JWT_AUDIENCE") },
-            None => return Err("JWT_SECRET is required, unless --dev".into()),
+            (Some(secret), _) => Auth::Jwt { secret, issuer: env("JWT_ISSUER"), audience: env("JWT_AUDIENCE") },
+            (None, Some(asm_path)) => Auth::JwtSecretIn { asm_path, issuer: env("JWT_ISSUER"), audience: env("JWT_AUDIENCE") },
+            (None, None) => return Err("JWT_SECRET or ASM_PATH is required, unless --dev".into()),
         };
         let taggartd = match flag("--taggartd").or_else(|| env("TAGGARTD")) {
             Some(s) if s == "self" => this_hub()?,
@@ -163,6 +180,14 @@ impl Config {
                 Some(p) => Taggartd::Path(p),
                 None => this_hub()?,
             },
+        };
+        let law_registry = flag("--law-registry").or_else(|| env("TAGGART_HUB_LAW_REGISTRY"));
+        let codeartifact = match flag("--codeartifact").or_else(|| env("TAGGART_HUB_CODEARTIFACT")) {
+            Some(url) => Some(
+                crate::codeartifact::Domain::parse(&url)
+                    .ok_or_else(|| format!("--codeartifact {url} is not a CodeArtifact repository endpoint"))?,
+            ),
+            None => law_registry.as_deref().and_then(crate::codeartifact::Domain::parse),
         };
         let public_url = env("TAGGART_HUB_PUBLIC_URL").unwrap_or_else(|| format!("http://{listen}"));
         let max_running = match env("TAGGART_HUB_MAX_RUNNING") {
@@ -182,7 +207,9 @@ impl Config {
             litestream: PathBuf::from(flag("--litestream").or_else(|| env("LITESTREAM")).unwrap_or_else(|| "litestream".into())),
             taggartd,
             root: absolute(PathBuf::from(flag("--root").or_else(|| env("TAGGART_HUB_ROOT")).unwrap_or_else(|| ".".into()))),
-            law_registry: flag("--law-registry").or_else(|| env("TAGGART_HUB_LAW_REGISTRY")),
+            law_registry,
+            codeartifact,
+            codeartifact_role: env("TAGGART_HUB_CODEARTIFACT_ROLE"),
             prebuilt: has("--prebuilt") || env("TAGGART_HUB_PREBUILT").is_some(),
             embed: has("--embed"),
             idle_stop: secs("TAGGART_HUB_IDLE_STOP", 30 * 60)?,
@@ -192,6 +219,7 @@ impl Config {
             default_kernels: list(env("TAGGART_DEFAULT_KERNELS")).into_iter().map(|p| absolute(PathBuf::from(p))).collect(),
             audit: env("TAGGART_HUB_AUDIT").map(PathBuf::from),
             admins: list(env("TAGGART_HUB_ADMINS")),
+            pending_domains: list(env("TAGGART_HUB_PENDING_DOMAINS")).into_iter().map(|d| d.to_ascii_lowercase()).collect(),
             start_timeout: secs("TAGGART_HUB_START_TIMEOUT", 120)?,
         })
     }
@@ -214,6 +242,8 @@ impl Config {
             taggartd: Taggartd::Hub(hub.to_path_buf()),
             root: absolute(PathBuf::from(".")),
             law_registry: None,
+            codeartifact: None,
+            codeartifact_role: None,
             prebuilt: false,
             embed: false,
             idle_stop: Duration::from_secs(30 * 60),
@@ -223,6 +253,7 @@ impl Config {
             default_kernels: Vec::new(),
             audit: Some(dir.join("audit.log")),
             admins: Vec::new(),
+            pending_domains: Vec::new(),
             start_timeout: Duration::from_secs(300),
         }
     }
@@ -250,5 +281,15 @@ mod tests {
         let c = Config::parse(["--dev", "--taggartd", "self", "--replica", "s3://b/p/"].map(String::from)).unwrap();
         assert_eq!(c.taggartd, Taggartd::Hub(std::env::current_exe().unwrap()));
         assert_eq!(c.replica, "s3://b/p");
+    }
+
+    #[test]
+    fn a_codeartifact_law_registry_names_the_token_domain() {
+        let url = "https://d-679500838013.d.codeartifact.us-east-1.amazonaws.com/npm/r/";
+        let c = Config::parse(["--dev", "--law-registry", url].map(String::from)).unwrap();
+        assert_eq!(c.codeartifact.map(|d| d.domain), Some("d".to_string()));
+        let c = Config::parse(["--dev", "--law-registry", "file://laws"].map(String::from)).unwrap();
+        assert_eq!(c.codeartifact, None);
+        assert!(Config::parse(["--dev", "--codeartifact", "https://example.com/"].map(String::from)).unwrap_err().contains("CodeArtifact"));
     }
 }

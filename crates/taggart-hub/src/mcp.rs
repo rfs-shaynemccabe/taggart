@@ -265,7 +265,7 @@ pub async fn post_bound(
 }
 
 async fn post(hub: Arc<Hub>, store: Option<String>, q: HashMap<String, String>, headers: HeaderMap, body: String) -> Response {
-    let identity = match identify(&hub, &headers) {
+    let identity = match identify(&hub, &headers).await {
         Ok(i) => i,
         Err(r) => return r,
     };
@@ -371,7 +371,7 @@ pub async fn get() -> Response {
 }
 
 pub async fn delete(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response {
-    let identity = match identify(&hub, &headers) {
+    let identity = match identify(&hub, &headers).await {
         Ok(i) => i,
         Err(r) => return r,
     };

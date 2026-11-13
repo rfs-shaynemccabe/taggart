@@ -423,7 +423,7 @@ Settings: `taggart.server.path`, `taggart.store`, `taggart.trace.server`. See [s
 | `TAGGARTD_PAUSE_GRACE_MS` | `taggartd` | How long a paused extractor is held before it is stopped (default 30000) |
 | `TAGGARTD_RETRY_BACKOFF_MS` | `taggartd` | Backoff before retrying a failed extraction in `run_jobs` (default 250) |
 | `TAGGART_MCP_WAIT_MS` | `taggart-mcp` | How long a tool call waits on an operation (default 25000) |
-| `TAGGART_REGISTRY`, `TAGGART_REGISTRY_TOKEN` | runner | Package registry and its bearer token |
+| `TAGGART_REGISTRY`, `TAGGART_REGISTRY_TOKEN`, `TAGGART_REGISTRY_TOKEN_FILE`, `TAGGART_REGISTRY_TOKEN_HOSTS` | runner | Package registry, its bearer token (or a file read per request), and the hosts the token goes to (comma-separated, subdomains included; every host when unset) |
 | `TAGGART_INFERENCE_URL`, `TAGGART_INFERENCE_TOKEN`, `TAGGART_INFERENCE_TOKEN_FILE`, `TAGGART_INFERENCE_LOG` | `producer:inference` | Inference-Server endpoint, token (or a file read per request), and a JSON-lines call log |
 | `TAGGART_CONFLUENCE_RELAY`, `TAGGART_CONFLUENCE_CLOUD_ID` | `producer:confluence` | Override the relay URL and Atlassian cloud id in the producer's config |
 | `TAGGART_CONFLUENCE_TOKEN`, `TAGGART_CONFLUENCE_TOKEN_FILE`, `TAGGART_CONFLUENCE_LOG` | `producer:confluence` | A member's user JWT for the relay (or a file read per request), and a JSON-lines fetch log |
