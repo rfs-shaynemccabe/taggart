@@ -105,7 +105,7 @@ mod tests {
 
     #[test]
     fn claim_text_reports_the_content() {
-        let rev = Revision { node: "n".into(), rev: "r1".into(), parents: vec![], content: b"n IS Module".to_vec() };
+        let rev = Revision { node: "n".into(), rev: "r1".into(), content: b"n IS Module".to_vec(), ..Revision::default() };
         assert_eq!(ClaimText::extract(rev, None).unwrap().claims, "n IS Module");
     }
 }

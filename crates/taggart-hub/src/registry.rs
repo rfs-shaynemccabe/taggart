@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use crate::api::{Dialect, Member, Store, StoreStatus};
+use crate::api::{Dialect, Job, Member, Store, StoreStatus, Task};
 
 pub trait Registry: Send + Sync {
     fn store(&self, id: &str) -> Result<Option<Store>, String>;
@@ -23,6 +23,17 @@ pub trait Registry: Send + Sync {
 
     fn put_dialect(&self, dialect: &Dialect) -> Result<(), String>;
     fn dialects(&self, store: &str) -> Result<Vec<Dialect>, String>;
+
+    /// Ingest jobs and their tasks, which the hub alone changes, under its
+    /// ingest lock.
+    fn put_job(&self, job: &Job) -> Result<(), String>;
+    fn jobs(&self, store: &str) -> Result<Vec<Job>, String>;
+    fn put_tasks(&self, tasks: &[Task]) -> Result<(), String>;
+    fn tasks(&self, store: &str, job: &str) -> Result<Vec<Task>, String>;
+
+    fn job(&self, store: &str, id: &str) -> Result<Option<Job>, String> {
+        Ok(self.jobs(store)?.into_iter().find(|j| j.id == id))
+    }
 
     fn member(&self, store: &str, principal: &str) -> Result<Option<Member>, String> {
         Ok(self.members(store)?.into_iter().find(|m| m.principal == principal))
@@ -56,6 +67,10 @@ struct Contents {
     members: Vec<Member>,
     #[serde(default)]
     dialects: Vec<Dialect>,
+    #[serde(default)]
+    jobs: Vec<Job>,
+    #[serde(default)]
+    tasks: Vec<Task>,
 }
 
 /// The registry in one JSON file, rewritten whole on each change.
@@ -146,14 +161,42 @@ impl Registry for FileRegistry {
     fn dialects(&self, store: &str) -> Result<Vec<Dialect>, String> {
         Ok(self.read(|c| c.dialects.iter().filter(|d| d.store == store).cloned().collect()))
     }
+
+    fn put_job(&self, job: &Job) -> Result<(), String> {
+        self.change(|c| match c.jobs.iter_mut().find(|j| j.store == job.store && j.id == job.id) {
+            Some(j) => *j = job.clone(),
+            None => c.jobs.push(job.clone()),
+        })
+    }
+
+    fn jobs(&self, store: &str) -> Result<Vec<Job>, String> {
+        Ok(self.read(|c| c.jobs.iter().filter(|j| j.store == store).cloned().collect()))
+    }
+
+    fn put_tasks(&self, tasks: &[Task]) -> Result<(), String> {
+        self.change(|c| {
+            for task in tasks {
+                match c.tasks.iter_mut().find(|t| t.store == task.store && t.job == task.job && t.id == task.id) {
+                    Some(t) => *t = task.clone(),
+                    None => c.tasks.push(task.clone()),
+                }
+            }
+        })
+    }
+
+    fn tasks(&self, store: &str, job: &str) -> Result<Vec<Task>, String> {
+        Ok(self.read(|c| c.tasks.iter().filter(|t| t.store == store && t.job == job).cloned().collect()))
+    }
 }
 
 #[cfg(feature = "aws")]
 mod dynamo {
     //! Three tables: stores keyed by `id`; members keyed by `store` and
     //! `principal`, with the GSI `by-principal` on `principal`; dialects
-    //! keyed by `store` and `key` (`<at>#<sha>`). Each item holds the
-    //! record's JSON in `doc`, beside its keys.
+    //! keyed by `store` and `key` (`<at>#<sha>`). A fourth, optional, for
+    //! ingest: keyed by `store` and `key`, `job#<id>` for a job and
+    //! `task#<job>#<id>` for its tasks. Each item holds the record's JSON
+    //! in `doc`, beside its keys.
 
     use aws_sdk_dynamodb::types::AttributeValue;
     use aws_sdk_dynamodb::Client;
@@ -162,7 +205,7 @@ mod dynamo {
     use std::collections::HashMap;
 
     use super::Registry;
-    use crate::api::{Dialect, Member, Store, StoreStatus};
+    use crate::api::{Dialect, Job, Member, Store, StoreStatus, Task};
 
     pub struct DynamoRegistry {
         client: Client,
@@ -170,6 +213,7 @@ mod dynamo {
         stores: String,
         members: String,
         dialects: String,
+        ingest: Option<String>,
     }
 
     fn table(name: &str) -> Result<String, String> {
@@ -202,10 +246,21 @@ mod dynamo {
                 stores: table("TAGGART_STORES_TABLE")?,
                 members: table("TAGGART_MEMBERS_TABLE")?,
                 dialects: table("TAGGART_DIALECTS_TABLE")?,
+                ingest: table("TAGGART_INGEST_TABLE").ok(),
             })
         }
 
+        fn ingest(&self) -> Result<&str, String> {
+            self.ingest.as_deref().ok_or_else(|| "TAGGART_INGEST_TABLE is required for ingest".to_string())
+        }
+
         fn query<T: DeserializeOwned>(&self, table: &str, index: Option<&str>, key: &str, value: &str) -> Result<Vec<T>, String> {
+            self.query_prefix(table, index, key, value, None)
+        }
+
+        /// The items whose partition `key` is `value`, and whose sort key
+        /// `key` starts with `prefix` when one is given.
+        fn query_prefix<T: DeserializeOwned>(&self, table: &str, index: Option<&str>, key: &str, value: &str, prefix: Option<&str>) -> Result<Vec<T>, String> {
             let mut out = Vec::new();
             let mut start = None;
             loop {
@@ -213,10 +268,17 @@ mod dynamo {
                     .client
                     .query()
                     .table_name(table)
-                    .key_condition_expression("#k = :v")
                     .expression_attribute_names("#k", key)
                     .expression_attribute_values(":v", s(value))
-                    .set_exclusive_start_key(start);
+                    .set_exclusive_start_key(start)
+                    .consistent_read(index.is_none());
+                q = match prefix {
+                    Some(p) => q
+                        .key_condition_expression("#k = :v AND begins_with(#s, :p)")
+                        .expression_attribute_names("#s", "key")
+                        .expression_attribute_values(":p", s(p)),
+                    None => q.key_condition_expression("#k = :v"),
+                };
                 if let Some(i) = index {
                     q = q.index_name(i);
                 }
@@ -323,6 +385,28 @@ mod dynamo {
 
         fn dialects(&self, store: &str) -> Result<Vec<Dialect>, String> {
             self.query(&self.dialects, None, "store", store)
+        }
+
+        fn put_job(&self, job: &Job) -> Result<(), String> {
+            let put = self.client.put_item().table_name(self.ingest()?).item("store", s(&job.store)).item("key", s(&format!("job#{}", job.id))).item("doc", doc(job)).send();
+            self.runtime.block_on(put).map(|_| ()).map_err(fail)
+        }
+
+        fn jobs(&self, store: &str) -> Result<Vec<Job>, String> {
+            self.query_prefix(self.ingest()?, None, "store", store, Some("job#"))
+        }
+
+        fn put_tasks(&self, tasks: &[Task]) -> Result<(), String> {
+            let table = self.ingest()?;
+            for t in tasks {
+                let put = self.client.put_item().table_name(table).item("store", s(&t.store)).item("key", s(&format!("task#{}#{}", t.job, t.id))).item("doc", doc(t)).send();
+                self.runtime.block_on(put).map_err(fail)?;
+            }
+            Ok(())
+        }
+
+        fn tasks(&self, store: &str, job: &str) -> Result<Vec<Task>, String> {
+            self.query_prefix(self.ingest()?, None, "store", store, Some(&format!("task#{job}#")))
         }
     }
 }

@@ -543,7 +543,7 @@ impl ExtractRun {
                 }
             }
         }
-        let input = match Sources::revision(&svc.engine, &self.node, Some(&self.rev)) {
+        let input = match Sources::input(&svc.engine, &self.extractor, &self.node, Some(&self.rev)) {
             Ok(input) => input,
             Err(e) => {
                 svc.sources.give_back(lent);

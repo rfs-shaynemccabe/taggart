@@ -195,19 +195,11 @@ impl Sources {
             State::Ready { .. } => return Err(format!("{extractor} is a producer, not an extractor")),
             State::Disabled(why) => return Err(format!("{extractor} is disabled: {why}")),
         };
-        let log = &engine.stores().log;
-        let info = match rev {
-            Some(r) => log.revision(node, r),
-            None => log.head_revision(node),
-        }
-        .ok_or_else(|| format!("{node} has no revision{}", rev.map(|r| format!(" {r}")).unwrap_or_default()))?;
-        let r = info.revision;
-        let content = engine.stores().blobs.get(&r.content_hash).ok_or_else(|| format!("{node}@{} has no content", r.rev))?;
-        let input = Revision { node: node.to_string(), rev: r.rev.clone(), parents: r.parents.clone(), content };
+        let input = Sources::input(engine, extractor, node, rev)?;
         let out = match runner.extract(&input) {
             Ok(o) => o,
             Err(e) => {
-                let why = format!("{extractor} failed on {node}@{}: {e}", r.rev);
+                let why = format!("{extractor} failed on {node}@{}: {e}", input.rev);
                 engine.raise_health(&why);
                 return Err(why);
             }
@@ -219,7 +211,7 @@ impl Sources {
                 engine.raise_health(&format!("{extractor} wrote {}@{}, which could not be recorded: {e}", p.node, p.rev));
             }
         }
-        Ok(engine.run_extractor_as(extractor, &fingerprint, resolved.spec.version(), node, &r.rev, out.claims))
+        Ok(engine.run_extractor_as(extractor, &fingerprint, resolved.spec.version(), node, &input.rev, out.claims))
     }
 
     /// Whether `extractor` is a declared extractor that is ready to run,
@@ -269,7 +261,21 @@ impl Sources {
         .ok_or_else(|| format!("{node} has no revision{}", rev.map(|r| format!(" {r}")).unwrap_or_default()))?;
         let r = info.revision;
         let content = engine.stores().blobs.get(&r.content_hash).ok_or_else(|| format!("{node}@{} has no content", r.rev))?;
-        Ok(Revision { node: node.to_string(), rev: r.rev.clone(), parents: r.parents.clone(), content })
+        Ok(Revision { node: node.to_string(), rev: r.rev.clone(), parents: r.parents.clone(), content, context: Vec::new() })
+    }
+
+    /// The revision `extractor` reads, as [`Sources::revision`], with the
+    /// revisions it was produced from as its context when the extractor
+    /// declares `HAS context: inputs`.
+    pub fn input<B: Backend>(engine: &Engine<B>, extractor: &str, node: &str, rev: Option<&str>) -> Result<Revision, String> {
+        let mut input = Sources::revision(engine, node, rev)?;
+        if engine.reads_inputs(extractor) {
+            let inputs = engine.stores().log.revision(node, &input.rev).and_then(|i| i.revision.inputs).unwrap_or_default();
+            for p in inputs {
+                input.context.push(Sources::revision(engine, &p.node, Some(&p.rev))?);
+            }
+        }
+        Ok(input)
     }
 
     /// Runs every ready extractor over the head of `node`.

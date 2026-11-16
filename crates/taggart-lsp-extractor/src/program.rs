@@ -123,13 +123,13 @@ pub fn programs(
     Ok((out, pages))
 }
 
-fn is_config(path: &str) -> bool {
+pub(crate) fn is_config(path: &str) -> bool {
     matches!(path.rsplit('/').next(), Some("tsconfig.json" | "jsconfig.json"))
 }
 
 /// The config tsc reads `file` with: the nearest directory's above it,
 /// `tsconfig.json` before `jsconfig.json`.
-fn nearest_config<'a>(file: &str, configs: &[&'a String]) -> Option<&'a String> {
+pub(crate) fn nearest_config<'a>(file: &str, configs: &[&'a String]) -> Option<&'a String> {
     let mut dir = parent(file);
     loop {
         let at = |name: &str| if dir.is_empty() { name.to_string() } else { format!("{dir}/{name}") };

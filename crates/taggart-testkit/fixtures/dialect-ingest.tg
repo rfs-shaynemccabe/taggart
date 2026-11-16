@@ -1,0 +1,124 @@
+; dialect/ingest: a repository read in segments, as the hub's ingest path
+; reads each commit a GitHub Action sends it. Installed on top of
+; dialect/code in the ai-platform store.
+;
+; A commit is recorded as `repo:<name>` (a tree, the canonical pack of the
+; commit). extractor:segment cuts it into segments of at most 400 files of
+; one language, and records two revisions per segment, both reading the
+; commit's:
+;
+; - `seg:<repo>/<lang>/<dir>`, the segment's files: the first pass
+;   (extractor:lsp-decl and its siblings) reports what they are and declare,
+;   which rests on no other file;
+; - `link:<repo>/<lang>/<dir>`, a manifest of the files they depend on, with
+;   their hashes: the second pass (extractor:lsp-link and its siblings) reads
+;   those from the commit, its context, and reports what the segment's files
+;   use and implement.
+;
+; Each revision is named by its content, so a commit that changes one file
+; re-reads one segment, and re-links it and the segments that depend on it.
+; The hub runs the second pass only once every first pass of the commit has
+; finished. Every node keeps the name the single-pass extractors give it
+; (`mod:repo:<name>/<path>`), whatever the segments.
+;
+; dialect/code's extractor:lsp, extractor:lsp-rust, extractor:lsp-csharp
+; and extractor:lsp-json read any Tree, so they would read each commit, and
+; each segment, whole. Below they are given `Tree #glob:snapshot:*`, for
+; trees recorded by hand. An input is not functional, so the store owner also
+; retracts their `HAS input: Tree`, after installing this:
+;
+;   retract `extractor:lsp MUST HAS input: Tree` (and -rust, -csharp, -json)
+;
+; C# is read in one pass: its trees are snapshots.
+;
+; Claims are admitted one at a time, in file order, so every type, relation
+; and attribute is declared before anything uses it.
+
+dialect/ingest MUST IS Dialect
+  HAS version: 1
+  HAS gloss: "A repository's commits, read in segments: each segment's declarations, then what they use"
+  EXTENDS dialect/code
+
+Segment MUST IS Type
+  HAS gloss: "A part of a repository's commit read in one extractor run: the seg: revision of its files, or the link: manifest of what they read"
+
+context MUST IS Attribute
+  HAS gloss: "For an extractor: what it reads besides its input; `inputs` is the revisions its input was produced from"
+  DOMAIN Extractor
+  RANGE Text
+
+; ---------------------------------------------------------------- the cut
+
+; Starts no language server: it reads the commit's text, so it takes
+; seconds on the largest repository.
+extractor:segment MUST IS Extractor
+  HAS implementation: `file://target/sources/segment-process@sha256:{{segment-process}}`
+  HAS anchor: artifact
+  HAS input: `Tree #glob:repo:*`
+  EMITS IS
+
+; ---------------------------------------------------------------- first pass
+
+extractor:lsp-decl MUST IS Extractor
+  HAS implementation: `file://target/sources/lsp-decl-process@sha256:{{lsp-decl-process}}`
+  HAS anchor: artifact
+  HAS input: `Tree #glob:seg:*/ts/**`
+  EMITS IS, PROVIDES
+extractor:lsp-rust-decl MUST IS Extractor
+  HAS implementation: `file://target/sources/lsp-rust-decl-process@sha256:{{lsp-rust-decl-process}}`
+  HAS anchor: artifact
+  HAS input: `Tree #glob:seg:*/rust/**`
+  EMITS IS, PROVIDES
+extractor:lsp-json-decl MUST IS Extractor
+  HAS implementation: `file://target/sources/lsp-json-decl-process@sha256:{{lsp-json-decl-process}}`
+  HAS anchor: artifact
+  HAS input: `Tree #glob:seg:*/json/**`
+  EMITS IS, PROVIDES, REQUIRES
+
+; ---------------------------------------------------------------- second pass
+
+extractor:lsp-link MUST IS Extractor
+  HAS implementation: `file://target/sources/lsp-link-process@sha256:{{lsp-link-process}}`
+  HAS anchor: artifact
+  HAS input: `File #glob:link:*/ts/**`
+  HAS context: inputs
+  EMITS IS, REQUIRES, PROVIDES, IMPLEMENTS
+extractor:lsp-rust-link MUST IS Extractor
+  HAS implementation: `file://target/sources/lsp-rust-link-process@sha256:{{lsp-rust-link-process}}`
+  HAS anchor: artifact
+  HAS input: `File #glob:link:*/rust/**`
+  HAS context: inputs
+  EMITS IS, REQUIRES, PROVIDES, IMPLEMENTS
+extractor:lsp-json-link MUST IS Extractor
+  HAS implementation: `file://target/sources/lsp-json-link-process@sha256:{{lsp-json-link-process}}`
+  HAS anchor: artifact
+  HAS input: `File #glob:link:*/json/**`
+  HAS context: inputs
+  EMITS LINKS-TO
+
+; ---------------------------------------------------------------- snapshots
+
+extractor:lsp MUST HAS input: `Tree #glob:snapshot:*`
+extractor:lsp-rust MUST HAS input: `Tree #glob:snapshot:*`
+extractor:lsp-csharp MUST HAS input: `Tree #glob:snapshot:*`
+extractor:lsp-json MUST HAS input: `Tree #glob:snapshot:*`
+
+; ---------------------------------------------------------------- grants
+
+IS MUST ASSERTED-BY extractor:segment @modality:observed
+IS MUST ASSERTED-BY extractor:lsp-decl @modality:observed
+PROVIDES MUST ASSERTED-BY extractor:lsp-decl @modality:observed
+IS MUST ASSERTED-BY extractor:lsp-rust-decl @modality:observed
+PROVIDES MUST ASSERTED-BY extractor:lsp-rust-decl @modality:observed
+IS MUST ASSERTED-BY extractor:lsp-json-decl @modality:observed
+PROVIDES MUST ASSERTED-BY extractor:lsp-json-decl @modality:observed
+REQUIRES MUST ASSERTED-BY extractor:lsp-json-decl @modality:observed
+IS MUST ASSERTED-BY extractor:lsp-link @modality:observed
+REQUIRES MUST ASSERTED-BY extractor:lsp-link @modality:observed
+PROVIDES MUST ASSERTED-BY extractor:lsp-link @modality:observed
+IMPLEMENTS MUST ASSERTED-BY extractor:lsp-link @modality:observed
+IS MUST ASSERTED-BY extractor:lsp-rust-link @modality:observed
+REQUIRES MUST ASSERTED-BY extractor:lsp-rust-link @modality:observed
+PROVIDES MUST ASSERTED-BY extractor:lsp-rust-link @modality:observed
+IMPLEMENTS MUST ASSERTED-BY extractor:lsp-rust-link @modality:observed
+LINKS-TO MUST ASSERTED-BY extractor:lsp-json-link @modality:observed

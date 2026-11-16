@@ -243,6 +243,8 @@ pub enum Request {
         content: Content,
     },
     /// Records a revision; without `rev`, the next `rN` after the node's last.
+    /// A `rev` that is already the node's head with the same content answers
+    /// `unchanged`; a `rev` already recorded with other content is refused.
     RecordRevision {
         node: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -390,6 +392,12 @@ pub enum Request {
     Freshness {
         node: String,
     },
+    /// The node's head rev, and the rev of the extractor's last completed
+    /// run over it: an extraction is due where they differ.
+    LastRun {
+        extractor: String,
+        node: String,
+    },
     Stale {
         #[serde(default)]
         page: Page,
@@ -449,7 +457,7 @@ impl Request {
             Emit { .. } | AttachEcho { .. } | Detach { .. } => Class::Test,
             Find { .. } | Get { .. } | About { .. } | Why { .. } | Query { .. } | Lookup { .. } | Rules { .. } | Laws
             | Warnings { .. } | Held { .. } | Blocked | ReviewQueue { .. } | Suggested { .. } | Closure { .. } | Taint { .. } | Degraded | Calls { .. }
-            | Sources | Root { .. } | ResolvePin { .. } | Log { .. } | Deliveries { .. } | Freshness { .. } | Stale { .. }
+            | Sources | Root { .. } | ResolvePin { .. } | Log { .. } | Deliveries { .. } | Freshness { .. } | LastRun { .. } | Stale { .. }
             | Head | Search { .. } | Check { .. } | Operations { .. } | Operation { .. } => Class::Read,
             Pause { .. } | Resume { .. } | Cancel { .. } => Class::Write,
         }
@@ -576,6 +584,7 @@ pub fn examples() -> Vec<Request> {
         Request::Log { tail: Some(3), page: Page { limit: Some(2), cursor: None } },
         Request::Deliveries { producer: "p".into(), page },
         Request::Freshness { node: "n".into() },
+        Request::LastRun { extractor: "extractor:text".into(), node: "n".into() },
         Request::Stale { page: Page::default() },
         Request::Head,
         Request::Search { text: "pick order".into(), k: Some(3), types: vec!["Page".into()] },

@@ -106,6 +106,43 @@ fn a_new_revision_is_extracted_when_jobs_run_and_the_next_retracts_what_it_drops
     assert!(warnings(&mut c).is_empty(), "{:#?}", warnings(&mut c));
 }
 
+fn record_at(c: &mut Local, node: &str, rev: &str, text: &str) -> Result<wire::Recorded, wire::Error> {
+    let r = Request::RecordRevision { node: node.into(), rev: Some(rev.into()), content: Content::Text(text.into()), stamp: false };
+    match c.call_finished(r).expect("the transport").into_result()? {
+        Reply::Recorded(r) => Ok(r),
+        r => panic!("record: {r:?}"),
+    }
+}
+
+#[test]
+fn an_explicit_rev_recorded_again_is_unchanged_and_queues_nothing() {
+    let mut c = text_on_files();
+    let first = record_at(&mut c, "mod:a", "c0ffee", "mod:a IS Module").expect("recording");
+    assert!(!first.unchanged);
+    assert_eq!(run_jobs(&mut c).len(), 1);
+
+    let head = |c: &mut Local| match ok(c, Request::Head) {
+        Reply::Head { seq } => seq,
+        r => panic!("head: {r:?}"),
+    };
+    let before = head(&mut c);
+    let again = record_at(&mut c, "mod:a", "c0ffee", "mod:a IS Module").expect("recording again");
+    assert!(again.unchanged, "{again:?}");
+    assert!(run_jobs(&mut c).is_empty(), "nothing was queued");
+    assert_eq!(head(&mut c), before, "nothing was appended");
+
+    let e = record_at(&mut c, "mod:a", "c0ffee", "mod:b IS Module").expect_err("a rev names one content");
+    assert_eq!(e.code, wire::ErrorCode::Refused, "{e:?}");
+
+    record_at(&mut c, "mod:a", "beef", "mod:b IS Module").expect("a new rev");
+    run_jobs(&mut c);
+    let back = record_at(&mut c, "mod:a", "c0ffee", "mod:a IS Module").expect("an earlier rev is the head again");
+    assert_eq!((back.rev.as_str(), back.unchanged), ("c0ffee.2", false));
+    run_jobs(&mut c);
+    assert_eq!(about(&mut c, "mod:a").len(), 1, "c0ffee is extracted again");
+    assert!(about(&mut c, "mod:b").is_empty());
+}
+
 #[test]
 fn a_revision_no_input_matches_runs_nothing() {
     let mut c = connect();

@@ -128,9 +128,132 @@ pub struct Findings {
     pub records: Vec<sdf::Record>,
     /// A file that names a record, the record's path, and the first literal.
     pub named: BTreeMap<(String, String), Span>,
+    /// Each declaration the language marks exported (`export`, `pub`), by
+    /// its file and name, whoever uses it.
+    pub marked: BTreeSet<(String, String)>,
 }
 
 impl Findings {
+    fn is_marked(&self, d: &Decl) -> bool {
+        self.marked.contains(&(d.module.clone(), d.name.clone()))
+    }
+
+    /// Exports the declarations named by file and name.
+    pub(crate) fn export(&mut self, keys: &BTreeSet<(String, String)>) {
+        if keys.is_empty() {
+            return;
+        }
+        let fix = |d: &Decl| Decl { exported: d.exported || keys.contains(&(d.module.clone(), d.name.clone())), ..d.clone() };
+        self.decls = self.decls.iter().map(fix).collect();
+        self.uses = std::mem::take(&mut self.uses).into_iter().map(|((u, d), s)| ((u, fix(&d)), s)).collect();
+        self.implements = std::mem::take(&mut self.implements).into_iter().map(|((c, i), s)| ((fix(&c), fix(&i)), s)).collect();
+        self.globals = std::mem::take(&mut self.globals).into_iter().map(|(n, ds)| (n, ds.iter().map(fix).collect())).collect();
+    }
+
+    /// A segment's first pass ([`crate::segment`]): what the files it owns
+    /// are and declare, and what they export as the language marks it.
+    /// Nothing here rests on another file.
+    pub fn declared(&self, names: &Names, owned: &BTreeSet<String>) -> Claims {
+        let mut c = Claims::default();
+        for (m, last) in self.modules.iter().filter(|(m, _)| owned.contains(*m)) {
+            c.add(format!("{} IS Module", names.module(m)), Some(Span::new(m, Lines::new(0, *last))));
+        }
+        let decls: Vec<&Decl> = self.decls.iter().filter(|d| owned.contains(&d.module)).collect();
+        for d in &decls {
+            match (d.node(names), d.kind) {
+                (Some(n), Kind::Class) => c.add(format!("{n} IS Class"), Some(d.span())),
+                (Some(n), Kind::Interface) => c.add(format!("{n} IS Interface"), Some(d.span())),
+                _ => {}
+            }
+        }
+        for d in decls.iter().filter(|d| self.is_marked(d)) {
+            c.add(format!("{} IS Capability", d.capability(names)), Some(d.span()));
+            c.add(format!("{} PROVIDES {}", names.module(&d.module), d.capability(names)), Some(d.span()));
+        }
+        for (m, lines) in self.amd.defines.iter().filter(|(m, _)| owned.contains(*m)) {
+            let cap = names.decl("cap", m, "default");
+            c.add(format!("{cap} IS Capability"), Some(Span::new(m, *lines)));
+            c.add(format!("{} PROVIDES {cap}", names.module(m)), Some(Span::new(m, *lines)));
+        }
+        let records: Vec<sdf::Record> = self.records.iter().filter(|r| owned.contains(&r.path)).cloned().collect();
+        sdf::claims(&records, &BTreeMap::new(), &BTreeMap::new(), names, &mut c);
+        c
+    }
+
+    /// A segment's second pass: what the files it owns use and implement,
+    /// and the capabilities that are offered because they use them (or,
+    /// for a page's global, declare it), which their first pass could not
+    /// know. The findings are of the owned files and what they read.
+    pub fn linked(&self, names: &Names, owned: &BTreeSet<String>) -> Claims {
+        let mut c = Claims::default();
+        let key = |d: &Decl| (d.module.clone(), d.name.clone());
+        let mut offered: BTreeSet<(String, String)> = self.uses.keys().filter(|(u, _)| owned.contains(u)).map(|(_, d)| key(d)).collect();
+        offered.extend(self.globals.values().flatten().filter(|d| owned.contains(&d.module)).map(key));
+        let classes = offered.clone();
+        offered.extend(
+            self.decls
+                .iter()
+                .filter(|d| d.exported && d.name.split_once('.').is_some_and(|(class, _)| classes.contains(&(d.module.clone(), class.to_string()))))
+                .map(key),
+        );
+        for d in self.decls.iter().filter(|d| offered.contains(&key(d)) && !self.is_marked(d)) {
+            c.add(format!("{} IS Capability", d.capability(names)), Some(d.span()));
+            c.add(format!("{} PROVIDES {}", names.module(&d.module), d.capability(names)), Some(d.span()));
+        }
+        for ((m, d), span) in self.uses.iter().filter(|((m, _), _)| owned.contains(m)) {
+            c.add(format!("{} REQUIRES {}", names.module(m), d.capability(names)), Some(span.clone()));
+        }
+        for ((class, interface), span) in self.implements.iter().filter(|(_, s)| owned.contains(&s.file)) {
+            if let (Some(k), Some(i)) = (class.node(names), interface.node(names)) {
+                c.add(format!("{k} IMPLEMENTS {i}"), Some(span.clone()));
+            }
+        }
+        for (name, decls) in &self.globals {
+            let declaring: Vec<&Decl> = decls.iter().filter(|d| owned.contains(&d.module)).collect();
+            if declaring.is_empty() && !self.global_uses.keys().any(|(u, n)| n == name && owned.contains(u)) {
+                continue;
+            }
+            let global = names.decl("cap", WINDOW, name);
+            c.add(format!("{global} IS Capability"), None);
+            for d in declaring {
+                c.add(format!("{} IMPLEMENTS {global}", d.capability(names)), Some(d.span()));
+            }
+        }
+        for ((m, name), span) in self.global_uses.iter().filter(|((m, _), _)| owned.contains(m)) {
+            c.add(format!("{} REQUIRES {}", names.module(m), names.decl("cap", WINDOW, name)), Some(span.clone()));
+        }
+        let deps = amd::Found { defines: self.amd.defines.clone(), deps: self.amd.deps.iter().filter(|((m, _), _)| owned.contains(m)).map(|(k, s)| (k.clone(), s.clone())).collect() };
+        for ((m, target), span) in &deps.deps {
+            let needed = match target {
+                amd::Target::Module(b) => {
+                    let cap = names.decl("cap", b, "default");
+                    if !deps.defines.contains_key(b) {
+                        c.add(format!("{cap} IS Capability"), Some(span.clone()));
+                    }
+                    cap
+                }
+                amd::Target::Package(p) => {
+                    c.add(format!("{p} IS Package"), Some(span.clone()));
+                    p.clone()
+                }
+            };
+            c.add(format!("{} REQUIRES {needed}", names.module(m)), Some(span.clone()));
+        }
+        for r in self.records.iter().filter(|r| owned.contains(&r.path)) {
+            let doc = names.document(&r.path);
+            for (script, line) in r.scripts.iter().filter(|(s, _)| self.amd.defines.contains_key(s)) {
+                c.add(format!("{doc} REQUIRES {}", names.decl("cap", script, "default")), Some(Span::new(&r.path, Lines::one(*line))));
+            }
+        }
+        let by_path: BTreeMap<&str, &sdf::Record> = self.records.iter().map(|r| (r.path.as_str(), r)).collect();
+        for ((user, record), span) in self.named.iter().filter(|((u, _), _)| owned.contains(u)) {
+            if let Some(r) = by_path.get(record.as_str()) {
+                c.add(format!("{} REQUIRES {}", names.module(user), names.decl("cap", &r.path, &r.id.0)), Some(span.clone()));
+            }
+        }
+        c
+    }
+
     /// Offers each member whose class is offered.
     fn offer_members(&mut self) {
         let offered: BTreeSet<(String, String)> = self.decls.iter().filter(|d| d.exported).map(|d| (d.module.clone(), d.name.clone())).collect();
@@ -371,6 +494,8 @@ pub fn analyse(root: &Path, files: &[String], language: Language, server: &[Stri
         }
         scripts = files.iter().filter(|f| f.ends_with(".js") && amd::parse(&texts[*f]).define.is_none()).collect();
     }
+    let marked: BTreeSet<(String, String)> =
+        symbols_of.iter().flat_map(|(f, syms)| syms.iter().filter(|s| s.decl.exported).map(|s| (layout.tree(f).to_string(), s.decl.name.clone()))).collect();
 
     // Every declaration's users. One used from another file is exported,
     // however the language says so or not.
@@ -540,6 +665,7 @@ pub fn analyse(root: &Path, files: &[String], language: Language, server: &[Stri
     client.shutdown();
 
     let mut findings = findings.in_tree(&layout);
+    findings.marked = marked;
     findings.offer_members();
     if language == Language::TypeScript {
         findings.amd = amd::scan(root, files, &texts, &project.cabinet, &pages)?;

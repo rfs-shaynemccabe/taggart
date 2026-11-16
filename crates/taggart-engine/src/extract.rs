@@ -180,6 +180,17 @@ impl<B: Backend> Engine<B> {
         }
     }
 
+    /// Whether `extractor` declares `HAS context: inputs`: it reads, with a
+    /// revision, the revisions that revision was produced from.
+    pub fn reads_inputs(&self, extractor: &str) -> bool {
+        let view = self.view();
+        std::iter::once(extractor.to_string()).chain(schema::types(&view, extractor)).any(|n| {
+            view.about_relation(&n, "context")
+                .into_iter()
+                .any(|(_, c)| c.via_has && !c.negated && c.modality == taggart_model::Modality::Must && schema::text(&c.object) == "inputs")
+        })
+    }
+
     /// Extractions still queued, oldest first: extractor, node, revision.
     pub fn pending_extractions(&self) -> Vec<(String, String, String)> {
         self.stores

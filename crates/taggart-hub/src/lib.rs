@@ -13,6 +13,7 @@ pub mod archive;
 pub mod auth;
 pub mod codeartifact;
 pub mod config;
+pub mod ingest;
 pub mod invites;
 pub mod mcp;
 pub mod oauth;
@@ -27,11 +28,11 @@ use std::io::Write as _;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use axum::extract::{FromRequestParts, State};
+use axum::extract::{DefaultBodyLimit, FromRequestParts, State};
 use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde_json::json;
 use taggart_mcp::Daemon;
@@ -135,6 +136,7 @@ pub struct Hub {
     pub archive: Box<dyn Archive>,
     pub supervisor: Supervisor,
     pub sessions: mcp::Sessions,
+    pub ingest: ingest::Ingest,
     /// The sign-in for MCP clients; `None` in dev mode or with no auth server.
     pub oauth: Option<Box<dyn oauth::OAuthStore>>,
     audit: Mutex<Option<File>>,
@@ -161,6 +163,7 @@ impl Hub {
         }
         let registry = registry::open(&config.registry, runtime)?;
         let archive = archive::open(&config.archive, runtime)?;
+        let ingest = ingest::Ingest::open(&config, runtime)?;
         let oauth = match (&config.auth, &config.auth_server_url) {
             (Auth::Jwt { .. }, Some(_)) => Some(oauth::open(config.oauth_table.as_deref(), config.data.join("oauth.json"), runtime)?),
             _ => None,
@@ -173,6 +176,7 @@ impl Hub {
         Ok(Arc::new(Hub {
             supervisor: Supervisor::new(config.clone()),
             sessions: mcp::Sessions::default(),
+            ingest,
             config,
             registry,
             archive,
@@ -306,7 +310,8 @@ pub fn unauthorized(hub: &Hub, why: &str) -> Response {
 
 /// The caller, once any invitations to their email are theirs. On-behalf
 /// tokens are taken here as the hub's configuration says; REST routes, as
-/// [`Caller`], refuse them.
+/// [`Caller`], refuse them, and ingest's, as [`IngestCaller`], take only
+/// the ingest service's.
 pub async fn identify(hub: &Arc<Hub>, headers: &HeaderMap) -> Result<Identity, Response> {
     let h = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
     let dev = auth::DevHeaders {
@@ -314,6 +319,7 @@ pub async fn identify(hub: &Arc<Hub>, headers: &HeaderMap) -> Result<Identity, R
         roles: h(auth::DEV_ROLES_HEADER),
         email: h(auth::DEV_EMAIL_HEADER),
         api_key: h(auth::DEV_API_KEY_HEADER),
+        via: h(auth::DEV_VIA_HEADER),
     };
     let who = auth::identify(&hub.config.auth, h("authorization"), dev, hub.config.on_behalf.as_ref(), now() as i64).map_err(|why| unauthorized(hub, &why))?;
     if who.email.is_some() {
@@ -334,6 +340,25 @@ impl FromRequestParts<Arc<Hub>> for Caller {
             return Err(unauthorized(hub, &format!("an on-behalf token from {service} reaches the hub's MCP only")));
         }
         Ok(Caller(who))
+    }
+}
+
+/// The caller of an ingest route: a service by its API key, or the ingest
+/// service acting for one through an on-behalf token. Another service's
+/// on-behalf token is refused.
+pub struct IngestCaller(pub Identity);
+
+impl FromRequestParts<Arc<Hub>> for IngestCaller {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, hub: &Arc<Hub>) -> Result<IngestCaller, Response> {
+        let who = identify(hub, &parts.headers).await?;
+        match &who.via {
+            Some(service) if *service != hub.config.ingest_service => {
+                Err(unauthorized(hub, &format!("an on-behalf token from {service} reaches the hub's MCP only; ingest takes {}'s", hub.config.ingest_service)))
+            }
+            _ => Ok(IngestCaller(who)),
+        }
     }
 }
 
@@ -375,5 +400,12 @@ pub fn router(hub: Arc<Hub>) -> Router {
         .route("/v1/stores/{id}/review/{claim}", get(review::detail))
         .route("/v1/stores/{id}/review/{claim}/approve", post(review::approve))
         .route("/v1/stores/{id}/review/{claim}/reject", post(review::reject))
+        .route("/v1/stores/{id}/ingest", post(ingest::ingest))
+        .route("/v1/stores/{id}/ingest/{job}", get(ingest::status))
+        .route("/v1/stores/{id}/ingest/{job}/upload", put(ingest::upload).layer(DefaultBodyLimit::max(ingest::MAX_TARBALL as usize)))
+        .route("/v1/stores/{id}/ingest/{job}/submit", post(ingest::submit))
+        .route("/v1/stores/{id}/ingest/{job}/advance", post(ingest::advance))
+        .route("/v1/stores/{id}/ingest/{job}/tasks/{task}/start", post(ingest::start))
+        .route("/v1/stores/{id}/ingest/{job}/tasks/{task}/done", post(ingest::done))
         .with_state(hub)
 }

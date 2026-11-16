@@ -105,6 +105,8 @@ pub enum Reply {
     Detached { detached: bool },
     Deliveries(Paged<Delivery>),
     Freshness { freshness: FreshnessInfo, contract: Option<Contract> },
+    /// The node's head rev and the extractor's last completed run's.
+    LastRun { head: Option<String>, rev: Option<String> },
     Stale(Paged<FreshnessInfo>),
     Head { seq: u64 },
     Checked(Vec<Checked>),
@@ -300,6 +302,10 @@ pub struct Installed {
 pub struct Recorded {
     pub node: String,
     pub rev: String,
+    /// The rev was already the node's head with the same content: nothing
+    /// was appended and nothing queued.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unchanged: bool,
 }
 
 /// An extractor run over a node's head revision.
@@ -661,7 +667,8 @@ pub fn examples() -> Vec<Response> {
         Reply::Done,
         Reply::Outcomes(vec![outcome.clone()]),
         Reply::Installed(Installed { not_vendored: vec![NotVendored { law: "l".into(), why: "w".into() }], outcomes: vec![outcome.clone()] }),
-        Reply::Recorded(Recorded { node: "n".into(), rev: "r1".into() }),
+        Reply::Recorded(Recorded { node: "n".into(), rev: "r1".into(), unchanged: false }),
+        Reply::Recorded(Recorded { node: "n".into(), rev: "abc".into(), unchanged: true }),
         Reply::Chunk { sha256: "ab".repeat(32), size: 2 },
         Reply::Report(Report { extractor: "e".into(), node: "n".into(), rev: "r1".into(), outcomes: vec![outcome.clone()], retracted: vec![] }),
         Reply::Claims(Paged {
@@ -736,6 +743,7 @@ pub fn examples() -> Vec<Response> {
         }])),
         Reply::Freshness { freshness: FreshnessInfo::default(), contract: None },
         Reply::Stale(Paged::all(vec![FreshnessInfo::default()])),
+        Reply::LastRun { head: Some("r2".into()), rev: Some("r1".into()) },
         Reply::Head { seq: 5 },
         Reply::Checked(vec![Checked { span: Span { start: 0, end: 25, line: 1, col: 1 }, outcome: outcome.clone() }]),
         Reply::Started(OpInfo {

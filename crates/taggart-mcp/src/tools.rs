@@ -307,6 +307,14 @@ pub fn all() -> Vec<Tool> {
             description: "Whether a derived node is fresh, stale or missing; when you may refresh it, the refresh contract: the recipe, its inputs, and the `basis` to pass to `refresh`.",
             params: || vec![("node", node("A derived node, such as Summary[mod:a]"), true)],
         },
+        Tool {
+            name: "last_run",
+            class: Read,
+            description: "A node's head revision, and the revision the extractor last completed a run over: an extraction is due where they differ.",
+            params: || {
+                vec![("extractor", node("An extractor, such as extractor:lsp"), true), ("node", node("A node with revisions, such as repo:shop"), true)]
+            },
+        },
         Tool { name: "stale", class: Read, description: "The derived nodes that are stale.", params: || vec![("page", page(), false)] },
         Tool {
             name: "search",

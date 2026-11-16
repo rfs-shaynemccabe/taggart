@@ -200,6 +200,68 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  # The ingest Lambda (lambdas/ingest), tested and bundled on every run; from
+  # main and tags, its zip goes to s3://rfs-ai-platform-artifacts as
+  # taggart-ingest/<version>/lambda.zip, and from main as
+  # taggart-ingest/latest/lambda.zip too, where the Terraform repo's
+  # terraform/taggart takes it from.
+  ingest-lambda:
+    needs: version
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ARTIFACTS: s3://rfs-ai-platform-artifacts/taggart-ingest
+      UPLOAD: ${{ github.event_name != 'pull_request' && secrets.ACCOUNT_NUMBER != '' }}
+    defaults:
+      run:
+        working-directory: lambdas/ingest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Configure AWS credentials for CodeArtifact
+        uses: rfs-internal/rfs-ai-platform-actions/aws-credentials-to-profile@master
+        with:
+          role-arn: arn:aws:iam::${{ secrets.CODEARTIFACT_ACCOUNT_NUMBER }}:role/${{ secrets.CODEARTIFACT_ROLE_NAME }}
+          profile-name: rfs-npm-proxy
+          region: ${{ secrets.AWS_REGION }}
+
+      - name: Configure npm CodeArtifact authentication
+        uses: rfs-internal/rfs-ai-platform-actions/npm-codeartifact-auth@master
+        with:
+          aws-profile: rfs-npm-proxy
+          working-directory: lambdas/ingest
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run package
+
+      - if: env.UPLOAD == 'true'
+        name: Configure AWS credentials for the artifacts bucket
+        uses: rfs-internal/rfs-ai-platform-actions/aws-credentials-to-profile@master
+        with:
+          role-arn: arn:aws:iam::${{ secrets.ACCOUNT_NUMBER }}:role/${{ secrets.ACTIONS_ROLE_NAME }}
+          region: ${{ secrets.AWS_REGION }}
+          profile-name: s3-deploy
+
+      - if: env.UPLOAD == 'true'
+        name: Upload the zip
+        env:
+          AWS_PROFILE: s3-deploy
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          aws s3 cp lambda.zip "$ARTIFACTS/$VERSION/lambda.zip"
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            aws s3 cp lambda.zip "$ARTIFACTS/latest/lambda.zip"
+          fi
+          echo "taggart-ingest: \`$ARTIFACTS/$VERSION/lambda.zip\`" >> "$GITHUB_STEP_SUMMARY"
+
   publish:
     needs: [version, build]
     if: github.event_name != 'pull_request'

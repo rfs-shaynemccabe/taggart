@@ -305,6 +305,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "aws-sdk-sqs"
+version = "1.121.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8ac6b037404612693fdea5af7b93f1db74ad565a93fda0af0ace16473d89ce7b"
+dependencies = [
+ "arc-swap",
+ "aws-credential-types",
+ "aws-runtime",
+ "aws-smithy-async",
+ "aws-smithy-http",
+ "aws-smithy-json",
+ "aws-smithy-observability",
+ "aws-smithy-runtime",
+ "aws-smithy-runtime-api",
+ "aws-smithy-schema",
+ "aws-smithy-types",
+ "aws-types",
+ "bytes",
+ "fastrand",
+ "http 1.5.0",
+ "regex-lite",
+ "tracing",
+]
+
+[[package]]
 name = "aws-sdk-sso"
 version = "1.121.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4379,9 +4404,12 @@ dependencies = [
  "aws-sdk-dynamodb",
  "aws-sdk-s3",
  "aws-sdk-secretsmanager",
+ "aws-sdk-sqs",
  "axum",
  "base64 0.22.1",
+ "flate2",
  "getrandom 0.3.4",
+ "hex",
  "hmac 0.12.1",
  "http-body-util",
  "libc",
@@ -4390,10 +4418,13 @@ dependencies = [
  "sha2 0.10.9",
  "taggart-daemon",
  "taggart-lawbuild",
+ "taggart-lsp-extractor",
  "taggart-mcp",
  "taggart-model",
+ "taggart-runner",
  "taggart-syntax",
  "taggart-wire",
+ "tar",
  "tempfile",
  "tokio",
  "tokio-stream",
@@ -4598,9 +4629,11 @@ dependencies = [
  "taggart-host",
  "taggart-kernel",
  "taggart-lawbuild",
+ "taggart-lsp-extractor",
  "taggart-model",
  "taggart-ports",
  "taggart-runner",
+ "taggart-source-sdk",
  "taggart-sqlite",
  "taggart-syntax",
  "tempfile",

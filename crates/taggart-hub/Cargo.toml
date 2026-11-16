@@ -15,22 +15,28 @@ default = []
 # DynamoDB for the registry, S3 for dialect archives, and CodeArtifact
 # tokens for the law registry; release images build with it, dev and tests
 # without.
-aws = ["dep:aws-config", "dep:aws-credential-types", "dep:aws-sdk-codeartifact", "dep:aws-sdk-dynamodb", "dep:aws-sdk-s3", "dep:aws-sdk-secretsmanager"]
+aws = ["dep:aws-config", "dep:aws-credential-types", "dep:aws-sdk-codeartifact", "dep:aws-sdk-dynamodb", "dep:aws-sdk-s3", "dep:aws-sdk-secretsmanager", "dep:aws-sdk-sqs"]
 
 [dependencies]
 taggart-daemon = { workspace = true }
+taggart-lsp-extractor = { path = "../taggart-lsp-extractor" }
 taggart-mcp = { path = "../taggart-mcp" }
 taggart-model = { workspace = true }
+taggart-runner = { workspace = true }
 taggart-syntax = { workspace = true }
 taggart-wire = { workspace = true }
 axum = "0.8"
 base64 = "0.22"
+flate2 = "1"
 getrandom = "0.3"
+hex = "0.4"
 hmac = "0.12"
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+tar = "0.4"
+tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
 tokio-stream = "0.1"
 url = "2"
@@ -39,10 +45,10 @@ aws-sdk-codeartifact = { version = "1", optional = true }
 aws-sdk-dynamodb = { version = "1", optional = true }
 aws-sdk-s3 = { version = "1", optional = true }
 aws-sdk-secretsmanager = { version = "1", optional = true }
+aws-sdk-sqs = { version = "1", optional = true }
 aws-credential-types = { version = "1", optional = true }
 
 [dev-dependencies]
 http-body-util = "0.1"
 taggart-lawbuild = { workspace = true }
-tempfile = "3"
 tower = { version = "0.5", features = ["util"] }

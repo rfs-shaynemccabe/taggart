@@ -33,6 +33,7 @@ pub mod program;
 pub mod rpc;
 pub mod rust;
 pub mod sdf;
+pub mod segment;
 pub mod typescript;
 
 use std::collections::BTreeMap;
@@ -83,6 +84,83 @@ pub fn extract(input: &Revision, language: Language, server: &[String]) -> Resul
         }
     };
     Ok(Output { claims: claims.render(&revs), revisions })
+}
+
+/// A segment's first pass ([`segment`]): its content is the segment's
+/// archive. Reports what the files it owns are and declare, and each of
+/// them (and each record it owns) as a revision of its node, named within
+/// the tree its manifest names.
+pub fn declare(input: &Revision, server: &[String]) -> Result<Output, String> {
+    if input.content.get(257..262) != Some(b"ustar".as_slice()) {
+        return Err(format!("{}@{} is not a segment: the first pass reads the archive extractor:segment records", input.node, input.rev));
+    }
+    let scratch = Scratch::new()?;
+    unpack(&input.content, &scratch.0)?;
+    let manifest = std::fs::read(scratch.0.join(segment::MANIFEST)).map_err(|e| format!("{}@{} holds no {}: {e}", input.node, input.rev, segment::MANIFEST))?;
+    let manifest: segment::Manifest = serde_json::from_slice(&manifest).map_err(|e| format!("{}: {e}", segment::MANIFEST))?;
+    let language = manifest.language()?;
+    let owned = manifest.owned();
+    let names = Names::new(&manifest.tree, language);
+    let files: Vec<String> = source_files(&scratch.0, language)?.into_iter().filter(|f| owned.contains(f)).collect();
+    let (mut revisions, mut revs) = file_revisions(&scratch.0, &files, &names, input)?;
+    let claims = match language {
+        _ if owned.is_empty() => Claims::default(),
+        Language::Json if files.is_empty() => Claims::default(),
+        Language::Json => json::analyse(&scratch.0, &files, server)?.declared(&names, &owned),
+        _ => {
+            let findings = match files.is_empty() {
+                true => code::Findings { records: sdf::Project::read(&scratch.0)?.records, ..code::Findings::default() },
+                false => code::analyse(&scratch.0, &files, language, server)?,
+            };
+            let records: Vec<String> = findings.records.iter().map(|r| r.path.clone()).filter(|p| owned.contains(p)).collect();
+            let (more, more_revs) = revisions_of(&scratch.0, &records, |p| names.document(p), input)?;
+            revisions.extend(more);
+            revs.extend(more_revs);
+            findings.declared(&names, &owned)
+        }
+    };
+    Ok(Output { claims: claims.render(&revs), revisions })
+}
+
+/// A segment's second pass: its content is the segment's [`segment::Manifest`],
+/// and its context the tree the manifest was cut from. Reads the files the
+/// manifest lists from the tree, and reports what the files it owns use and
+/// implement. It writes no revisions: the first pass wrote them.
+pub fn link(input: &Revision, server: &[String]) -> Result<Output, String> {
+    let manifest: segment::Manifest =
+        serde_json::from_slice(&input.content).map_err(|e| format!("{}@{} is not a segment's manifest: {e}", input.node, input.rev))?;
+    let language = manifest.language()?;
+    let owned = manifest.owned();
+    if owned.is_empty() {
+        return Ok(Output::default());
+    }
+    let tree = input.context.iter().find(|t| t.node == manifest.tree).ok_or_else(|| {
+        format!("{}@{} reads the tree {}, which it was not given: the extractor must have `HAS context: inputs`", input.node, input.rev, manifest.tree)
+    })?;
+    if tree.content.get(257..262) != Some(b"ustar".as_slice()) {
+        return Err(format!("{}@{} is not a source tree", tree.node, tree.rev));
+    }
+    let scratch = Scratch::new()?;
+    unpack_only(&tree.content, &scratch.0, |p| manifest.files.contains_key(p))?;
+    for (p, want) in &manifest.files {
+        let got = std::fs::read(scratch.0.join(p)).map(|b| segment::hash12(&b)).map_err(|e| format!("{}@{} has no {p} the manifest lists: {e}", tree.node, tree.rev))?;
+        if got != *want {
+            return Err(format!("{p} in {}@{} is not the file {}@{} was cut with", tree.node, tree.rev, input.node, input.rev));
+        }
+    }
+    let names = Names::new(&manifest.tree, language);
+    let files = source_files(&scratch.0, language)?;
+    let (_, mut revs) = file_revisions(&scratch.0, &files, &names, input)?;
+    let claims = match language {
+        Language::Json => json::analyse(&scratch.0, &files, server)?.linked(&names, &owned),
+        _ => {
+            let findings = code::analyse(&scratch.0, &files, language, server)?;
+            let records: Vec<String> = findings.records.iter().map(|r| r.path.clone()).collect();
+            revs.extend(revisions_of(&scratch.0, &records, |p| names.document(p), input)?.1);
+            findings.linked(&names, &owned)
+        }
+    };
+    Ok(Output { claims: claims.render(&revs), revisions: Vec::new() })
 }
 
 /// A path or name as part of a node name: characters a name may not hold
@@ -291,6 +369,11 @@ impl Drop for Scratch {
 /// Unpacks the regular files of a tar archive under `into`. An entry that
 /// would land outside it is refused.
 pub fn unpack(archive: &[u8], into: &Path) -> Result<(), String> {
+    unpack_only(archive, into, |_| true)
+}
+
+/// Like [`unpack`], only the files whose `/`-separated paths `keep` accepts.
+pub fn unpack_only(archive: &[u8], into: &Path, keep: impl Fn(&str) -> bool) -> Result<(), String> {
     let mut a = tar::Archive::new(archive);
     for entry in a.entries().map_err(|e| format!("reading the archive: {e}"))? {
         let mut entry = entry.map_err(|e| format!("reading the archive: {e}"))?;
@@ -298,6 +381,9 @@ pub fn unpack(archive: &[u8], into: &Path) -> Result<(), String> {
             continue;
         }
         let path = entry.path().map_err(|e| e.to_string())?.into_owned();
+        if !keep(path.to_string_lossy().replace('\\', "/").trim_start_matches("./")) {
+            continue;
+        }
         if !entry.unpack_in(into).map_err(|e| format!("{}: {e}", path.display()))? {
             return Err(format!("{} would unpack outside the tree", path.display()));
         }
@@ -457,7 +543,7 @@ mod tests {
 
     #[test]
     fn content_that_is_not_a_tree_is_refused() {
-        let rev = Revision { node: "app:x".into(), rev: "r1".into(), parents: vec![], content: b"mod:a IS Module".to_vec() };
+        let rev = Revision { node: "app:x".into(), rev: "r1".into(), content: b"mod:a IS Module".to_vec(), ..Revision::default() };
         assert!(extract(&rev, Language::TypeScript, &["true".into()]).unwrap_err().contains("not a source tree"));
     }
 

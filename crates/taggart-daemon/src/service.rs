@@ -841,9 +841,9 @@ impl Service {
                         bytes = self.stamp(text).into_bytes();
                     }
                 }
-                let rev = self.record(&node, rev, &bytes)?;
+                let (rev, unchanged) = self.record(&node, rev, &bytes)?;
                 conn.release(&content);
-                Reply::Recorded(wire::Recorded { node, rev })
+                Reply::Recorded(wire::Recorded { node, rev, unchanged })
             }
             Request::Extract { extractor, node } => self.start_extract(conn, extractor, node, started)?,
             Request::Emit { extractor, node } => {
@@ -1016,6 +1016,10 @@ impl Service {
                 let contract = self.engine.contract(&principal, &node).map(convert::contract);
                 Reply::Freshness { freshness, contract }
             }
+            Request::LastRun { extractor, node } => Reply::LastRun {
+                head: self.engine.stores().log.head_revision(&node).map(|r| r.revision.rev),
+                rev: self.engine.last_run(&extractor, &node).map(|(rev, _)| rev),
+            },
             Request::Stale { page } => {
                 let before = paging::cursor(&page, "stale")?;
                 let (found, more) = self.engine.stale_after(before.as_ref().and_then(|c| c.key.as_deref()), paging::limit(&page));
@@ -1321,13 +1325,30 @@ impl Service {
             .collect()
     }
 
-    /// Records the next revision of `node` (r1, r2, ...), or `rev`, with `content`.
-    fn record(&mut self, node: &str, rev: Option<String>, content: &[u8]) -> Result<String, Error> {
-        if let Some(rev) = rev {
-            let parent = self.engine.stores().log.head_revision(node).map(|h| h.revision.rev);
-            let parents: Vec<&str> = parent.iter().map(String::as_str).collect();
+    /// Records the next revision of `node` (r1, r2, ...), or `rev`, with
+    /// `content`, and whether it was unchanged. A `rev` that is the head
+    /// with the same content is unchanged; one recorded with other content
+    /// is refused, so a rev names one content. An earlier `rev` becomes the
+    /// head again as `rev.N`, as `Engine::record_output` records one.
+    fn record(&mut self, node: &str, rev: Option<String>, content: &[u8]) -> Result<(String, bool), Error> {
+        if let Some(asked) = rev {
+            let hash = taggart_model::sha256_hex(content);
+            let log = &self.engine.stores().log;
+            let head = log.head_revision(node).map(|h| h.revision);
+            if head.as_ref().is_some_and(|h| h.rev == asked && h.content_hash == hash) {
+                return Ok((asked, true));
+            }
+            if log.revision(node, &asked).is_some_and(|r| r.revision.content_hash != hash) {
+                return Err(Error::new(ErrorCode::Refused, format!("{node}@{asked} is already recorded with other content")));
+            }
+            let (mut rev, mut n) = (asked.clone(), 1);
+            while log.revision(node, &rev).is_some() {
+                n += 1;
+                rev = format!("{asked}.{n}");
+            }
+            let parents: Vec<&str> = head.iter().map(|h| h.rev.as_str()).collect();
             self.engine.record_revision(node, &rev, &parents, content).map_err(|e| Error::engine(e.to_string()))?;
-            return Ok(rev);
+            return Ok((rev, false));
         }
         let n = match self.revisions.get(node) {
             Some(n) => *n,
@@ -1340,7 +1361,7 @@ impl Service {
         let parents: Vec<&str> = if n == 0 { vec![] } else { vec![parent.as_str()] };
         self.engine.record_revision(node, &rev, &parents, content).map_err(|e| Error::engine(e.to_string()))?;
         self.revisions.insert(node.to_string(), n + 1);
-        Ok(rev)
+        Ok((rev, false))
     }
 
     fn report(

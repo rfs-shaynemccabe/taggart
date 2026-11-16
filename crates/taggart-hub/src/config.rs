@@ -33,10 +33,17 @@ TAGGART_HUB_TRUSTED_SERVICES (comma-separated services whose on-behalf tokens MC
 TAGGART_HUB_PUBLIC_URL, TAGGART_HUB_CODEARTIFACT_ROLE (a role to fetch the token as),
 TAGGART_HUB_IDLE_STOP (seconds), TAGGART_HUB_MAX_RUNNING, TAGGART_DEFAULT_KERNELS (comma-separated
 files), TAGGART_HUB_KERNELS_DIR, TAGGART_HUB_AUDIT (file), TAGGART_HUB_ADMINS (comma-separated principals),
-TAGGART_HUB_PENDING_DOMAINS (comma-separated email domains members may be invited by before they sign in).";
+TAGGART_HUB_PENDING_DOMAINS (comma-separated email domains members may be invited by before they sign in),
+TAGGART_HUB_INGEST_BUCKET (s3://BUCKET[/PREFIX] or a directory, where ingest tarballs are uploaded; default DATA/ingest),
+TAGGART_HUB_INGEST_QUEUE_URL (the SQS FIFO queue ingest messages go to; kept in memory without it),
+TAGGART_HUB_INGEST_PARALLELISM (extractions ingest runs at once; default 2),
+TAGGART_HUB_INGEST_SERVICE (the service whose on-behalf tokens drive ingest; default _svc:taggart-ingest).";
 
 /// The principal the hub writes as, and every store's genesis owner.
 pub const HUB_PRINCIPAL: &str = "app:taggart-hub";
+
+/// The service that drives ingest, by default.
+pub const INGEST_SERVICE: &str = "_svc:taggart-ingest";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Taggartd {
@@ -108,6 +115,14 @@ pub struct Config {
     pub pending_domains: Vec<String>,
     /// How long to wait for a store's daemon to answer after starting it.
     pub start_timeout: Duration,
+    /// Where ingest tarballs are uploaded: `s3://BUCKET/PREFIX` or a directory.
+    pub ingest_bucket: String,
+    /// The SQS queue ingest messages go to; in memory when `None`.
+    pub ingest_queue: Option<String>,
+    /// How many extractions ingest runs at once, across stores.
+    pub ingest_parallelism: usize,
+    /// The service whose on-behalf tokens drive ingest's steps and tasks.
+    pub ingest_service: String,
 }
 
 fn env(name: &str) -> Option<String> {
@@ -201,10 +216,13 @@ impl Config {
             None => law_registry.as_deref().and_then(crate::codeartifact::Domain::parse),
         };
         let public_url = env("TAGGART_HUB_PUBLIC_URL").unwrap_or_else(|| format!("http://{listen}"));
-        let max_running = match env("TAGGART_HUB_MAX_RUNNING") {
-            Some(v) => v.parse().ok().filter(|n| *n > 0).ok_or_else(|| format!("TAGGART_HUB_MAX_RUNNING is a positive number, not {v}"))?,
-            None => 16,
+        let positive = |name: &str, default: usize| match env(name) {
+            Some(v) => v.parse().ok().filter(|n| *n > 0).ok_or_else(|| format!("{name} is a positive number, not {v}")),
+            None => Ok(default),
         };
+        let max_running = positive("TAGGART_HUB_MAX_RUNNING", 16)?;
+        let ingest_parallelism = positive("TAGGART_HUB_INGEST_PARALLELISM", 2)?;
+        let ingest_bucket = env("TAGGART_HUB_INGEST_BUCKET").unwrap_or_else(|| hub_dir.join("ingest").display().to_string());
         Ok(Config {
             dev,
             listen,
@@ -235,6 +253,10 @@ impl Config {
             admins: list(env("TAGGART_HUB_ADMINS")),
             pending_domains: list(env("TAGGART_HUB_PENDING_DOMAINS")).into_iter().map(|d| d.to_ascii_lowercase()).collect(),
             start_timeout: secs("TAGGART_HUB_START_TIMEOUT", 120)?,
+            ingest_bucket,
+            ingest_queue: env("TAGGART_HUB_INGEST_QUEUE_URL"),
+            ingest_parallelism,
+            ingest_service: env("TAGGART_HUB_INGEST_SERVICE").unwrap_or_else(|| INGEST_SERVICE.into()),
         })
     }
 
@@ -271,6 +293,10 @@ impl Config {
             admins: Vec::new(),
             pending_domains: Vec::new(),
             start_timeout: Duration::from_secs(300),
+            ingest_bucket: dir.join("ingest").display().to_string(),
+            ingest_queue: None,
+            ingest_parallelism: 2,
+            ingest_service: INGEST_SERVICE.into(),
         }
     }
 }

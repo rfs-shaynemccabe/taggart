@@ -307,6 +307,203 @@ pub struct Me {
     pub memberships: Vec<Member>,
 }
 
+/// `POST /v1/stores/{id}/ingest`: a commit to read into the store.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct IngestRequest {
+    /// The repository's tree node, `repo:<name>`.
+    pub node: String,
+    /// The commit's sha, which becomes the tree's rev.
+    pub rev: String,
+    /// The repository, `owner/name`.
+    pub repo: String,
+    #[serde(rename = "ref", default)]
+    pub git_ref: String,
+    /// The commit's time, seconds since the epoch: an older commit than the
+    /// tree's head is superseded.
+    pub committed_at: u64,
+    /// The hex sha256 and size of the `git archive` tarball (`.tar.gz`).
+    pub sha256: String,
+    pub size: u64,
+}
+
+/// What `ingest` answers: the commit was read already, or the job to upload
+/// its tarball for.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IngestAccepted {
+    pub job: String,
+    pub status: JobStatus,
+    /// Where to `PUT` the tarball, while the job waits for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload_url: Option<String>,
+    /// Headers the `PUT` must send, as the URL was signed with them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub upload_headers: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobStatus {
+    /// Waiting for its tarball.
+    Uploading,
+    /// Submitted; waiting its turn among the repository's commits.
+    Queued,
+    Running,
+    Done,
+    Failed,
+    /// A later commit of the repository was read, or is waiting, instead.
+    Superseded,
+    /// The commit was read already; no job ran.
+    Unchanged,
+}
+
+impl JobStatus {
+    pub fn finished(self) -> bool {
+        matches!(self, JobStatus::Done | JobStatus::Failed | JobStatus::Superseded | JobStatus::Unchanged)
+    }
+}
+
+/// A commit's steps, in order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobPhase {
+    /// Recording the tree.
+    Record,
+    /// Cutting it into segments.
+    Segment,
+    /// Phase 1: each changed segment's own facts.
+    Declare,
+    /// Phase 2: the relations of changed segments and their dependents.
+    Link,
+    /// Clustering the tree.
+    Cluster,
+    Finished,
+}
+
+/// A phase's tasks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskCounts {
+    pub total: u64,
+    pub done: u64,
+    pub skipped: u64,
+    pub failed: u64,
+}
+
+/// A commit being read: `GET /v1/stores/{id}/ingest/{job}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Job {
+    pub store: String,
+    pub id: String,
+    pub node: String,
+    pub rev: String,
+    pub repo: String,
+    #[serde(rename = "ref", default)]
+    pub git_ref: String,
+    pub committed_at: u64,
+    pub sha256: String,
+    pub size: u64,
+    /// The service (`app:<name>`) that sent it.
+    pub principal: String,
+    /// The token's person and key the service's calls carry, which the
+    /// ingest service acts for.
+    pub caller: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<String>,
+    pub status: JobStatus,
+    pub phase: JobPhase,
+    pub created_at: u64,
+    pub updated_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// The tree was already recorded at this rev.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unchanged: bool,
+    /// The segmenter's operation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub segment_op: Option<u64>,
+    /// The repository's segments before the cut, once it started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<Vec<String>>,
+    /// The tasks by phase.
+    #[serde(default)]
+    pub tasks: BTreeMap<String, TaskCounts>,
+    /// The claims the tasks wrote, by outcome status, and those committed by relation.
+    #[serde(default)]
+    pub claims: BTreeMap<String, u64>,
+    #[serde(default)]
+    pub relations: BTreeMap<String, u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskStatus {
+    Pending,
+    Running,
+    Done,
+    /// The extractor had completed a run over the node's head already.
+    Skipped,
+    Failed,
+}
+
+impl TaskStatus {
+    pub fn finished(self) -> bool {
+        matches!(self, TaskStatus::Done | TaskStatus::Skipped | TaskStatus::Failed)
+    }
+}
+
+/// One extraction of a commit: an extractor over a segment node.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Task {
+    pub store: String,
+    pub job: String,
+    pub id: String,
+    pub phase: JobPhase,
+    pub extractor: String,
+    pub node: String,
+    /// The node's head when the task was made.
+    pub rev: String,
+    pub status: TaskStatus,
+    /// Its message went out.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub sent: bool,
+    /// Its finish was counted toward the phase.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub counted: bool,
+    /// Made because a task of an earlier job failed over the same head: it
+    /// runs though the extractor completed a run there.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub retry: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub op: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default)]
+    pub claims: BTreeMap<String, u64>,
+    #[serde(default)]
+    pub relations: BTreeMap<String, u64>,
+    pub updated_at: u64,
+}
+
+/// What `advance` and the task routes answer: where the job or task is,
+/// and how long to wait before asking again, while it is not finished.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IngestStep {
+    pub job: Job,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<Task>,
+    /// Seconds to wait before asking again; none when there is nothing to
+    /// wait for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait: Option<u64>,
+}
+
 /// Every error body.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ErrorBody {

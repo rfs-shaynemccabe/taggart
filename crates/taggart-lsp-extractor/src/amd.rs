@@ -418,9 +418,14 @@ impl Resolver {
         join(&self.cabinet, path.trim_start_matches('/'))
     }
 
+    /// The path of the config a module's `@NAmdConfig` tag names.
+    pub fn config_path(&self, module: &str, tag: &str) -> Option<String> {
+        if tag.starts_with('/') { self.absolute(tag) } else { join(parent(module), tag) }
+    }
+
     /// The config a module's `@NAmdConfig` tag names, read from the tree.
     pub fn config(&self, root: &Path, module: &str, tag: &str) -> Option<Config> {
-        let path = if tag.starts_with('/') { self.absolute(tag)? } else { join(parent(module), tag)? };
+        let path = self.config_path(module, tag)?;
         let text = std::fs::read_to_string(root.join(&path)).ok()?;
         let value = crate::json::parse(&text).ok()?.to_value();
         let dir = parent(&path).to_string();

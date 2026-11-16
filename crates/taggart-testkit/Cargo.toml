@@ -20,6 +20,8 @@ serde_json = "1"
 
 [dev-dependencies]
 tempfile = "3"
+taggart-lsp-extractor = { path = "../taggart-lsp-extractor" }
+taggart-source-sdk = { workspace = true }
 
 [features]
 # Runs every harness on the SQLite backend (in memory) instead of Memory.

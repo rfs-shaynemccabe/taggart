@@ -137,6 +137,18 @@ impl Project {
     pub fn loads_beside(&self, user: &str, file: &str) -> bool {
         self.loads.get(user).is_none_or(|beside| beside.contains(file))
     }
+
+    /// The files the records naming `file` as a script load beside it, if
+    /// any names it.
+    pub fn beside(&self, file: &str) -> Option<&BTreeSet<String>> {
+        self.loads.get(file)
+    }
+}
+
+/// Where a tree's SDF project is configured: the files [`Project::read`]
+/// reads besides the records.
+pub fn is_config(path: &str) -> bool {
+    matches!(path, "suitecloud.config.js" | "src/manifest.xml" | "src/deploy.xml")
 }
 
 /// The records as documents, the objects they declare, and who names them.

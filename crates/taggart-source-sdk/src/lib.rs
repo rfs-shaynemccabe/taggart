@@ -48,13 +48,18 @@ pub struct RevPoint {
 }
 
 /// One revision of an artifact node, with its content.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Revision {
     pub node: String,
     pub rev: String,
     pub parents: Vec<String>,
     #[serde(with = "base64_bytes")]
     pub content: Vec<u8>,
+    /// The revisions this one was produced from, given to an extractor that
+    /// declares `HAS context: inputs` (a segment's whole tree); empty
+    /// otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub context: Vec<Revision>,
 }
 
 /// One committed write, as a producer receives it. `claim` is canonical text.
@@ -211,6 +216,11 @@ impl Input {
     /// extraction continues one that stopped: skip what came before it.
     pub fn resume(&self) -> Option<&str> {
         self.resume.as_deref()
+    }
+
+    /// The revisions the input was produced from (`HAS context: inputs`).
+    pub fn context(&self) -> &[Revision] {
+        &self.revision.context
     }
 }
 
@@ -558,7 +568,7 @@ pub mod extractor_bindings {
     use exports::taggart::source::extractor as w;
 
     pub fn revision(r: w::Revision) -> crate::Revision {
-        crate::Revision { node: r.node, rev: r.rev, parents: r.parents, content: r.content }
+        crate::Revision { node: r.node, rev: r.rev, parents: r.parents, content: r.content, context: Vec::new() }
     }
 
     pub fn output(o: crate::Output) -> w::Output {
@@ -589,7 +599,7 @@ pub mod batched_bindings {
     use taggart::source::emitter as e;
 
     pub fn revision(r: w::Revision) -> crate::Revision {
-        crate::Revision { node: r.node, rev: r.rev, parents: r.parents, content: r.content }
+        crate::Revision { node: r.node, rev: r.rev, parents: r.parents, content: r.content, context: Vec::new() }
     }
 
     pub fn output(o: crate::Output) -> e::Output {
@@ -779,13 +789,26 @@ mod tests {
 
     #[test]
     fn bytes_go_as_base64() {
-        let rev = Revision { node: "n".into(), rev: "r1".into(), parents: vec![], content: vec![0, 255, b'a'] };
+        let rev = Revision { node: "n".into(), rev: "r1".into(), parents: vec![], content: vec![0, 255, b'a'], context: vec![] };
         let v = serde_json::to_value(&rev).unwrap();
         assert_eq!(v["content"], "AP9h");
         assert_eq!(serde_json::from_value::<Revision>(v).unwrap(), rev);
         let init: Init = serde_json::from_value(serde_json::json!({ "protocol": PROTOCOL, "name": "x" })).unwrap();
         assert_eq!(init.config, None, "a source may be given no config");
         assert!(serde_json::from_value::<Revision>(serde_json::json!({ "node": "n", "rev": "r1", "parents": [], "content": [97] })).is_err());
+    }
+
+    #[test]
+    fn context_goes_only_when_given() {
+        let tree = Revision { node: "repo:x".into(), rev: "abc".into(), content: b"t".to_vec(), ..Revision::default() };
+        let mut rev = Revision { node: "link:x".into(), rev: "l1".into(), content: b"{}".to_vec(), ..Revision::default() };
+        assert!(serde_json::to_value(&rev).unwrap().get("context").is_none(), "an older source sees what it always saw");
+        rev.context.push(tree.clone());
+        let params = ExtractParams { revision: rev.clone(), resume: None };
+        let v = serde_json::to_value(&params).unwrap();
+        assert_eq!(v["context"][0]["node"], "repo:x");
+        let back: ExtractParams = serde_json::from_value(v).unwrap();
+        assert_eq!(Input::new(back.revision, None).context(), [tree]);
     }
 
     /// One batch per line of the content, each checkpointed by the lines
@@ -865,7 +888,7 @@ mod tests {
         assert_eq!(out[0]["result"]["protocol"], PROTOCOL_V2);
         let got: Output = serde_json::from_value(out[1]["result"].clone()).unwrap();
         assert_eq!(got.claims, "a\nb\nc", "a taggart-source/2 host gets the batches in one answer");
-        assert_eq!(Lines::extract(Revision { node: "n".into(), rev: "r".into(), parents: vec![], content: b"a\nb".to_vec() }, None).unwrap().claims, "a\nb");
+        assert_eq!(Lines::extract(Revision { node: "n".into(), rev: "r".into(), parents: vec![], content: b"a\nb".to_vec(), context: vec![] }, None).unwrap().claims, "a\nb");
     }
 
     #[test]

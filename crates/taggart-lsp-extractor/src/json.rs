@@ -381,11 +381,35 @@ fn lines_of(s: &Value) -> Option<Lines> {
 
 impl Findings {
     pub fn claims(&self, names: &Names) -> Claims {
+        self.claims_of(names, &|_| true, true, true)
+    }
+
+    /// A segment's first pass ([`crate::segment`]): the documents it owns
+    /// and the packages they provide and require.
+    pub fn declared(&self, names: &Names, owned: &std::collections::BTreeSet<String>) -> Claims {
+        self.claims_of(names, &|p| owned.contains(p), true, false)
+    }
+
+    /// A segment's second pass: the links of the documents it owns.
+    pub fn linked(&self, names: &Names, owned: &std::collections::BTreeSet<String>) -> Claims {
+        self.claims_of(names, &|p| owned.contains(p), false, true)
+    }
+
+    fn claims_of(&self, names: &Names, keep: &dyn Fn(&str) -> bool, documents: bool, links: bool) -> Claims {
         let mut c = Claims::default();
-        for (path, doc) in &self.docs {
+        let docs = || self.docs.iter().filter(|(p, _)| keep(p));
+        if !documents {
+            for (path, doc) in docs() {
+                for (to, lines) in &doc.links {
+                    c.add(format!("{} LINKS-TO {}", names.document(path), names.document(to)), Some(Span::new(path, *lines)));
+                }
+            }
+            return c;
+        }
+        for (path, doc) in docs() {
             c.add(format!("{} IS Document", names.document(path)), Some(Span::new(path, Lines::new(0, doc.last))));
         }
-        for (path, doc) in self.docs.iter().filter(|(p, _)| *p == "package.json" || p.ends_with("/package.json")) {
+        for (path, doc) in docs().filter(|(p, _)| *p == "package.json" || p.ends_with("/package.json")) {
             let d = names.document(path);
             let top = |key: &str| doc.symbols.iter().find(|s| s["name"] == key);
             if let Some(s) = top("name") {
@@ -406,7 +430,7 @@ impl Findings {
                 }
             }
         }
-        for (path, doc) in &self.docs {
+        for (path, doc) in docs().filter(|_| links) {
             for (to, lines) in &doc.links {
                 c.add(format!("{} LINKS-TO {}", names.document(path), names.document(to)), Some(Span::new(path, *lines)));
             }

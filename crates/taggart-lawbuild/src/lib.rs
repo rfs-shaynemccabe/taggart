@@ -487,10 +487,11 @@ pub fn build_sources() -> Result<Vec<BuiltSource>> {
         })?;
         out.extend([process, wasi]);
     }
-    out.push(build_lsp(&host_dir.join("release"))?);
-    out.push(build_lsp_rust(&host_dir.join("release"))?);
+    out.extend(build_lsp(&host_dir.join("release"))?);
+    out.extend(build_lsp_rust(&host_dir.join("release"))?);
     out.push(build_lsp_csharp(&host_dir.join("release"))?);
-    out.push(build_lsp_json(&host_dir.join("release"))?);
+    out.extend(build_lsp_json(&host_dir.join("release"))?);
+    out.push(build_segment(&host_dir.join("release"))?);
     out.push(build_cluster(&host_dir.join("release"))?);
     out.push(build_producer(&host_dir.join("release"), "inference-process", "taggart-inference")?);
     out.push(build_producer(&host_dir.join("release"), "confluence-process", "taggart-confluence")?);
@@ -545,8 +546,11 @@ pub fn lsp_server_dir() -> PathBuf {
 /// and TypeScript's native compiler under `tsc/`, run as `tsc --lsp --stdio`.
 /// The compiler comes from npm, exactly as `server/package-lock.json` pins it,
 /// so the artifact's fingerprint covers the server too. It is a platform
-/// binary: the fingerprint differs per platform.
-fn build_lsp(bin_dir: &Path) -> Result<BuiltSource> {
+/// binary: the fingerprint differs per platform. A segment's passes,
+/// `extractor:lsp-decl` and `extractor:lsp-link`, are the same with
+/// `--phase decl` and `--phase link`, as `lsp-decl-process` and
+/// `lsp-link-process`.
+fn build_lsp(bin_dir: &Path) -> Result<Vec<BuiltSource>> {
     let lock = fs::read(lsp_server_dir().join("package-lock.json")).context("reading the language server's package-lock.json")?;
     let installed = workspace_root().join("target/lsp-server").join(&hex::encode(Sha256::digest(&lock))[..16]);
     if !installed.join("node_modules").is_dir() {
@@ -576,11 +580,33 @@ fn build_lsp(bin_dir: &Path) -> Result<BuiltSource> {
         .filter_map(|e| e.ok().map(|e| e.path()))
         .find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("typescript-")))
         .with_context(|| format!("npm installed no native TypeScript for this platform under {}", natives.display()))?;
-    assemble("lsp-process", |dir| {
+    phased("lsp", |phase| {
+        let native = native.clone();
+        move |dir: &Path| {
+            let lsp = copy_bin(bin_dir, "taggart-lsp", dir)?;
+            taggart_runner::pack::copy_dir(&native.join("lib"), &dir.join("tsc"))?;
+            let tsc = format!("tsc/tsc{}", std::env::consts::EXE_SUFFIX);
+            Ok(process([vec![lsp], phase, vec!["--language".into(), "ts".into(), tsc, "--lsp".into(), "--stdio".into()]].concat()))
+        }
+    })
+}
+
+/// `<name>-process`, `<name>-decl-process` and `<name>-link-process`: what
+/// `fill` lays out for no phase, `--phase decl` and `--phase link`.
+fn phased<F: FnOnce(&Path) -> Result<Manifest>>(name: &str, fill: impl Fn(Vec<String>) -> F) -> Result<Vec<BuiltSource>> {
+    let mut out = vec![assemble(&format!("{name}-process"), fill(Vec::new()))?];
+    for phase in ["decl", "link"] {
+        out.push(assemble(&format!("{name}-{phase}-process"), fill(vec!["--phase".into(), phase.into()]))?);
+    }
+    Ok(out)
+}
+
+/// `extractor:segment` as `segment-process`: `taggart-lsp --phase segment`,
+/// which runs no language server.
+fn build_segment(bin_dir: &Path) -> Result<BuiltSource> {
+    assemble("segment-process", |dir| {
         let lsp = copy_bin(bin_dir, "taggart-lsp", dir)?;
-        taggart_runner::pack::copy_dir(&native.join("lib"), &dir.join("tsc"))?;
-        let tsc = format!("tsc/tsc{}", std::env::consts::EXE_SUFFIX);
-        Ok(process(vec![lsp, "--language".into(), "ts".into(), tsc, "--lsp".into(), "--stdio".into()]))
+        Ok(process(vec![lsp, "--phase".into(), "segment".into()]))
     })
 }
 
@@ -631,7 +657,8 @@ fn host_triple() -> Option<&'static str> {
 /// `extractor:lsp-rust` as `lsp-rust-process`: `taggart-lsp --language rust`
 /// and rust-analyzer under `rust-analyzer/`, the release asset
 /// `servers/rust-analyzer.lock` pins for this platform. A platform binary.
-fn build_lsp_rust(bin_dir: &Path) -> Result<BuiltSource> {
+/// With its segment passes, as [`build_lsp`] has them.
+fn build_lsp_rust(bin_dir: &Path) -> Result<Vec<BuiltSource>> {
     let triple = host_triple().context("rust-analyzer.lock pins no build for this platform")?;
     let (name, archive) = fetch_server("rust-analyzer.lock", |n| n.starts_with(&format!("rust-analyzer-{triple}.")))?;
     let bytes = fs::read(&archive).with_context(|| archive.display().to_string())?;
@@ -647,13 +674,16 @@ fn build_lsp_rust(bin_dir: &Path) -> Result<BuiltSource> {
         entry.read_to_end(&mut out)?;
         out
     };
-    assemble("lsp-rust-process", |dir| {
-        let lsp = copy_bin(bin_dir, "taggart-lsp", dir)?;
-        fs::create_dir_all(dir.join("rust-analyzer"))?;
-        let dest = dir.join("rust-analyzer").join(&exe);
-        fs::write(&dest, &binary)?;
-        taggart_runner::pack::set_executable(&dest, true)?;
-        Ok(process(vec![lsp, "--language".into(), "rust".into(), format!("rust-analyzer/{exe}")]))
+    phased("lsp-rust", |phase| {
+        let (exe, binary) = (exe.clone(), binary.clone());
+        move |dir: &Path| {
+            let lsp = copy_bin(bin_dir, "taggart-lsp", dir)?;
+            fs::create_dir_all(dir.join("rust-analyzer"))?;
+            let dest = dir.join("rust-analyzer").join(&exe);
+            fs::write(&dest, &binary)?;
+            taggart_runner::pack::set_executable(&dest, true)?;
+            Ok(process([vec![lsp], phase, vec!["--language".into(), "rust".into(), format!("rust-analyzer/{exe}")]].concat()))
+        }
     })
 }
 
@@ -693,12 +723,15 @@ fn build_lsp_csharp(bin_dir: &Path) -> Result<BuiltSource> {
 }
 
 /// `extractor:lsp-json` as `lsp-json-process`: `taggart-lsp --language json`
-/// and its own server, `taggart-json-ls`.
-fn build_lsp_json(bin_dir: &Path) -> Result<BuiltSource> {
-    assemble("lsp-json-process", |dir| {
-        let lsp = copy_bin(bin_dir, "taggart-lsp", dir)?;
-        let server = copy_bin(bin_dir, "taggart-json-ls", dir)?;
-        Ok(process(vec![lsp, "--language".into(), "json".into(), server]))
+/// and its own server, `taggart-json-ls`. With its segment passes, as
+/// [`build_lsp`] has them.
+fn build_lsp_json(bin_dir: &Path) -> Result<Vec<BuiltSource>> {
+    phased("lsp-json", |phase| {
+        move |dir: &Path| {
+            let lsp = copy_bin(bin_dir, "taggart-lsp", dir)?;
+            let server = copy_bin(bin_dir, "taggart-json-ls", dir)?;
+            Ok(process([vec![lsp], phase, vec!["--language".into(), "json".into(), server]].concat()))
+        }
     })
 }
 

@@ -89,25 +89,23 @@ pub(crate) fn calls(toks: &[Token]) -> Vec<Call> {
     out
 }
 
-/// Links each call in the `.js` files among `files` (whose texts are
-/// `texts`) to what it calls, through the project's dispatching RESTlets:
-/// as a use of a declaration in `findings`, or a dependency on the module's
-/// factory value.
-pub fn link(findings: &mut Findings, project: &Project, files: &[String], texts: &BTreeMap<String, String>) {
-    let dispatchers: Vec<&String> = project.restlets.iter().filter(|r| texts.get(*r).is_some_and(|t| dispatches(&tokens(t)))).collect();
+/// The project's dispatching RESTlets among `files`.
+pub(crate) fn dispatchers<'a>(project: &'a Project, texts: &BTreeMap<String, String>) -> Vec<&'a String> {
+    project.restlets.iter().filter(|r| texts.get(*r).is_some_and(|t| dispatches(&tokens(t)))).collect()
+}
+
+/// Each call in the `.js` files among `files` (whose texts are `texts`),
+/// with the modules it may call through the project's dispatching
+/// RESTlets, by file.
+pub(crate) fn targets(project: &Project, files: &[String], texts: &BTreeMap<String, String>) -> Vec<(String, Call, BTreeSet<String>)> {
+    let dispatchers = dispatchers(project, texts);
     if dispatchers.is_empty() {
-        return;
+        return Vec::new();
     }
     let resolver = Resolver::new(&project.cabinet, files);
-    let mut methods: BTreeMap<(String, String), Vec<Decl>> = BTreeMap::new();
-    for d in findings.decls.iter().filter(|d| d.exported) {
-        if let Some((_, method)) = d.name.split_once('.') {
-            methods.entry((d.module.clone(), method.to_string())).or_default().push(d.clone());
-        }
-    }
+    let mut out = Vec::new();
     for file in files.iter().filter(|f| f.ends_with(".js")) {
         for call in calls(&tokens(&texts[file])) {
-            let span = Span::new(file, Lines::one(call.line));
             let targets: BTreeSet<String> = dispatchers
                 .iter()
                 .filter_map(|r| match resolver.resolve(r, &call.module, None) {
@@ -115,25 +113,52 @@ pub fn link(findings: &mut Findings, project: &Project, files: &[String], texts:
                     _ => None,
                 })
                 .collect();
-            for target in targets {
-                match methods.get(&(target.clone(), call.command.clone())) {
-                    Some(ds) => {
-                        for d in ds {
-                            let e = findings.uses.entry((file.clone(), d.clone())).or_insert_with(|| span.clone());
-                            if span < *e {
-                                *e = span.clone();
-                            }
-                        }
-                    }
-                    None if findings.amd.defines.contains_key(&target) => {
-                        let e = findings.amd.deps.entry((file.clone(), Target::Module(target))).or_insert_with(|| span.clone());
+            out.push((file.clone(), call, targets));
+        }
+    }
+    out
+}
+
+/// Links each call in the `.js` files among `files` (whose texts are
+/// `texts`) to what it calls, through the project's dispatching RESTlets:
+/// as a use of a method a class of the module declares, which the call
+/// exports, or a dependency on the module's factory value.
+pub fn link(findings: &mut Findings, project: &Project, files: &[String], texts: &BTreeMap<String, String>) {
+    let mut methods: BTreeMap<(String, String), Vec<Decl>> = BTreeMap::new();
+    for d in &findings.decls {
+        if let Some((_, method)) = d.name.split_once('.') {
+            methods.entry((d.module.clone(), method.to_string())).or_default().push(d.clone());
+        }
+    }
+    let mut called: BTreeMap<(String, Decl), Span> = BTreeMap::new();
+    for (file, call, targets) in targets(project, files, texts) {
+        let span = Span::new(&file, Lines::one(call.line));
+        for target in targets {
+            match methods.get(&(target.clone(), call.command.clone())) {
+                Some(ds) => {
+                    for d in ds {
+                        let e = called.entry((file.clone(), d.clone())).or_insert_with(|| span.clone());
                         if span < *e {
                             *e = span.clone();
                         }
                     }
-                    None => {}
                 }
+                None if findings.amd.defines.contains_key(&target) => {
+                    let e = findings.amd.deps.entry((file.clone(), Target::Module(target))).or_insert_with(|| span.clone());
+                    if span < *e {
+                        *e = span.clone();
+                    }
+                }
+                None => {}
             }
+        }
+    }
+    findings.export(&called.keys().map(|(_, d)| (d.module.clone(), d.name.clone())).collect());
+    for ((file, d), span) in called {
+        let d = findings.decls.iter().find(|e| e.module == d.module && e.name == d.name && e.lines == d.lines).cloned().unwrap_or(d);
+        let e = findings.uses.entry((file, d)).or_insert_with(|| span.clone());
+        if span < *e {
+            *e = span;
         }
     }
 }

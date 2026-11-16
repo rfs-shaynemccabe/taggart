@@ -76,17 +76,17 @@ impl TestHub {
     fn send(&self, method: Method, path: &str, headers: &[(&str, &str)], body: Option<Value>) -> Answer {
         match body {
             Some(b) => self.send_raw(method, path, headers, Some(("application/json", b.to_string()))),
-            None => self.send_raw(method, path, headers, None),
+            None => self.send_raw(method, path, headers, None::<(&str, String)>),
         }
     }
 
-    fn send_raw(&self, method: Method, path: &str, headers: &[(&str, &str)], body: Option<(&str, String)>) -> Answer {
+    fn send_raw(&self, method: Method, path: &str, headers: &[(&str, &str)], body: Option<(&str, impl Into<Body>)>) -> Answer {
         let mut req = HttpRequest::builder().method(method).uri(path);
         for (k, v) in headers {
             req = req.header(*k, *v);
         }
         let req = match body {
-            Some((kind, b)) => req.header("content-type", kind).body(Body::from(b)),
+            Some((kind, b)) => req.header("content-type", kind).body(b.into()),
             None => req.body(Body::empty()),
         }
         .unwrap();
@@ -811,6 +811,289 @@ fn mcp_clients_sign_in_through_the_platform_and_membership_decides() {
 
     let audit = std::fs::read_to_string(dir.path().join("audit.log")).unwrap();
     assert!(audit.contains("\"action\":\"sign_in\"") && audit.contains("person:ann"), "{audit}");
+}
+
+const SAM: &str = "person:sam";
+const INGEST_KEY: &str = "k-ingest";
+
+/// Headers for the ingest service's token, acting for sam's key.
+const DRIVER: [(&str, &str); 3] = [("x-taggart-dev-principal", SAM), ("x-taggart-dev-api-key", INGEST_KEY), ("x-taggart-dev-via", "_svc:taggart-ingest")];
+/// Sam's token, exchanged for the key `app:ingest` is bound to.
+const SERVICE: [(&str, &str); 2] = [("x-taggart-dev-principal", SAM), ("x-taggart-dev-api-key", INGEST_KEY)];
+
+fn write_file(dir: &Path, path: &str, text: &str) {
+    let p = dir.join(path);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(p, text).unwrap();
+}
+
+/// `dir` as `git archive --format=tar.gz` would give it.
+fn tarball(dir: &Path) -> Vec<u8> {
+    let mut b = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
+    b.append_dir_all(".", dir).unwrap();
+    b.into_inner().unwrap().finish().unwrap()
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    hex::encode(sha2::Sha256::digest(bytes))
+}
+
+impl TestHub {
+    /// Asks to ingest `dir` as commit `rev`, uploads it and submits it, as
+    /// the action does; answers the job, or `None` when it was unchanged.
+    fn ingest(&self, id: &str, dir: &Path, rev: &str, committed_at: u64) -> Option<String> {
+        self.ingest_as(&SERVICE, id, dir, rev, committed_at)
+    }
+
+    fn ingest_as(&self, who: &[(&str, &str)], id: &str, dir: &Path, rev: &str, committed_at: u64) -> Option<String> {
+        let tar = tarball(dir);
+        let body = json!({ "node": "repo:shop", "rev": rev, "repo": "rfsmart/shop", "ref": "refs/heads/main", "committedAt": committed_at, "sha256": sha256(&tar), "size": tar.len() });
+        let a = self.send(Method::POST, &format!("/v1/stores/{id}/ingest"), who, Some(body));
+        if a.status == StatusCode::OK {
+            assert_eq!(a.body["status"], "unchanged", "{}", a.text);
+            return None;
+        }
+        assert_eq!(a.status, StatusCode::ACCEPTED, "{}", a.text);
+        let job = a.body["job"].as_str().unwrap().to_string();
+        let url = a.body["uploadUrl"].as_str().unwrap();
+        let path = url.strip_prefix(&self.hub.config.public_url).unwrap();
+        let up = self.send_raw(Method::PUT, path, who, Some(("application/gzip", tar)));
+        assert_eq!(up.status, StatusCode::NO_CONTENT, "{}", up.text);
+        let a = self.send(Method::POST, &format!("/v1/stores/{id}/ingest/{job}/submit"), who, None);
+        assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+        assert_eq!(a.body["status"], "queued", "{}", a.text);
+        Some(job)
+    }
+
+    fn job(&self, id: &str, job: &str) -> Value {
+        let a = self.send(Method::GET, &format!("/v1/stores/{id}/ingest/{job}"), &SERVICE, None);
+        assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+        a.body
+    }
+
+    /// Does what the ingest Lambda does with each message, until the queue
+    /// is empty. The first time a phase has more tasks than may run at once,
+    /// it starts one too many and checks that it is told to wait.
+    fn drive(&self, id: &str) {
+        let deadline = Instant::now() + Duration::from_secs(900);
+        let mut over_the_limit = false;
+        loop {
+            let messages = self.hub.ingest.queue.take();
+            if messages.is_empty() {
+                return;
+            }
+            let tasks: Vec<&Value> = messages.iter().map(|m| &m.body).filter(|b| b["kind"] == "task").collect();
+            if tasks.len() > self.hub.config.ingest_parallelism && !over_the_limit {
+                over_the_limit = true;
+                for (i, t) in tasks.iter().take(self.hub.config.ingest_parallelism + 1).enumerate() {
+                    let a = self.send(Method::POST, &format!("/v1/stores/{id}/ingest/{}/tasks/{}/start", t["job"].as_str().unwrap(), t["task"].as_str().unwrap()), &DRIVER, None);
+                    assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+                    let expect = if i < self.hub.config.ingest_parallelism { "running" } else { "pending" };
+                    assert_eq!(a.body["task"]["status"], expect, "{}", a.text);
+                }
+            }
+            for m in &messages {
+                let job = m.body["job"].as_str().unwrap();
+                let base = format!("/v1/stores/{id}/ingest/{job}");
+                let (path, then) = match m.body["kind"].as_str() {
+                    Some("commit") => (format!("{base}/advance"), None),
+                    _ => {
+                        let task = format!("{base}/tasks/{}", m.body["task"].as_str().unwrap());
+                        (format!("{task}/start"), Some(format!("{task}/done")))
+                    }
+                };
+                loop {
+                    let a = self.send(Method::POST, &path, &DRIVER, None);
+                    assert_eq!(a.status, StatusCode::OK, "{path}: {}", a.text);
+                    if a.body["wait"].is_null() {
+                        break;
+                    }
+                    assert!(Instant::now() < deadline, "{path} did not finish: {}", a.text);
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                if let Some(done) = then {
+                    let a = self.send(Method::POST, &done, &DRIVER, None);
+                    assert_eq!(a.status, StatusCode::OK, "{done}: {}", a.text);
+                }
+            }
+        }
+    }
+
+    fn query(&self, id: &str, pattern: &str) -> Vec<Value> {
+        let mut d = self.hub.attach_hub(&self.store(id), Class::Read).unwrap();
+        let Reply::Matches(p) = call(&mut d, Request::Query { pattern: pattern.into(), stamp: false, page: Default::default() }).unwrap() else { panic!() };
+        p.items.into_iter().map(|r| serde_json::to_value(r.bindings).unwrap()).collect()
+    }
+}
+
+#[test]
+fn a_service_reads_a_repository_in_phases() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = TestHub::new(dir.path(), |_| {});
+    let id = h.create("Ingest");
+    let text = std::fs::read_to_string(repo().join("crates/taggart-testkit/fixtures/dialect-code.tg")).unwrap();
+    let a = h.rest(Method::POST, &format!("/v1/stores/{id}/dialects"), ADMIN, Some(json!({ "label": "dialect/code", "text": text })));
+    let refused: Vec<&Value> = a.body["outcomes"].as_array().unwrap().iter().filter(|o| o["status"] != "committed").collect();
+    assert!(refused.is_empty(), "{}", serde_json::to_string_pretty(&refused).unwrap());
+    // A dialect is validated on a copy restored from the replica, which
+    // has dialect/code once Litestream has synced it.
+    let text = std::fs::read_to_string(repo().join("crates/taggart-testkit/fixtures/dialect-ingest.tg")).unwrap();
+    let mut installed = None;
+    wait_until("dialect/ingest to install", Duration::from_secs(60), || {
+        let a = h.rest(Method::POST, &format!("/v1/stores/{id}/dialects"), ADMIN, Some(json!({ "label": "dialect/ingest", "text": text })));
+        let ok = a.status == StatusCode::CREATED;
+        installed = Some(a);
+        ok
+    });
+    assert_eq!(installed.unwrap().body["ok"], true);
+    for (who, body) in [("person:sam", json!({ "tier": "write" })), ("app:ingest", json!({ "tier": "write", "apiKey": INGEST_KEY }))] {
+        let a = h.rest(Method::PUT, &format!("/v1/stores/{id}/members/{who}"), ADMIN, Some(body));
+        assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+    }
+
+    let tree = tempfile::tempdir().unwrap();
+    let t = tree.path();
+    write_file(t, "shop/tsconfig.json", r#"{ "include": ["src"] }"#);
+    write_file(t, "shop/package.json", r#"{ "name": "shop", "version": "1.0.0", "dependencies": { "left-pad": "1.0.0" } }"#);
+    write_file(t, "shop/src/ledger.ts", "export class Ledger {\n  total(): number {\n    return 1;\n  }\n}\n");
+    write_file(t, "shop/src/bill.ts", "import { Ledger } from \"./ledger\";\n\nexport function bill(l: Ledger): number {\n  return l.total();\n}\n");
+    write_file(t, "shop/package-lock.json", "{}");
+    write_file(t, "extra/tsconfig.json", r#"{ "include": ["src"] }"#);
+    write_file(t, "extra/src/x.ts", "export const x = 1;\n");
+
+    // A person is refused; so is the service's key without the write tier.
+    let tar = tarball(t);
+    let body = json!({ "node": "repo:shop", "rev": "a1a1a1a", "repo": "rfsmart/shop", "committedAt": 1_000, "sha256": sha256(&tar), "size": tar.len() });
+    let a = h.rest(Method::POST, &format!("/v1/stores/{id}/ingest"), SAM, Some(body.clone()));
+    assert_eq!(a.status, StatusCode::FORBIDDEN, "{}", a.text);
+    let a = h.rest(Method::POST, &format!("/v1/stores/{id}/ingest"), ADMIN, Some(body.clone()));
+    assert_eq!(a.status, StatusCode::FORBIDDEN, "a platform admin is a person too: {}", a.text);
+    let a = h.rest(Method::POST, "/v1/stores/elsewhere/ingest", SAM, Some(body));
+    assert_eq!(a.status, StatusCode::NOT_FOUND, "{}", a.text);
+
+    // The first commit: every segment is read, phase by phase.
+    let head = h.head(&id);
+    let job = h.ingest(&id, t, "a1a1a1a", 1_000).unwrap();
+    let a = h.send(Method::POST, &format!("/v1/stores/{id}/ingest/{job}/advance"), &SERVICE, None);
+    assert_eq!(a.status, StatusCode::FORBIDDEN, "only the ingest service drives a job: {}", a.text);
+    h.drive(&id);
+    let first = h.job(&id, &job);
+    assert_eq!(first["status"], "done", "{first:#}");
+    assert_eq!(first["phase"], "finished");
+    let declare = &first["tasks"]["declare"];
+    assert!(declare["total"].as_u64().unwrap() >= 3, "{first:#}");
+    assert_eq!(declare["done"], declare["total"], "{first:#}");
+    assert_eq!(first["tasks"]["link"]["failed"], 0, "{first:#}");
+    assert!(first["claims"]["committed"].as_u64().unwrap() > 0, "{first:#}");
+    assert!(h.head(&id) > head);
+    let uses = h.query(&id, "mod:repo:shop/shop/src/bill.ts REQUIRES ?c");
+    assert!(uses.iter().any(|b| b["c"] == "cap:repo:shop/shop/src/ledger.ts#Ledger"), "{uses:?}");
+    assert!(h.query(&id, "?m IS Module").iter().all(|b| !b["m"].as_str().unwrap().contains("package-lock")), "the defaults leave lock files out");
+
+    // The same commit again is unchanged: no job, no message, no claim.
+    let head = h.head(&id);
+    assert_eq!(h.ingest(&id, t, "a1a1a1a", 1_000), None);
+    assert!(h.hub.ingest.queue.take().is_empty());
+    assert_eq!(h.head(&id), head);
+
+    // One file changed: one decl task, and the links of its segment.
+    write_file(t, "shop/src/bill.ts", "import { Ledger } from \"./ledger\";\n\nexport function bill(l: Ledger): number {\n  return l.total() + 1;\n}\n");
+    let job = h.ingest(&id, t, "b2b2b2b", 2_000).unwrap();
+    h.drive(&id);
+    let second = h.job(&id, &job);
+    assert_eq!(second["status"], "done", "{second:#}");
+    assert_eq!(second["tasks"]["declare"]["total"], 1, "{second:#}");
+    let links = second["tasks"]["link"]["total"].as_u64().unwrap();
+    assert!(links >= 1 && links < first["tasks"]["link"]["total"].as_u64().unwrap(), "{second:#}");
+
+    // A program deleted: its segments are tombstoned, and what they said goes.
+    std::fs::remove_dir_all(t.join("extra")).unwrap();
+    let job = h.ingest(&id, t, "c3c3c3c", 3_000).unwrap();
+    h.drive(&id);
+    assert_eq!(h.job(&id, &job)["status"], "done");
+    assert!(h.query(&id, "?s IS Segment").iter().all(|b| !b["s"].as_str().unwrap().contains("/extra")));
+    assert!(h.query(&id, "?m IS Module").iter().all(|b| !b["m"].as_str().unwrap().contains("extra/")), "the deleted program's modules are retracted");
+
+    // An older commit, sent late, is superseded by the tree's later head.
+    write_file(t, "late.ts", "export const late = 1;\n");
+    let job = h.ingest(&id, t, "d4d4d4d", 1_500).unwrap();
+    let head = h.head(&id);
+    h.drive(&id);
+    let late = h.job(&id, &job);
+    assert_eq!(late["status"], "superseded", "{late:#}");
+    assert_eq!(h.head(&id), head, "a superseded commit records nothing");
+
+    let audit = std::fs::read_to_string(dir.path().join("audit.log")).unwrap();
+    for action in ["ingest", "ingest_submit", "ingest_plan"] {
+        assert!(audit.contains(&format!("\"action\":\"{action}\"")), "{action} in {audit}");
+    }
+}
+
+#[test]
+fn only_the_ingest_service_drives_a_job_for_the_key_that_sent_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = TestHub::new(dir.path(), |c| {
+        c.auth = taggart_hub::config::Auth::Jwt { secret: SECRET.into(), issuer: None, audience: None };
+        c.on_behalf = Some(taggart_hub::auth::OnBehalf {
+            audience: "_svc:taggart-hub".into(),
+            from: vec!["_svc:inference-server".into(), taggart_hub::config::INGEST_SERVICE.into()],
+        });
+    });
+    let bearer = |claims: Value| format!("Bearer {}", taggart_hub::auth::sign(&claims, SECRET));
+    let exp = taggart_hub::now() + 3600;
+    let root = bearer(json!({ "oid": "root", "exp": exp }));
+    let a = h.send(Method::POST, "/v1/stores", &[("authorization", &root)], Some(json!({ "name": "Ingest" })));
+    assert_eq!(a.status, StatusCode::CREATED, "{}", a.text);
+    let id = a.body["id"].as_str().unwrap().to_string();
+    for (who, body) in [("person:sam", json!({ "tier": "write" })), ("app:ingest", json!({ "tier": "write", "apiKey": INGEST_KEY })), ("app:other", json!({ "tier": "write", "apiKey": "k-other" }))] {
+        let a = h.send(Method::PUT, &format!("/v1/stores/{id}/members/{who}"), &[("authorization", &root)], Some(body));
+        assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+    }
+    let key = |k: &str| bearer(json!({ "oid": "sam", "userPrincipal": "sam@example.com", "apiKey": k, "exp": exp }));
+    let obo = |from: &str, k: &str| {
+        bearer(json!({ "oid": "sam", "userPrincipal": "sam@example.com", "apiKey": k, "platform": "internal", "from": from, "to": "_svc:taggart-hub", "iss": from, "aud": "_svc:taggart-hub", "exp": exp }))
+    };
+
+    let tree = tempfile::tempdir().unwrap();
+    write_file(tree.path(), "src/a.ts", "export const a = 1;\n");
+    let body = json!({ "node": "repo:shop", "rev": "a1a1a1a", "repo": "rfsmart/shop", "committedAt": 1_000, "sha256": "0".repeat(64), "size": 1 });
+    let a = h.send(Method::POST, &format!("/v1/stores/{id}/ingest"), &[("authorization", &bearer(json!({ "oid": "sam", "exp": exp })))], Some(body));
+    assert_eq!(a.status, StatusCode::FORBIDDEN, "a person's own token sends nothing: {}", a.text);
+    let service = key(INGEST_KEY);
+    let job = h.ingest_as(&[("authorization", &service)], &id, tree.path(), "a1a1a1a", 1_000).unwrap();
+    let base = format!("/v1/stores/{id}/ingest/{job}");
+
+    // The service's own token, and other services' on-behalf tokens, drive nothing.
+    let a = h.send(Method::POST, &format!("{base}/advance"), &[("authorization", &service)], None);
+    assert_eq!(a.status, StatusCode::FORBIDDEN, "{}", a.text);
+    let a = h.send(Method::POST, &format!("{base}/advance"), &[("authorization", &obo("_svc:inference-server", INGEST_KEY))], None);
+    assert_eq!(a.status, StatusCode::UNAUTHORIZED, "{}", a.text);
+    let a = h.send(Method::POST, &format!("{base}/advance"), &[("authorization", &obo("_svc:mallory", INGEST_KEY))], None);
+    assert_eq!(a.status, StatusCode::UNAUTHORIZED, "{}", a.text);
+    let a = h.send(Method::POST, &format!("{base}/advance"), &[("authorization", &obo(taggart_hub::config::INGEST_SERVICE, "k-other"))], None);
+    assert_eq!(a.status, StatusCode::FORBIDDEN, "the ingest service acts for the key that sent the job: {}", a.text);
+
+    // Nor do the ingest service's tokens reach the rest of the hub.
+    let driver = obo(taggart_hub::config::INGEST_SERVICE, INGEST_KEY);
+    let a = h.send(Method::GET, "/v1/me", &[("authorization", &driver)], None);
+    assert_eq!(a.status, StatusCode::UNAUTHORIZED, "{}", a.text);
+    let a = h.send(Method::GET, &format!("/v1/stores/{id}/members"), &[("authorization", &driver)], None);
+    assert_eq!(a.status, StatusCode::UNAUTHORIZED, "{}", a.text);
+
+    // The ingest service, for the key, drives the job: here to its end,
+    // since the store has no dialect/ingest.
+    let a = h.send(Method::GET, &base, &[("authorization", &driver)], None);
+    assert_eq!((a.status, a.body["status"].as_str()), (StatusCode::OK, Some("queued")), "{}", a.text);
+    wait_until("the job to end", Duration::from_secs(60), || {
+        let a = h.send(Method::POST, &format!("{base}/advance"), &[("authorization", &driver)], None);
+        assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+        a.body["wait"].is_null()
+    });
+    let job = h.send(Method::GET, &base, &[("authorization", &service)], None).body;
+    assert_eq!(job["status"], "failed", "{job:#}");
+    assert!(job["error"].as_str().unwrap().contains("dialect/ingest"), "{job:#}");
+    assert_eq!(job["principal"], "app:ingest");
 }
 
 #[test]

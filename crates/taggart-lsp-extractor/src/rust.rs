@@ -23,9 +23,9 @@ use crate::{join, parent, Lines, SCRATCH_DIR};
 
 /// One crate root of the tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Root {
+pub(crate) struct Root {
     /// The package's directory in the tree.
-    dir: String,
+    pub(crate) dir: String,
     name: String,
     edition: String,
     /// The root module, a path of the tree.
@@ -33,7 +33,7 @@ struct Root {
     lib: bool,
     /// Path dependencies: the name the crate uses, and the dependency's
     /// directory in the tree.
-    deps: Vec<(String, String)>,
+    pub(crate) deps: Vec<(String, String)>,
 }
 
 /// What a `[workspace]` manifest lets its members inherit: the edition, and
@@ -67,7 +67,7 @@ fn inherited(value: &toml::Value) -> bool {
 /// The crate roots the tree's `Cargo.toml` files declare. A member's
 /// inherited edition and dependencies come from the nearest `[workspace]`
 /// manifest above it, as Cargo finds them.
-fn roots(root: &Path, all: &[String]) -> Result<Vec<Root>, String> {
+pub(crate) fn roots(root: &Path, all: &[String]) -> Result<Vec<Root>, String> {
     let exists = |p: &str| all.iter().any(|f| f == p);
     let mut manifests = Vec::new();
     for manifest in all.iter().filter(|f| (*f == "Cargo.toml" || f.ends_with("/Cargo.toml")) && !f.split('/').any(|p| p == "target")) {

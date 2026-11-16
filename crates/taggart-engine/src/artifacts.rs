@@ -49,6 +49,10 @@ pub struct SourceDecl {
 /// The table runs under way are kept in.
 pub(crate) const RUNS_PENDING: &str = "runs-pending";
 
+/// The table of what abandoned runs committed, by run key: the next run to
+/// finish on the node retracts what of it that run does not emit.
+pub(crate) const RUNS_RESIDUE: &str = "runs-residue";
+
 /// An extractor run under way: begun, with some batches committed, not yet
 /// finished ([`Engine::begin_run`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -289,9 +293,10 @@ impl<B: Backend> Engine<B> {
         outcomes
     }
 
-    /// Finishes a run: retracts what the extractor emitted on its last run
-    /// and not on this one, and makes this its run on the node. Returns the
-    /// retractions.
+    /// Finishes a run: retracts what the extractor emitted on its last run,
+    /// or on a run abandoned since, and not on this one, and makes this its
+    /// run on the node. A claim the extractor's run on another node emits,
+    /// finished or under way, stays. Returns the retractions.
     pub fn finish_run(&mut self, run: PendingRun) -> Vec<SubmitOutcome> {
         let context = (!run.fingerprint.is_empty())
             .then(|| WriteContext { tool: Some(stamp(run.version.as_deref(), &run.fingerprint)), ..WriteContext::default() });
@@ -305,8 +310,13 @@ impl<B: Backend> Engine<B> {
         let run_key = (extractor.to_string(), node.to_string());
         let previous = self.runs.get(&run_key).map(|r| r.emitted.clone()).unwrap_or_default();
         self.cluster_continuity(&anchor, &previous, &run.emitted);
+        let key = crate::open::run_key(extractor, node);
+        let mut dropped: BTreeSet<ClaimId> = previous.difference(&run.emitted).cloned().collect();
+        dropped.extend(self.residue(&key).into_iter().filter(|id| !run.emitted.contains(id)));
+        let pending = if dropped.is_empty() { BTreeSet::new() } else { self.pending_elsewhere(extractor, node) };
+        dropped.retain(|id| !pending.contains(id) && !self.emitted_elsewhere(extractor, node, id));
         let mut retracted = Vec::new();
-        for id in previous.difference(&run.emitted) {
+        for id in &dropped {
             let Some(stored) = self.stores.facts.claim(id) else { continue };
             let write = under(Write::new(stored.claim, extractor).anchored(anchor.clone()).retraction());
             retracted.push(self.propose(write));
@@ -321,14 +331,54 @@ impl<B: Backend> Engine<B> {
             self.touched.insert(t);
         }
         self.depth -= 1;
-        self.abandon_run(extractor, node);
+        self.stores.state.put(RUNS_RESIDUE, &key, None);
+        self.drop_pending(extractor, node);
         self.settle();
         retracted
     }
 
     /// Drops the run under way for `extractor` on `node`, if any. What its
-    /// batches committed stays; nothing is retracted.
+    /// batches committed stays, as residue the next run to finish there
+    /// retracts what of it it does not emit.
     pub fn abandon_run(&mut self, extractor: &str, node: &str) {
+        let Some(run) = self.pending_run(extractor, node) else {
+            return self.drop_pending(extractor, node);
+        };
+        if !run.emitted.is_empty() {
+            let key = run_key(extractor, node);
+            let mut residue = self.residue(&key);
+            residue.extend(run.emitted);
+            self.stores.state.put(RUNS_RESIDUE, &key, Some(codec::encode(&residue)));
+        }
+        self.drop_pending(extractor, node);
+    }
+
+    /// What runs abandoned on a node since its last finished run committed.
+    fn residue(&self, key: &str) -> BTreeSet<ClaimId> {
+        self.stores.state.get(RUNS_RESIDUE, key).and_then(|b| codec::decode(&b).ok()).unwrap_or_default()
+    }
+
+    /// Whether `extractor`'s last finished run on another node emitted `id`.
+    fn emitted_elsewhere(&self, extractor: &str, node: &str, id: &ClaimId) -> bool {
+        self.emitters.get(id).is_some_and(|e| e.iter().any(|(x, n)| x == extractor && n != node))
+    }
+
+    /// What the batches of `extractor`'s runs under way on other nodes emitted.
+    fn pending_elsewhere(&self, extractor: &str, node: &str) -> BTreeSet<ClaimId> {
+        let mut out = BTreeSet::new();
+        let mine = run_key(extractor, node);
+        let prefix = run_key(extractor, "");
+        for (k, bytes) in self.stores.state.load(RUNS_PENDING) {
+            let Some((run, _batch)) = k.split_once('\u{1}') else { continue };
+            if run.starts_with(&prefix) && run != mine {
+                out.extend(codec::decode::<Vec<ClaimId>>(&bytes).unwrap_or_default());
+            }
+        }
+        out
+    }
+
+    /// Removes the rows of the run under way for `extractor` on `node`.
+    fn drop_pending(&mut self, extractor: &str, node: &str) {
         let key = run_key(extractor, node);
         if self.stores.state.get(RUNS_PENDING, &key).is_none() {
             return;

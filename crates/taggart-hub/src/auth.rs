@@ -7,7 +7,8 @@
 //! An on-behalf token (`platform: "internal"`, minted by another service for
 //! its user) is taken only when it is addressed to this hub and from a
 //! service the hub trusts ([`OnBehalf`]); the caller is still the user, and
-//! [`Identity::via`] names the service. Only MCP takes them.
+//! [`Identity::via`] names the service. MCP takes them, and ingest's driving
+//! routes take the ingest service's.
 //!
 //! A token exchanged for a Studio-issued API key carries the key's
 //! fingerprint as `apiKey`: a store can admit a service by that key.
@@ -29,6 +30,8 @@ pub const DEV_PRINCIPAL_HEADER: &str = "x-taggart-dev-principal";
 pub const DEV_ROLES_HEADER: &str = "x-taggart-dev-roles";
 pub const DEV_EMAIL_HEADER: &str = "x-taggart-dev-email";
 pub const DEV_API_KEY_HEADER: &str = "x-taggart-dev-api-key";
+/// In dev mode, the service an on-behalf token would name.
+pub const DEV_VIA_HEADER: &str = "x-taggart-dev-via";
 
 /// The platform role that may do anything in any store.
 pub const PLATFORM_ADMIN: &str = "PlatformAdministrator";
@@ -78,7 +81,8 @@ pub fn identify(auth: &Auth, authorization: Option<&str>, dev: DevHeaders<'_>, o
             check_principal(&principal)?;
             let roles = dev.roles.map(|r| r.split(',').map(str::trim).filter(|r| !r.is_empty()).map(String::from).collect()).unwrap_or_default();
             let api_key = dev.api_key.map(str::trim).filter(|k| !k.is_empty()).map(String::from);
-            Ok(Identity { principal, roles, email: dev.email.map(normal_email), api_key, via: None })
+            let via = dev.via.map(str::trim).filter(|v| !v.is_empty()).map(String::from);
+            Ok(Identity { principal, roles, email: dev.email.map(normal_email), api_key, via })
         }
         Auth::JwtSecretIn { .. } => Err("the hub has not read its JWT secret".into()),
         Auth::Jwt { secret, issuer, audience } => {
@@ -126,6 +130,7 @@ pub struct DevHeaders<'a> {
     pub roles: Option<&'a str>,
     pub email: Option<&'a str>,
     pub api_key: Option<&'a str>,
+    pub via: Option<&'a str>,
 }
 
 /// An email as invitations are keyed: trimmed and lower-cased.

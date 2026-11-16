@@ -29,7 +29,7 @@ fn start(source: &str, kind: SourceKind, config: Option<&str>, limits: Limits) -
 }
 
 fn revision(content: &str) -> Revision {
-    Revision { node: "mod:a".into(), rev: "r1".into(), parents: vec![], content: content.as_bytes().to_vec() }
+    Revision { node: "mod:a".into(), rev: "r1".into(), content: content.as_bytes().to_vec(), ..Revision::default() }
 }
 
 fn delivery(retract: bool) -> WireDelivery {
