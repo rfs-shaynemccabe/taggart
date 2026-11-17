@@ -1,4 +1,5 @@
 import { SQSClient, SendMessageCommand } from '@aws-sdk/client-sqs';
+import { useASMWithCache } from '@rfsmart/asm-client';
 import { createOboTokenProvider, type TokenProvider } from '@rfsmart/oauth-consumer';
 import type { Context, SQSEvent } from 'aws-lambda';
 import { asUser, drive, parseMessage, type Deps, type Identity, type IngestMessage } from './drive';
@@ -20,7 +21,18 @@ const hub = process.env.TAGGART_HUB_SERVICE_IDENTITY ?? '_svc:taggart-hub';
 const sqs = new SQSClient({});
 const providers = new Map<string, TokenProvider>();
 
-const token = (identity: Identity): Promise<string> => {
+// asm-client reads with the `default` profile unless given another, and a
+// named profile hides a Lambda's credentials, which only its environment
+// holds. Reading once with an empty profile fills the cache mintOnBehalfOf
+// reads from.
+let secret: Promise<string> | undefined;
+
+const token = async (identity: Identity): Promise<string> => {
+	secret ??= useASMWithCache(asmPath, true, '').catch((e: unknown) => {
+		secret = undefined;
+		throw e;
+	});
+	await secret;
 	const key = `${identity.oid}\n${identity.apiKey ?? ''}`;
 	let provider = providers.get(key);
 	if (!provider) {

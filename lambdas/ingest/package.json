@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@aws-sdk/client-sqs": "^3.1010.0",
+    "@rfsmart/asm-client": "^0.6.0",
     "@rfsmart/oauth-consumer": "^2.10.0"
   },
   "devDependencies": {
