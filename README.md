@@ -43,7 +43,7 @@ flowchart LR
     readers[reader actors<br/>query_only]
   end
   subgraph sources[Sources: pinned artifacts]
-    ext[extractors<br/>lsp, lsp-rust, lsp-csharp,<br/>lsp-json, cluster]
+    ext[extractors<br/>lsp, lsp-rust, lsp-csharp,<br/>lsp-json, lsp-terraform, cluster]
     prod[producers<br/>inference, confluence]
   end
   laws[laws<br/>wasm components]
@@ -211,7 +211,7 @@ Install the coding dialect (and `kernel/cluster` for similarity), record the tre
 
 - `:sources` lists each declared extractor and producer, whether its pin verified, and whether it is running.
 - `:snapshot` records the tree's canonical pack as the next revision of `app:shop`. Every node the extractors report is named under it: `mod:app:shop/src/cart.ts`.
-- `extractor:lsp` handles TypeScript and JavaScript; `extractor:lsp-rust`, `extractor:lsp-csharp` and `extractor:lsp-json` handle the others. Each reports modules, classes, interfaces and documents, and what each provides, requires and implements, citing the lines as `@src:`.
+- `extractor:lsp` handles TypeScript and JavaScript; `extractor:lsp-rust`, `extractor:lsp-csharp`, `extractor:lsp-json` and `extractor:lsp-terraform` handle the others. Each reports modules, classes, interfaces and documents, and what each provides, requires and implements, citing the lines as `@src:`.
 - `extractor:cluster` embeds each file and reports `LIKELY SIMILAR-TO` edges with scores, and clusters (`LIKELY IN`). Similarity nominates candidates; it never says two files are related.
 - Extracting again after a new snapshot retracts only what the extractor no longer reports. The LSP and cluster extractors cache their work in their state directory, so a rerun redoes only the files that changed.
 
@@ -455,7 +455,7 @@ Settings: `taggart.server.path`, `taggart.store`, `taggart.trace.server`. See [s
 | `taggart-cli` | The `taggart` REPL and the `taggartd` binary |
 | `taggart-mcp` | The MCP server |
 | `taggart-ls` | The language server |
-| `taggart-lsp-extractor` | `extractor:lsp`, `lsp-rust`, `lsp-csharp`, `lsp-json` |
+| `taggart-lsp-extractor` | `extractor:lsp`, `lsp-rust`, `lsp-csharp`, `lsp-json`, `lsp-terraform` |
 | `taggart-cluster-extractor` | `extractor:cluster` |
 | `taggart-embed` | bge-small-en-v1.5 embeddings on candle |
 | `taggart-inference-producer` | `producer:inference`, through the AI Platform Inference-Server |

@@ -1,7 +1,8 @@
-//! `taggart-lsp [--phase decl|link] [--language ts|rust|csharp|json] SERVER [ARGS...]`:
+//! `taggart-lsp [--phase decl|link] [--language ts|rust|csharp|json|terraform] SERVER [ARGS...]`:
 //! serves `extractor:lsp` (TypeScript and JavaScript, the default) or one of
 //! its siblings over `taggart-source/3` on stdin and stdout, running
-//! `SERVER ARGS...` as the language server for each revision. With
+//! `SERVER ARGS...` as the language server for each revision. Terraform
+//! runs no server, so `--language terraform` takes no `SERVER`. With
 //! `--phase`, it serves a segment's first or second pass instead
 //! ([`taggart_lsp_extractor::segment`]), whose manifest names the language.
 //!
@@ -131,6 +132,7 @@ fn keep(path: &Path, all: &Output) {
 
 fn usage() -> ! {
     eprintln!("usage: taggart-lsp [--phase decl|link] [--language ts|rust|csharp|json] SERVER [ARGS...]");
+    eprintln!("       taggart-lsp [--phase decl|link] --language terraform");
     eprintln!("       taggart-lsp --phase segment [--cap N]");
     std::process::exit(2);
 }
@@ -169,7 +171,7 @@ fn main() -> std::io::Result<()> {
         SERVER.set((Phase::Segment { cap }, language, Vec::new())).unwrap();
         return serve_stdio(Handlers::extractor::<Lsp>());
     }
-    if args.is_empty() {
+    if args.is_empty() != language.serverless() {
         usage();
     }
     for a in &mut args {

@@ -491,6 +491,7 @@ pub fn build_sources() -> Result<Vec<BuiltSource>> {
     out.extend(build_lsp_rust(&host_dir.join("release"))?);
     out.push(build_lsp_csharp(&host_dir.join("release"))?);
     out.extend(build_lsp_json(&host_dir.join("release"))?);
+    out.extend(build_lsp_terraform(&host_dir.join("release"))?);
     out.push(build_segment(&host_dir.join("release"))?);
     out.push(build_cluster(&host_dir.join("release"))?);
     out.push(build_producer(&host_dir.join("release"), "inference-process", "taggart-inference")?);
@@ -731,6 +732,18 @@ fn build_lsp_json(bin_dir: &Path) -> Result<Vec<BuiltSource>> {
             let lsp = copy_bin(bin_dir, "taggart-lsp", dir)?;
             let server = copy_bin(bin_dir, "taggart-json-ls", dir)?;
             Ok(process([vec![lsp], phase, vec!["--language".into(), "json".into(), server]].concat()))
+        }
+    })
+}
+
+/// `extractor:lsp-terraform` as `lsp-terraform-process`: `taggart-lsp
+/// --language terraform`, which parses HCL itself and runs no server. With
+/// its segment passes, as [`build_lsp`] has them.
+fn build_lsp_terraform(bin_dir: &Path) -> Result<Vec<BuiltSource>> {
+    phased("lsp-terraform", |phase| {
+        move |dir: &Path| {
+            let lsp = copy_bin(bin_dir, "taggart-lsp", dir)?;
+            Ok(process([vec![lsp], phase, vec!["--language".into(), "terraform".into()]].concat()))
         }
     })
 }

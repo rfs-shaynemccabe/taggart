@@ -6,7 +6,8 @@
 //! directory, never into the taggart workspace, starts the language server
 //! there, has it read every file of its [`Language`] (JavaScript and
 //! TypeScript in programs: [`program`]), and asks the server what the files
-//! declare and use ([`code`], and [`json`] for JSON documents).
+//! declare and use ([`code`], and [`json`] for JSON documents). Terraform
+//! starts no server: [`terraform`] parses its files.
 //!
 //! Every node is named within its tree, so two trees recorded as different
 //! nodes never share names: a file `src/billing/ledger.ts` of `app:shop` is
@@ -34,6 +35,7 @@ pub mod rpc;
 pub mod rust;
 pub mod sdf;
 pub mod segment;
+pub mod terraform;
 pub mod typescript;
 
 use std::collections::BTreeMap;
@@ -74,6 +76,7 @@ pub fn extract(input: &Revision, language: Language, server: &[String]) -> Resul
     let (mut revisions, mut revs) = file_revisions(&scratch.0, &files, &names, input)?;
     let claims = match language {
         Language::Json => json::analyse(&scratch.0, &files, server)?.claims(&names),
+        Language::Terraform => terraform::analyse(&scratch.0, &files)?.claims(&names),
         _ => {
             let findings = code::analyse(&scratch.0, &files, language, server)?;
             let records: Vec<String> = findings.records.iter().map(|r| r.path.clone()).collect();
@@ -107,6 +110,7 @@ pub fn declare(input: &Revision, server: &[String]) -> Result<Output, String> {
         _ if owned.is_empty() => Claims::default(),
         Language::Json if files.is_empty() => Claims::default(),
         Language::Json => json::analyse(&scratch.0, &files, server)?.declared(&names, &owned),
+        Language::Terraform => terraform::analyse(&scratch.0, &files)?.declared(&names, &owned),
         _ => {
             let findings = match files.is_empty() {
                 true => code::Findings { records: sdf::Project::read(&scratch.0)?.records, ..code::Findings::default() },
@@ -153,6 +157,7 @@ pub fn link(input: &Revision, server: &[String]) -> Result<Output, String> {
     let (_, mut revs) = file_revisions(&scratch.0, &files, &names, input)?;
     let claims = match language {
         Language::Json => json::analyse(&scratch.0, &files, server)?.linked(&names, &owned),
+        Language::Terraform => terraform::analyse(&scratch.0, &files)?.linked(&names, &owned),
         _ => {
             let findings = code::analyse(&scratch.0, &files, language, server)?;
             let records: Vec<String> = findings.records.iter().map(|r| r.path.clone()).collect();
@@ -191,7 +196,7 @@ pub fn package_part(s: &str) -> String {
 /// A source file the code extractors read (any of them): what
 /// `extractor:cluster` embeds, under the same module name.
 pub fn module_of(path: &str) -> Option<&str> {
-    [Language::TypeScript, Language::Rust, Language::CSharp].into_iter().any(|l| l.reads(path)).then_some(path)
+    [Language::TypeScript, Language::Rust, Language::CSharp, Language::Terraform].into_iter().any(|l| l.reads(path)).then_some(path)
 }
 
 /// The names of the nodes in one tree.
@@ -216,6 +221,12 @@ impl Names {
     /// `doc:<tree>/<path>`.
     pub fn document(&self, path: &str) -> String {
         format!("doc:{}/{}", self.tree, id_part(path))
+    }
+
+    /// `<prefix>:<tree>/<path>`: something the tree holds at `path` that is
+    /// no file, such as a Terraform module's directory.
+    pub fn scope(&self, prefix: &str, path: &str) -> String {
+        format!("{prefix}:{}/{}", self.tree, id_part(path))
     }
 
     /// The node a file is a revision of.

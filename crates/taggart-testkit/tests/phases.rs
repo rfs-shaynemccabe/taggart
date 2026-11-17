@@ -23,6 +23,7 @@ fn server(language: Language) -> Vec<String> {
         Language::TypeScript => vec![at(dir("lsp-process").join(format!("tsc/tsc{exe}"))), "--lsp".into(), "--stdio".into()],
         Language::Rust => vec![at(dir("lsp-rust-process").join(format!("rust-analyzer/rust-analyzer{exe}")))],
         Language::Json => vec![at(dir("lsp-json-process").join(format!("bin/taggart-json-ls{exe}")))],
+        Language::Terraform => Vec::new(),
         Language::CSharp => unreachable!("C# is read in one pass"),
     }
 }
@@ -170,6 +171,11 @@ fn a_rust_tree_in_segments_is_the_tree_in_one_pass() {
 #[test]
 fn a_json_monorepo_in_segments_is_the_monorepo_in_one_pass() {
     equivalent("json-mono", Language::Json);
+}
+
+#[test]
+fn a_terraform_tree_in_segments_is_the_tree_in_one_pass() {
+    equivalent("tf-infra", Language::Terraform);
 }
 
 #[test]

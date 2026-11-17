@@ -12,18 +12,21 @@ pub enum Language {
     CSharp,
     /// JSON and JSONC documents, through `taggart-json-ls`.
     Json,
+    /// Terraform's `.tf` files, parsed in the extractor ([`crate::terraform`]).
+    Terraform,
 }
 
 impl Language {
-    pub const ALL: [Language; 4] = [Language::TypeScript, Language::Rust, Language::CSharp, Language::Json];
+    pub const ALL: [Language; 5] = [Language::TypeScript, Language::Rust, Language::CSharp, Language::Json, Language::Terraform];
 
-    /// `ts`, `rust`, `csharp` or `json`.
+    /// `ts`, `rust`, `csharp`, `json` or `terraform`.
     pub fn from_flag(flag: &str) -> Option<Language> {
         match flag {
             "ts" | "typescript" | "js" | "javascript" => Some(Language::TypeScript),
             "rust" | "rs" => Some(Language::Rust),
             "csharp" | "cs" => Some(Language::CSharp),
             "json" => Some(Language::Json),
+            "terraform" | "tf" => Some(Language::Terraform),
             _ => None,
         }
     }
@@ -34,7 +37,13 @@ impl Language {
             Language::Rust => "rust",
             Language::CSharp => "csharp",
             Language::Json => "json",
+            Language::Terraform => "terraform",
         }
+    }
+
+    /// Whether it is read without a language server.
+    pub fn serverless(self) -> bool {
+        self == Language::Terraform
     }
 
     /// The extractor that reads it.
@@ -44,12 +53,13 @@ impl Language {
             Language::Rust => "extractor:lsp-rust",
             Language::CSharp => "extractor:lsp-csharp",
             Language::Json => "extractor:lsp-json",
+            Language::Terraform => "extractor:lsp-terraform",
         }
     }
 
     /// Whether it reads the tree-relative `path`: by extension, never
     /// under `node_modules`, and never a declaration file, a build output
-    /// directory, or a lockfile.
+    /// directory, a lockfile, or a module Terraform downloaded.
     pub fn reads(self, path: &str) -> bool {
         let under = |dir: &str| path.split('/').rev().skip(1).any(|p| p == dir);
         if under("node_modules") || under(crate::SCRATCH_DIR) {
@@ -67,6 +77,7 @@ impl Language {
                 (name.ends_with(".json") || name.ends_with(".jsonc"))
                     && !matches!(name, "package-lock.json" | "npm-shrinkwrap.json" | "composer.lock" | "project.assets.json")
             }
+            Language::Terraform => name.ends_with(".tf") && !under(".terraform"),
         }
     }
 
@@ -82,6 +93,7 @@ impl Language {
             (Language::CSharp, _) => "csharp",
             (Language::Json, "jsonc") => "jsonc",
             (Language::Json, _) => "json",
+            (Language::Terraform, _) => "terraform",
         }
     }
 
@@ -104,7 +116,7 @@ mod tests {
             [
                 "src/a.ts", "src/view.tsx", "src/a.js", "src/b.cjs", "src/types.d.ts", "node_modules/x/index.ts", "src/lib.rs",
                 "target/debug/build.rs", "src/A.cs", "obj/Gen.cs", "package.json", "package-lock.json", "tsconfig.jsonc",
-                "README.md", ".taggart/rust-project.json",
+                "README.md", ".taggart/rust-project.json", "infra/main.tf", "infra/.terraform/modules/vpc/main.tf", "infra/dev.tfvars",
             ]
             .into_iter()
             .filter(|p| l.reads(p))
@@ -114,6 +126,7 @@ mod tests {
         assert_eq!(reads(Language::Rust), ["src/lib.rs"]);
         assert_eq!(reads(Language::CSharp), ["src/A.cs"]);
         assert_eq!(reads(Language::Json), ["package.json", "tsconfig.jsonc"]);
+        assert_eq!(reads(Language::Terraform), ["infra/main.tf"]);
         assert_eq!(Language::TypeScript.language_id("a.cjs"), "javascript");
         assert!(Language::ALL.iter().all(|l| Language::from_flag(l.flag()) == Some(*l)));
     }

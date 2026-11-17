@@ -1,0 +1,109 @@
+; dialect/terraform: Terraform configurations, read by taggart-lsp
+; --language terraform, which parses HCL itself and runs no server.
+; Installed on top of dialect/ingest in the ai-platform store.
+;
+; A Terraform module is a directory of .tf files, and a block's address is
+; unique within it, whichever file holds it, so each block is named by its
+; directory: `tfres:<tree>/<dir>#aws_s3_bucket.logs`, `tfvar:...#region`,
+; `tfcall:...#vpc`, with `.` for the tree's root. The directory is
+; `tfmod:<tree>/<dir>`, and each file `mod:<tree>/<path>`, as in
+; dialect/code.
+;
+; Every block is a Capability its file PROVIDES, PART-OF its module, so
+; whoever OWNS a module owns its files and blocks. A block REFERENCES what
+; its expressions name, and its file REQUIRES that when another file
+; declares it, so rule/satisfaction derives the files' DEPENDS-ON. A module
+; call INSTANTIATES the module it takes: a directory of the tree, or a
+; `pkg:terraform/<source>` from a registry or repository, which its file
+; REQUIRES, as it does each provider `required_providers` names.
+;
+; Like dialect/ingest's, the extractor that reads a tree in one pass reads
+; only snapshots; a repository's commits are read in segments.
+;
+; Claims are admitted one at a time, in file order, so every type, relation
+; and attribute is declared before anything uses it.
+
+dialect/terraform MUST IS Dialect
+  HAS version: 1
+  HAS gloss: "Terraform modules, the blocks they declare, and what each block references"
+  EXTENDS dialect/ingest
+
+TerraformModule MUST IS Type
+  HAS gloss: "A directory of .tf files, which Terraform reads as one module"
+TerraformBlock MUST IS Type
+  HAS gloss: "A block of a Terraform module, named by its address within the module's directory"
+  EXTENDS Capability
+TerraformResource MUST IS Type
+  EXTENDS TerraformBlock
+TerraformData MUST IS Type
+  HAS gloss: "A data source: something a module reads but does not manage"
+  EXTENDS TerraformBlock
+TerraformVariable MUST IS Type
+  HAS gloss: "An input variable: what a module's caller sets"
+  EXTENDS TerraformBlock
+TerraformOutput MUST IS Type
+  HAS gloss: "An output value: what a module's caller reads, as module.<call>.<output>"
+  EXTENDS TerraformBlock
+TerraformLocal MUST IS Type
+  HAS gloss: "One named value of a locals block"
+  EXTENDS TerraformBlock
+TerraformModuleCall MUST IS Type
+  HAS gloss: "A module block: one use of a module, with the variables it sets"
+  EXTENDS TerraformBlock
+TerraformProvider MUST IS Type
+  HAS gloss: "A provider configuration, as provider or provider.alias"
+  EXTENDS TerraformBlock
+
+REFERENCES MUST IS Relation
+  HAS gloss: "Terraform block S names block O in an expression, or sets variable O of the module it calls"
+  DOMAIN TerraformBlock
+  RANGE TerraformBlock
+INSTANTIATES MUST IS Relation
+  HAS gloss: "Module call S takes module O: a directory of the tree, or a package from a registry or repository"
+  DOMAIN TerraformModuleCall
+  RANGE TerraformModule, Package
+
+; ---------------------------------------------------------------- one pass
+
+extractor:lsp-terraform MUST IS Extractor
+  HAS implementation: `file://target/sources/lsp-terraform-process@sha256:{{lsp-terraform-process}}`
+  HAS anchor: artifact
+  HAS input: `Tree #glob:snapshot:*`
+  EMITS IS, PROVIDES, REQUIRES, PART-OF, REFERENCES, INSTANTIATES
+
+; ---------------------------------------------------------------- first pass
+
+; What the segment's files declare, and the packages they name.
+extractor:lsp-terraform-decl MUST IS Extractor
+  HAS implementation: `file://target/sources/lsp-terraform-decl-process@sha256:{{lsp-terraform-decl-process}}`
+  HAS anchor: artifact
+  HAS input: `Tree #glob:seg:*/terraform/**`
+  EMITS IS, PROVIDES, REQUIRES, PART-OF, INSTANTIATES
+
+; ---------------------------------------------------------------- second pass
+
+; What they reference: in their directories, and in the directories their
+; calls take modules from.
+extractor:lsp-terraform-link MUST IS Extractor
+  HAS implementation: `file://target/sources/lsp-terraform-link-process@sha256:{{lsp-terraform-link-process}}`
+  HAS anchor: artifact
+  HAS input: `File #glob:link:*/terraform/**`
+  HAS context: inputs
+  EMITS REQUIRES, REFERENCES, INSTANTIATES
+
+; ---------------------------------------------------------------- grants
+
+IS MUST ASSERTED-BY extractor:lsp-terraform @modality:observed
+PROVIDES MUST ASSERTED-BY extractor:lsp-terraform @modality:observed
+REQUIRES MUST ASSERTED-BY extractor:lsp-terraform @modality:observed
+PART-OF MUST ASSERTED-BY extractor:lsp-terraform @modality:observed
+REFERENCES MUST ASSERTED-BY extractor:lsp-terraform @modality:observed
+INSTANTIATES MUST ASSERTED-BY extractor:lsp-terraform @modality:observed
+IS MUST ASSERTED-BY extractor:lsp-terraform-decl @modality:observed
+PROVIDES MUST ASSERTED-BY extractor:lsp-terraform-decl @modality:observed
+REQUIRES MUST ASSERTED-BY extractor:lsp-terraform-decl @modality:observed
+PART-OF MUST ASSERTED-BY extractor:lsp-terraform-decl @modality:observed
+INSTANTIATES MUST ASSERTED-BY extractor:lsp-terraform-decl @modality:observed
+REQUIRES MUST ASSERTED-BY extractor:lsp-terraform-link @modality:observed
+REFERENCES MUST ASSERTED-BY extractor:lsp-terraform-link @modality:observed
+INSTANTIATES MUST ASSERTED-BY extractor:lsp-terraform-link @modality:observed

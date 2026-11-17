@@ -21,7 +21,7 @@
 //!   ([`crate::code::Findings::linked`]).
 //!
 //! A segment is a directory of a program's files ([`crate::program`]), of a
-//! Rust crate's, or of JSON documents, split further while it holds more
+//! Rust crate's, of JSON documents, or of Terraform files, split further while it holds more
 //! than the cap, and named by the directory, with `~<program>` when two
 //! programs have files there. Each revision is named by its content (`s` or
 //! `l` and 12 hex of its sha256), so a segment none of whose files changed
@@ -37,7 +37,9 @@
 //! it is in, or every script of another program whose scripts share their
 //! globals. A specifier a config maps that names no file of the tree stands
 //! for every file of the program. For Rust, its crate and the crates it
-//! depends on by path; for JSON, the documents it links to.
+//! depends on by path; for JSON, the documents it links to; for Terraform,
+//! every file of its directory (its module) and of the directories the
+//! module's calls take modules from ([`crate::terraform::module_dirs`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -48,7 +50,7 @@ use serde_json::Value;
 use taggart_source_sdk::{Output, Produced, RevPoint, Revision};
 
 use crate::amd::{self, Tok};
-use crate::{all_files, id_part, json, join, karma, parent, program, rpc, rust, sdf, tree_part, unpack, Language, Scratch};
+use crate::{all_files, id_part, json, join, karma, parent, program, rpc, rust, sdf, terraform, tree_part, unpack, Language, Scratch};
 
 /// The most files a segment owns.
 pub const CAP: usize = 400;
@@ -57,14 +59,14 @@ pub const CAP: usize = 400;
 pub const MANIFEST: &str = ".taggart/segment.json";
 
 /// The languages read in segments.
-pub const LANGUAGES: [Language; 3] = [Language::TypeScript, Language::Json, Language::Rust];
+pub const LANGUAGES: [Language; 4] = [Language::TypeScript, Language::Json, Language::Rust, Language::Terraform];
 
 /// A segment, as its revisions describe it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Manifest {
     /// The tree's node, which names the nodes inside it.
     pub tree: String,
-    /// `ts`, `json` or `rust`.
+    /// `ts`, `json`, `rust` or `terraform`.
     pub language: String,
     /// The program its files are read in, for TypeScript and JavaScript.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -78,7 +80,7 @@ pub struct Manifest {
 
 impl Manifest {
     pub fn language(&self) -> Result<Language, String> {
-        Language::from_flag(&self.language).filter(|l| LANGUAGES.contains(l)).ok_or_else(|| format!("a segment's language is ts, json or rust, not {:?}", self.language))
+        Language::from_flag(&self.language).filter(|l| LANGUAGES.contains(l)).ok_or_else(|| format!("a segment's language is ts, json, rust or terraform, not {:?}", self.language))
     }
 
     pub fn owned(&self) -> BTreeSet<String> {
@@ -221,12 +223,13 @@ pub fn ustar(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, String> {
 
 /// The segments of the tree at `root`, each owning at most `cap` files:
 /// TypeScript and JavaScript's (with an SDF project's records), JSON's,
-/// then Rust's.
+/// Rust's, then Terraform's.
 pub fn segments(root: &Path, cap: usize) -> Result<Vec<Segment>, String> {
     let all = all_files(root)?;
     let mut out = typescript(root, &all, cap)?;
     out.extend(json_segments(root, &all, cap)?);
     out.extend(rust_segments(root, &all, cap)?);
+    out.extend(terraform_segments(root, &all, cap)?);
     let exists: BTreeSet<&str> = all.iter().map(String::as_str).collect();
     for s in &mut out {
         s.reads.retain(|p| exists.contains(p.as_str()));
@@ -763,6 +766,28 @@ fn rust_segments(root: &Path, all: &[String], cap: usize) -> Result<Vec<Segment>
     Ok(segments)
 }
 
+/// Terraform's segments: the files of each directory. A segment's second
+/// pass reads every file of its files' directories, and of the directories
+/// their calls take modules from.
+fn terraform_segments(root: &Path, all: &[String], cap: usize) -> Result<Vec<Segment>, String> {
+    let files: Vec<String> = all.iter().filter(|f| Language::Terraform.reads(f)).cloned().collect();
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    let texts = texts_of(root, &files)?;
+    let calls = terraform::module_dirs(texts.iter().map(|(f, t)| (f, t.as_str())));
+    let mut groups = Vec::new();
+    split(&common_dir(&files), files.clone(), cap, &mut groups);
+    let mut segments = name_groups(Language::Terraform, groups.into_iter().map(|(l, owns)| (String::new(), l, owns)).collect());
+    for s in &mut segments {
+        let mut dirs: BTreeSet<String> = s.owns.iter().map(|f| parent(f).to_string()).collect();
+        dirs.extend(calls.iter().filter(|(from, _)| dirs.contains(from)).map(|(_, to)| to.clone()).collect::<Vec<_>>());
+        s.reads = files.iter().filter(|f| dirs.contains(parent(f))).cloned().collect();
+        s.reads.extend(s.owns.iter().cloned());
+    }
+    Ok(segments)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -814,6 +839,7 @@ const s = 'not/a/module';
         assert_eq!(extractor("seg:repo:shop/ts/src", "repo:shop").as_deref(), Some("extractor:lsp-decl"));
         assert_eq!(extractor("link:repo:shop/rust/crates~a", "repo:shop").as_deref(), Some("extractor:lsp-rust-link"));
         assert_eq!(extractor("seg:repo:shop/json/.", "repo:shop").as_deref(), Some("extractor:lsp-json-decl"));
+        assert_eq!(extractor("link:repo:shop/terraform/infra", "repo:shop").as_deref(), Some("extractor:lsp-terraform-link"));
         assert_eq!(extractor("seg:repo:shop/csharp/src", "repo:shop"), None, "C# is read in one pass");
         assert_eq!(extractor("seg:repo:other/ts/src", "repo:shop"), None);
         assert!(of_tree("link:repo:shop/ts/src", "repo:shop"));
