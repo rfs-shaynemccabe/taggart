@@ -5,7 +5,8 @@
 //! Agents reach the stores over MCP's streamable HTTP ([`mcp`]); people
 //! manage them, and review what agents suggested, through REST ([`admin`],
 //! [`review`]) whose bodies are in [`api`]. Who may do what comes from the
-//! [`registry`] and the caller's platform token ([`auth`]).
+//! [`registry`] and the caller's platform token ([`auth`]). At start the
+//! hub brings each store's pins up to the artifacts it ships ([`repin`]).
 
 pub mod admin;
 pub mod api;
@@ -18,6 +19,7 @@ pub mod invites;
 pub mod mcp;
 pub mod oauth;
 pub mod registry;
+pub mod repin;
 pub mod review;
 pub mod secrets;
 pub mod supervisor;

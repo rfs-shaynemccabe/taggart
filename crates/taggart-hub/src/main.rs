@@ -55,6 +55,8 @@ async fn serve(hub: Arc<Hub>) -> Result<(), String> {
     let listener = tokio::net::TcpListener::bind(listen).await.map_err(|e| format!("{listen}: {e}"))?;
     let mode = if hub.config.dev { " in dev mode (X-Taggart-Dev-Principal names the caller)" } else { "" };
     println!("taggart-hub {}: serving on http://{}{mode}", env!("CARGO_PKG_VERSION"), listener.local_addr().map_err(|e| e.to_string())?);
+    let repinner = hub.clone();
+    tokio::task::spawn_blocking(move || repinner.repin());
     let sweeper = hub.clone();
     tokio::spawn(async move {
         let every = sweeper.sweep_every();

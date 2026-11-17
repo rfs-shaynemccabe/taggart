@@ -79,10 +79,7 @@ pub fn slug(name: &str) -> String {
 /// label is its name without `.tg`, with its first `-` as `/`
 /// (`dialect-code.tg` is `dialect/code`).
 fn kernels(hub: &Hub, names: Option<&[String]>) -> HubResult<Vec<(String, PathBuf)>> {
-    let label_of = |p: &std::path::Path| {
-        let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        stem.replacen('-', "/", 1)
-    };
+    use crate::repin::label_of;
     match names {
         None => Ok(hub.config.default_kernels.iter().map(|p| (label_of(p), p.clone())).collect()),
         Some(names) => {

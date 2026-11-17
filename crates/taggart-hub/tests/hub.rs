@@ -495,6 +495,47 @@ fn admins_manage_stores_and_dialects() {
     }
 }
 
+/// Whether the store holds `claim` live, stamped as the hub's daemons stamp.
+fn holds(h: &TestHub, id: &str, claim: &str) -> bool {
+    let mut d = h.hub.attach_hub(&h.store(id), Class::Read).unwrap();
+    let request = Request::Lookup { view: Default::default(), claim: taggart_wire::ClaimRef::Text(claim.into()), stamp: true };
+    call(&mut d, request).is_ok()
+}
+
+#[test]
+fn a_store_s_pins_follow_the_artifacts_the_hub_ships() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = TestHub::new(dir.path(), |_| {});
+    let id = h.create("Pins");
+    h.install_code_dialect(&id);
+    assert_eq!(h.hub.repin(), [], "a store installed from this image is current");
+
+    // As an older image left it: extractor:lsp pinned to another artifact,
+    // and an input of the dialect retracted by the owner since.
+    let current = "extractor:lsp MUST HAS implementation: `file://target/sources/lsp-process@sha256:{{lsp-process}}` @kernel:dialect/code";
+    let old = format!("extractor:lsp MUST HAS implementation: `file://target/sources/lsp-process@sha256:{}` @kernel:dialect/code", "0".repeat(64));
+    let input = "extractor:lsp MUST HAS input: `Tree` @kernel:dialect/code";
+    let mut d = h.hub.attach_hub(&h.store(&id), Class::Operator).unwrap();
+    let Reply::Installed(i) = call(&mut d, Request::Install { label: "dialect/code".into(), text: old.clone(), stamp: false }).unwrap() else { panic!() };
+    assert!(i.outcomes.iter().all(|o| o.is_committed()), "{i:?}");
+    let retract = Request::Retract { id: None, claim: Some(ClaimInput::Text(input.into())), expect: None, stamp: false, request_key: None };
+    let Reply::Outcomes(os) = call(&mut d, retract).unwrap() else { panic!() };
+    assert!(os.iter().all(|o| o.is_committed()), "{os:?}");
+    drop(d);
+    assert!(holds(&h, &id, &old) && !holds(&h, &id, current) && !holds(&h, &id, input));
+
+    let r = h.hub.repin();
+    assert_eq!(r.len(), 1, "{r:#?}");
+    assert_eq!((r[0].store.as_str(), r[0].label.as_str()), (id.as_str(), "dialect/code"));
+    assert_eq!((r[0].written.as_slice(), r[0].refused.as_slice()), ([current.to_string()].as_slice(), [].as_slice()), "only the stale pin");
+    assert!(holds(&h, &id, current) && !holds(&h, &id, &old), "the pin is this image's again");
+    assert!(!holds(&h, &id, input), "what the owner retracted stays retracted");
+    assert_eq!(h.hub.repin(), [], "and nothing is written again");
+
+    let audit = std::fs::read_to_string(dir.path().join("audit.log")).unwrap();
+    assert!(audit.contains("\"action\":\"repin\"") && audit.contains("1 of 1 pins written"), "{audit}");
+}
+
 #[test]
 fn owners_review_what_agents_suggest() {
     let dir = tempfile::tempdir().unwrap();
