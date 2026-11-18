@@ -1,5 +1,5 @@
 > :install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
-installed dialect/code: 96 of 96 claims committed
+installed dialect/code: 107 of 107 claims committed
 > :install dialect/text sources/text.tg
 installed dialect/text: 11 of 11 claims committed
 > :install kernel/cluster ../../taggart-cluster-laws/kernel-cluster.tg
@@ -35,7 +35,7 @@ writing as agent:bob
 > :fresh Summary[mod:tax]
 Summary[mod:tax] is fresh (derive by recipe/file-summary) at basis {{hash}}
    inputs: mod:tax@r1
-   refreshed@g{{hash}} by agent:bob at basis {{hash}} (seq 9015)
+   refreshed@g{{hash}} by agent:bob at basis {{hash}} (seq 9187)
    no refresh is offered
 > :get Summary[mod:tax] LIKELY IS FileSummary
 %1 Summary[mod:tax] LIKELY IS FileSummary [513fbb9a] 100% from rule/file-summaries

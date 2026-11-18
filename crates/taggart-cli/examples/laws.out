@@ -41,7 +41,7 @@ leaf law/exists @ {{kernel-laws}} suite {{hash}}
   5 sha256:{{hash}}
 the proof verifies
 > :install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
-installed dialect/code: 96 of 96 claims committed
+installed dialect/code: 107 of 107 claims committed
 > :install dialect/base laws/base-1.0.0.tg
 installed dialect/base: 5 of 5 claims committed
 > :install dialect/dependent laws/dependent.tg

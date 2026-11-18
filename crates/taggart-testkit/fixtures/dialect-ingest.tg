@@ -63,17 +63,17 @@ extractor:lsp-decl MUST IS Extractor
   HAS implementation: `file://target/sources/lsp-decl-process@sha256:{{lsp-decl-process}}`
   HAS anchor: artifact
   HAS input: `Tree #glob:seg:*/ts/**`
-  EMITS IS, PROVIDES
+  EMITS IS, PROVIDES, PART-OF
 extractor:lsp-rust-decl MUST IS Extractor
   HAS implementation: `file://target/sources/lsp-rust-decl-process@sha256:{{lsp-rust-decl-process}}`
   HAS anchor: artifact
   HAS input: `Tree #glob:seg:*/rust/**`
-  EMITS IS, PROVIDES
+  EMITS IS, PROVIDES, PART-OF
 extractor:lsp-json-decl MUST IS Extractor
   HAS implementation: `file://target/sources/lsp-json-decl-process@sha256:{{lsp-json-decl-process}}`
   HAS anchor: artifact
   HAS input: `Tree #glob:seg:*/json/**`
-  EMITS IS, PROVIDES, REQUIRES
+  EMITS IS, PROVIDES, REQUIRES, PART-OF
 
 ; ---------------------------------------------------------------- second pass
 
@@ -108,11 +108,14 @@ extractor:lsp-json MUST HAS input: `Tree #glob:snapshot:*`
 IS MUST ASSERTED-BY extractor:segment @modality:observed
 IS MUST ASSERTED-BY extractor:lsp-decl @modality:observed
 PROVIDES MUST ASSERTED-BY extractor:lsp-decl @modality:observed
+PART-OF MUST ASSERTED-BY extractor:lsp-decl @modality:observed
 IS MUST ASSERTED-BY extractor:lsp-rust-decl @modality:observed
 PROVIDES MUST ASSERTED-BY extractor:lsp-rust-decl @modality:observed
+PART-OF MUST ASSERTED-BY extractor:lsp-rust-decl @modality:observed
 IS MUST ASSERTED-BY extractor:lsp-json-decl @modality:observed
 PROVIDES MUST ASSERTED-BY extractor:lsp-json-decl @modality:observed
 REQUIRES MUST ASSERTED-BY extractor:lsp-json-decl @modality:observed
+PART-OF MUST ASSERTED-BY extractor:lsp-json-decl @modality:observed
 IS MUST ASSERTED-BY extractor:lsp-link @modality:observed
 REQUIRES MUST ASSERTED-BY extractor:lsp-link @modality:observed
 PROVIDES MUST ASSERTED-BY extractor:lsp-link @modality:observed

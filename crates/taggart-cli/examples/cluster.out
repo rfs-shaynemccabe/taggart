@@ -1,5 +1,5 @@
 > :install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
-installed dialect/code: 96 of 96 claims committed
+installed dialect/code: 107 of 107 claims committed
 > :install kernel/cluster ../../taggart-cluster-laws/kernel-cluster.tg
 installed kernel/cluster: 77 of 77 claims committed
 > :sources
@@ -76,6 +76,13 @@ extractor:lsp on app:shop@r1:
 %57 committed mod:app:shop/src/billing/invoice.ts REQUIRES cap:app:shop/src/billing/tax.ts#taxFor @src:mod:app:shop/src/billing/invoice.ts@{{hash}}#L22-L22 [eac3f195]
 %58 committed mod:app:shop/src/billing/payments.ts REQUIRES cap:app:shop/src/billing/invoice.ts#Invoice @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L4-L4 [2abc597d]
 %59 committed mod:app:shop/src/billing/payments.ts REQUIRES cap:app:shop/src/billing/invoice.ts#Invoice.total @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L20-L20 [58460a4c]
+%60 committed app:shop IS Repository [7240fc63]
+%61 committed mod:app:shop/src/auth/password.ts PART-OF app:shop @src:mod:app:shop/src/auth/password.ts@{{hash}}#L1-L17 [11e917d2]
+%62 committed mod:app:shop/src/auth/session.ts PART-OF app:shop @src:mod:app:shop/src/auth/session.ts@{{hash}}#L1-L21 [22391455]
+%63 committed mod:app:shop/src/auth/token.ts PART-OF app:shop @src:mod:app:shop/src/auth/token.ts@{{hash}}#L1-L17 [0dbbaf31]
+%64 committed mod:app:shop/src/billing/invoice.ts PART-OF app:shop @src:mod:app:shop/src/billing/invoice.ts@{{hash}}#L1-L24 [d8ae4ed4]
+%65 committed mod:app:shop/src/billing/payments.ts PART-OF app:shop @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L1-L22 [44859cbe]
+%66 committed mod:app:shop/src/billing/tax.ts PART-OF app:shop @src:mod:app:shop/src/billing/tax.ts@{{hash}}#L1-L13 [e8ed95c3]
 > :extract extractor:cluster app:shop
 extractor:cluster on app:shop@r1:
 %1 committed cluster:app:shop/src/auth/token.ts LIKELY IS Cluster [20f11ecb]

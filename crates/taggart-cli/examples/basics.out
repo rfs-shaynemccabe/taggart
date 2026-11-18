@@ -1,5 +1,5 @@
 > :install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
-installed dialect/code: 96 of 96 claims committed
+installed dialect/code: 107 of 107 claims committed
 > :install dialect/text sources/text.tg
 installed dialect/text: 11 of 11 claims committed
 > cap:x MUST IS Capability

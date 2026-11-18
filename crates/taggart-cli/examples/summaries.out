@@ -1,5 +1,5 @@
 > :install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
-installed dialect/code: 96 of 96 claims committed
+installed dialect/code: 107 of 107 claims committed
 > :install kernel/cluster ../../taggart-cluster-laws/kernel-cluster.tg
 installed kernel/cluster: 77 of 77 claims committed
 > :install kernel/generative ../../taggart-generative-laws/kernel-generative.tg
@@ -82,6 +82,13 @@ extractor:lsp on app:shop@r1:
 %57 committed mod:app:shop/src/billing/invoice.ts REQUIRES cap:app:shop/src/billing/tax.ts#taxFor @src:mod:app:shop/src/billing/invoice.ts@{{hash}}#L22-L22 [eac3f195]
 %58 committed mod:app:shop/src/billing/payments.ts REQUIRES cap:app:shop/src/billing/invoice.ts#Invoice @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L4-L4 [2abc597d]
 %59 committed mod:app:shop/src/billing/payments.ts REQUIRES cap:app:shop/src/billing/invoice.ts#Invoice.total @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L20-L20 [58460a4c]
+%60 committed app:shop IS Repository [7240fc63]
+%61 committed mod:app:shop/src/auth/password.ts PART-OF app:shop @src:mod:app:shop/src/auth/password.ts@{{hash}}#L1-L17 [11e917d2]
+%62 committed mod:app:shop/src/auth/session.ts PART-OF app:shop @src:mod:app:shop/src/auth/session.ts@{{hash}}#L1-L21 [22391455]
+%63 committed mod:app:shop/src/auth/token.ts PART-OF app:shop @src:mod:app:shop/src/auth/token.ts@{{hash}}#L1-L17 [0dbbaf31]
+%64 committed mod:app:shop/src/billing/invoice.ts PART-OF app:shop @src:mod:app:shop/src/billing/invoice.ts@{{hash}}#L1-L24 [d8ae4ed4]
+%65 committed mod:app:shop/src/billing/payments.ts PART-OF app:shop @src:mod:app:shop/src/billing/payments.ts@{{hash}}#L1-L22 [44859cbe]
+%66 committed mod:app:shop/src/billing/tax.ts PART-OF app:shop @src:mod:app:shop/src/billing/tax.ts@{{hash}}#L1-L13 [e8ed95c3]
 > :extract extractor:cluster app:shop
 extractor:cluster on app:shop@r1:
 %1 committed cluster:app:shop/src/auth/token.ts LIKELY IS Cluster [20f11ecb]
@@ -116,36 +123,38 @@ extractor:cluster on app:shop@r1:
 %13 Summary[mod:app:shop/src/billing/payments.ts] missing (recipe/file-summary), offered
 %14 Summary[mod:app:shop/src/billing/tax.ts] missing (recipe/file-summary), offered
 > :jobs
-18 proposals from jobs
+20 proposals from jobs
 %1 committed doc:app:shop/tsconfig.json IS Document @src:doc:app:shop/tsconfig.json@{{hash}}#L1-L10 [9c42e05a]
-%2 committed producer:inference LIKELY REFRESHES Findings[mod:app:shop/src/auth/password.ts] @basis:{{hash}} @rev:g{{hash}} [7a6900da]
-%3 committed producer:inference LIKELY REFRESHES Findings[mod:app:shop/src/auth/session.ts] @basis:{{hash}} @rev:g{{hash}} [e075861e]
-%4 committed mod:app:shop/src/auth/session.ts LIKELY USES pattern:repository [d536ee0a]
-%5 committed producer:inference LIKELY REFRESHES Findings[mod:app:shop/src/auth/token.ts] @basis:{{hash}} @rev:g{{hash}} [eb361e91]
-%6 committed producer:inference LIKELY REFRESHES Findings[mod:app:shop/src/billing/invoice.ts] @basis:{{hash}} @rev:g{{hash}} [aa32eb1f]
-%7 committed mod:app:shop/src/billing/invoice.ts LIKELY USES pattern:repository [ef8f0ff8]
-%8 committed producer:inference LIKELY REFRESHES Findings[mod:app:shop/src/billing/payments.ts] @basis:{{hash}} @rev:g{{hash}} [6bdaba2c]
-%9 committed mod:app:shop/src/billing/payments.ts LIKELY USES pattern:repository [c45794a0]
-%10 committed producer:inference LIKELY REFRESHES Findings[mod:app:shop/src/billing/tax.ts] @basis:{{hash}} @rev:g{{hash}} [12820bb2]
-%11 committed producer:inference LIKELY REFRESHES Summary[mod:app:shop/src/auth/password.ts] @basis:{{hash}} @rev:g{{hash}} [cab86269]
-%12 committed producer:inference LIKELY REFRESHES Summary[mod:app:shop/src/auth/session.ts] @basis:{{hash}} @rev:g{{hash}} [bdbc87b1]
-%13 committed producer:inference LIKELY REFRESHES Summary[mod:app:shop/src/auth/token.ts] @basis:{{hash}} @rev:g{{hash}} [12e71ed7]
-%14 committed producer:inference LIKELY REFRESHES Summary[mod:app:shop/src/billing/invoice.ts] @basis:{{hash}} @rev:g{{hash}} [66f6e002]
-%15 committed producer:inference LIKELY REFRESHES Summary[mod:app:shop/src/billing/payments.ts] @basis:{{hash}} @rev:g{{hash}} [9e1a2a4a]
-%16 committed producer:inference LIKELY REFRESHES Summary[mod:app:shop/src/billing/tax.ts] @basis:{{hash}} @rev:g{{hash}} [6057bad2]
-%17 committed producer:inference LIKELY REFRESHES Domain[cluster:app:shop/src/auth/token.ts] @basis:{{hash}} @rev:g{{hash}} [4ce9df8a]
-%18 committed producer:inference LIKELY REFRESHES Domain[cluster:app:shop/src/billing/invoice.ts] @basis:{{hash}} @rev:g{{hash}} [bb4c4432]
+%2 committed app:shop IS Repository [7240fc63]
+%3 committed doc:app:shop/tsconfig.json PART-OF app:shop @src:doc:app:shop/tsconfig.json@{{hash}}#L1-L10 [542d8166]
+%4 committed producer:inference LIKELY REFRESHES Findings[mod:app:shop/src/auth/password.ts] @basis:{{hash}} @rev:g{{hash}} [7a6900da]
+%5 committed producer:inference LIKELY REFRESHES Findings[mod:app:shop/src/auth/session.ts] @basis:{{hash}} @rev:g{{hash}} [e075861e]
+%6 committed mod:app:shop/src/auth/session.ts LIKELY USES pattern:repository [d536ee0a]
+%7 committed producer:inference LIKELY REFRESHES Findings[mod:app:shop/src/auth/token.ts] @basis:{{hash}} @rev:g{{hash}} [eb361e91]
+%8 committed producer:inference LIKELY REFRESHES Findings[mod:app:shop/src/billing/invoice.ts] @basis:{{hash}} @rev:g{{hash}} [aa32eb1f]
+%9 committed mod:app:shop/src/billing/invoice.ts LIKELY USES pattern:repository [ef8f0ff8]
+%10 committed producer:inference LIKELY REFRESHES Findings[mod:app:shop/src/billing/payments.ts] @basis:{{hash}} @rev:g{{hash}} [6bdaba2c]
+%11 committed mod:app:shop/src/billing/payments.ts LIKELY USES pattern:repository [c45794a0]
+%12 committed producer:inference LIKELY REFRESHES Findings[mod:app:shop/src/billing/tax.ts] @basis:{{hash}} @rev:g{{hash}} [12820bb2]
+%13 committed producer:inference LIKELY REFRESHES Summary[mod:app:shop/src/auth/password.ts] @basis:{{hash}} @rev:g{{hash}} [cab86269]
+%14 committed producer:inference LIKELY REFRESHES Summary[mod:app:shop/src/auth/session.ts] @basis:{{hash}} @rev:g{{hash}} [bdbc87b1]
+%15 committed producer:inference LIKELY REFRESHES Summary[mod:app:shop/src/auth/token.ts] @basis:{{hash}} @rev:g{{hash}} [12e71ed7]
+%16 committed producer:inference LIKELY REFRESHES Summary[mod:app:shop/src/billing/invoice.ts] @basis:{{hash}} @rev:g{{hash}} [66f6e002]
+%17 committed producer:inference LIKELY REFRESHES Summary[mod:app:shop/src/billing/payments.ts] @basis:{{hash}} @rev:g{{hash}} [9e1a2a4a]
+%18 committed producer:inference LIKELY REFRESHES Summary[mod:app:shop/src/billing/tax.ts] @basis:{{hash}} @rev:g{{hash}} [6057bad2]
+%19 committed producer:inference LIKELY REFRESHES Domain[cluster:app:shop/src/auth/token.ts] @basis:{{hash}} @rev:g{{hash}} [4ce9df8a]
+%20 committed producer:inference LIKELY REFRESHES Domain[cluster:app:shop/src/billing/invoice.ts] @basis:{{hash}} @rev:g{{hash}} [bb4c4432]
 > :stale
 (none)
 > :fresh Summary[mod:app:shop/src/billing/tax.ts]
 Summary[mod:app:shop/src/billing/tax.ts] is fresh (derive by recipe/file-summary) at basis {{hash}}
    inputs: mod:app:shop/src/billing/tax.ts@{{hash}}
-   refreshed@g{{hash}} by producer:inference at basis {{hash}} (seq 10401)
+   refreshed@g{{hash}} by producer:inference at basis {{hash}} (seq 10681)
    no refresh is offered
 > :fresh Domain[cluster:app:shop/src/billing/invoice.ts]
 Domain[cluster:app:shop/src/billing/invoice.ts] is fresh (integrate by recipe/domain) at basis {{hash}}
    inputs: Summary[mod:app:shop/src/billing/payments.ts]@g{{hash}}, Summary[mod:app:shop/src/billing/tax.ts]@g{{hash}}, Summary[mod:app:shop/src/billing/invoice.ts]@g{{hash}}
-   refreshed@g{{hash}} by producer:inference at basis {{hash}} (seq 10429)
+   refreshed@g{{hash}} by producer:inference at basis {{hash}} (seq 10709)
    no refresh is offered
    verification is due: nobody has reconstructed its inputs from it
 > :? ?m LIKELY USES ?p

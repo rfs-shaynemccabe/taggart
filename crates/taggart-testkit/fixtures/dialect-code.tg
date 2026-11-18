@@ -12,6 +12,9 @@ Document MUST IS Type
   HAS gloss: "A data or configuration file, such as a package.json"
 Package MUST IS Type
   HAS gloss: "Something a tree names but does not hold: an npm package, a NetSuite module"
+Repository MUST IS Type
+  HAS gloss: "A source tree the extractors read, such as repo:<name>: its modules and documents are PART-OF it"
+  EXTENDS Scope
 HiddenDependency MUST IS Type
   EXTENDS Finding
 
@@ -50,22 +53,22 @@ extractor:lsp MUST IS Extractor
   HAS implementation: `file://target/sources/lsp-process@sha256:{{lsp-process}}`
   HAS anchor: artifact
   HAS input: `Tree`
-  EMITS IS, REQUIRES, PROVIDES, IMPLEMENTS
+  EMITS IS, REQUIRES, PROVIDES, IMPLEMENTS, PART-OF
 extractor:lsp-rust MUST IS Extractor
   HAS implementation: `file://target/sources/lsp-rust-process@sha256:{{lsp-rust-process}}`
   HAS anchor: artifact
   HAS input: `Tree`
-  EMITS IS, REQUIRES, PROVIDES, IMPLEMENTS
+  EMITS IS, REQUIRES, PROVIDES, IMPLEMENTS, PART-OF
 extractor:lsp-csharp MUST IS Extractor
   HAS implementation: `file://target/sources/lsp-csharp-process@sha256:{{lsp-csharp-process}}`
   HAS anchor: artifact
   HAS input: `Tree`
-  EMITS IS, REQUIRES, PROVIDES, IMPLEMENTS
+  EMITS IS, REQUIRES, PROVIDES, IMPLEMENTS, PART-OF
 extractor:lsp-json MUST IS Extractor
   HAS implementation: `file://target/sources/lsp-json-process@sha256:{{lsp-json-process}}`
   HAS anchor: artifact
   HAS input: `Tree`
-  EMITS IS, REQUIRES, PROVIDES, LINKS-TO
+  EMITS IS, REQUIRES, PROVIDES, LINKS-TO, PART-OF
 agent:bob MUST IS Agent
 agent:eve MUST IS Agent
 
@@ -73,18 +76,22 @@ IS MUST ASSERTED-BY extractor:lsp @modality:observed
 REQUIRES MUST ASSERTED-BY extractor:lsp @modality:observed
 PROVIDES MUST ASSERTED-BY extractor:lsp @modality:observed
 IMPLEMENTS MUST ASSERTED-BY extractor:lsp @modality:observed
+PART-OF MUST ASSERTED-BY extractor:lsp @modality:observed
 IS MUST ASSERTED-BY extractor:lsp-rust @modality:observed
 REQUIRES MUST ASSERTED-BY extractor:lsp-rust @modality:observed
 PROVIDES MUST ASSERTED-BY extractor:lsp-rust @modality:observed
 IMPLEMENTS MUST ASSERTED-BY extractor:lsp-rust @modality:observed
+PART-OF MUST ASSERTED-BY extractor:lsp-rust @modality:observed
 IS MUST ASSERTED-BY extractor:lsp-csharp @modality:observed
 REQUIRES MUST ASSERTED-BY extractor:lsp-csharp @modality:observed
 PROVIDES MUST ASSERTED-BY extractor:lsp-csharp @modality:observed
 IMPLEMENTS MUST ASSERTED-BY extractor:lsp-csharp @modality:observed
+PART-OF MUST ASSERTED-BY extractor:lsp-csharp @modality:observed
 IS MUST ASSERTED-BY extractor:lsp-json @modality:observed
 REQUIRES MUST ASSERTED-BY extractor:lsp-json @modality:observed
 PROVIDES MUST ASSERTED-BY extractor:lsp-json @modality:observed
 LINKS-TO MUST ASSERTED-BY extractor:lsp-json @modality:observed
+PART-OF MUST ASSERTED-BY extractor:lsp-json @modality:observed
 REQUIRES MUST ASSERTED-BY Agent @modality:empirical
 
 rule/satisfaction MUST IS Rule

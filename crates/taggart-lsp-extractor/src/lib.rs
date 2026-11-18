@@ -13,6 +13,9 @@
 //! nodes never share names: a file `src/billing/ledger.ts` of `app:shop` is
 //! `mod:app:shop/src/billing/ledger.ts`, and its declarations are
 //! `class:app:shop/src/billing/ledger.ts#Ledger` and the like ([`Names`]).
+//! Each module and document is `PART-OF` its tree, which `IS Repository`,
+//! so a norm or an owner of the tree, or of a scope the tree is part of,
+//! reaches its files ([`Claims::place_in`]).
 //!
 //! Each file is also written as a revision of its node, named by its
 //! content, which recipes that read a module's `content` summarize, and
@@ -75,7 +78,7 @@ pub fn extract(input: &Revision, language: Language, server: &[String]) -> Resul
         return Ok(Output::default());
     }
     let (mut revisions, mut revs) = file_revisions(&scratch.0, &files, &names, input)?;
-    let claims = match language {
+    let mut claims = match language {
         Language::Json => json::analyse(&scratch.0, &files, server)?.claims(&names),
         Language::Terraform => terraform::analyse(&scratch.0, &files)?.claims(&names),
         _ => {
@@ -87,6 +90,7 @@ pub fn extract(input: &Revision, language: Language, server: &[String]) -> Resul
             findings.claims(&names)
         }
     };
+    claims.place_in(names.tree());
     Ok(Output { claims: claims.render(&revs), revisions })
 }
 
@@ -107,7 +111,7 @@ pub fn declare(input: &Revision, server: &[String]) -> Result<Output, String> {
     let names = Names::new(&manifest.tree, language);
     let files: Vec<String> = source_files(&scratch.0, language)?.into_iter().filter(|f| owned.contains(f)).collect();
     let (mut revisions, mut revs) = file_revisions(&scratch.0, &files, &names, input)?;
-    let claims = match language {
+    let mut claims = match language {
         _ if owned.is_empty() => Claims::default(),
         Language::Json if files.is_empty() => Claims::default(),
         Language::Json => json::analyse(&scratch.0, &files, server)?.declared(&names, &owned),
@@ -124,6 +128,7 @@ pub fn declare(input: &Revision, server: &[String]) -> Result<Output, String> {
             findings.declared(&names, &owned)
         }
     };
+    claims.place_in(names.tree());
     Ok(Output { claims: claims.render(&revs), revisions })
 }
 
@@ -212,6 +217,11 @@ impl Names {
     /// are modules (`mod:`), JSON's documents (`doc:`).
     pub fn new(node: &str, language: Language) -> Names {
         Names { tree: tree_part(node), file: language.file_prefix() }
+    }
+
+    /// The tree's node, as the names inside it start.
+    pub fn tree(&self) -> &str {
+        &self.tree
     }
 
     /// `mod:<tree>/<path>`.
@@ -313,6 +323,29 @@ impl Claims {
 
     pub fn is_empty(&self) -> bool {
         self.order.is_empty()
+    }
+
+    /// `<tree> IS Repository`, and `<node> PART-OF <tree>` for each module
+    /// and document these claims introduce that is not already part of
+    /// something (a Terraform file is part of its module), citing the file.
+    pub fn place_in(&mut self, tree: &str) {
+        let placed: std::collections::BTreeSet<&str> =
+            self.order.iter().filter_map(|c| c.split_once(" PART-OF ").map(|(s, _)| s)).collect();
+        let parts: Vec<(String, Option<Span>)> = self
+            .order
+            .iter()
+            .filter_map(|c| match c.split_once(" IS ") {
+                Some((node, "Module" | "Document")) if !placed.contains(node) => Some((node.to_string(), self.spans[c].clone())),
+                _ => None,
+            })
+            .collect();
+        if parts.is_empty() {
+            return;
+        }
+        self.add(format!("{tree} IS Repository"), None);
+        for (node, span) in parts {
+            self.add(format!("{node} PART-OF {tree}"), span);
+        }
     }
 
     /// The claims as text, one per line, each followed by its `@src:` span
@@ -531,6 +564,26 @@ mod tests {
              mod:t/a.ts REQUIRES cap:t/b.ts#B @src:mod:t/a.ts@f1#L3-L3 @project:catch-all\n\
              pkg:npm/x IS Package"
         );
+    }
+
+    #[test]
+    fn modules_and_documents_are_placed_in_their_tree() {
+        let mut c = Claims::default();
+        c.add("mod:t/a.ts IS Module".into(), Some(Span::new("a.ts", Lines::new(0, 4))));
+        c.add("doc:t/package.json IS Document".into(), Some(Span::new("package.json", Lines::new(0, 9))));
+        c.add("mod:t/main.tf IS Module".into(), Some(Span::new("main.tf", Lines::new(0, 2))));
+        c.add("mod:t/main.tf PART-OF tfmod:t/.".into(), Some(Span::new("main.tf", Lines::new(0, 2))));
+        c.add("pkg:npm/x IS Package".into(), None);
+        c.place_in("t");
+        let revs: Revs = [("a.ts".into(), ("mod:t/a.ts".into(), "f1".into()))].into();
+        let text = c.render(&revs);
+        let placed: Vec<&str> = text.lines().skip(5).collect();
+        assert_eq!(placed, ["t IS Repository", "mod:t/a.ts PART-OF t @src:mod:t/a.ts@f1#L1-L5", "doc:t/package.json PART-OF t"]);
+
+        let mut none = Claims::default();
+        none.add("pkg:npm/x IS Package".into(), None);
+        none.place_in("t");
+        assert_eq!(none.render(&Revs::new()), "pkg:npm/x IS Package", "a tree with no files is not reported");
     }
 
     #[test]

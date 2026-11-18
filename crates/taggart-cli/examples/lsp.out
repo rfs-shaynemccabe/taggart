@@ -1,5 +1,5 @@
 > :install dialect/code ../../taggart-testkit/fixtures/dialect-code.tg
-installed dialect/code: 96 of 96 claims committed
+installed dialect/code: 107 of 107 claims committed
 > :sources
 %1 extractor:lsp (extractor) file://target/sources/lsp-process@sha256:{{lsp-process}}
    verified {{lsp-process}} as process, idle
@@ -46,6 +46,11 @@ extractor:lsp on app:shop@r1:
 %31 committed mod:app:shop/src/checkout/service.ts REQUIRES cap:app:shop/src/checkout/cart.ts#Cart.total @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L12-L12 [094927a6]
 %32 committed class:app:shop/src/billing/ledger.ts#MemoryLedger IMPLEMENTS interface:app:shop/src/billing/ledger.ts#Ledger @src:mod:app:shop/src/billing/ledger.ts@{{hash}}#L5-L11 [56bb65ba]
 %33 committed class:app:shop/src/checkout/service.ts#Checkout IMPLEMENTS interface:app:shop/src/checkout/service.ts#PaymentService @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L8-L14 [54a9403a]
+%34 committed app:shop IS Repository [7240fc63]
+%35 committed mod:app:shop/src/billing/index.ts PART-OF app:shop @src:mod:app:shop/src/billing/index.ts@{{hash}}#L1-L1 [f19080fb]
+%36 committed mod:app:shop/src/billing/ledger.ts PART-OF app:shop @src:mod:app:shop/src/billing/ledger.ts@{{hash}}#L1-L17 [02bbe278]
+%37 committed mod:app:shop/src/checkout/cart.ts PART-OF app:shop @src:mod:app:shop/src/checkout/cart.ts@{{hash}}#L1-L7 [25fac1be]
+%38 committed mod:app:shop/src/checkout/service.ts PART-OF app:shop @src:mod:app:shop/src/checkout/service.ts@{{hash}}#L1-L14 [d321869f]
 > :? ?a DEPENDS-ON ?b
 2 matches
 %1 ?a = mod:app:shop/src/checkout/service.ts, ?b = mod:app:shop/src/billing/ledger.ts  [b3a24246]
@@ -93,6 +98,11 @@ extractor:lsp-rust on app:rs@r1:
 %20 committed mod:app:rs/crates/ledger/src/memory.rs REQUIRES cap:app:rs/crates/ledger/src/lib.rs#Entry @src:mod:app:rs/crates/ledger/src/memory.rs@{{hash}}#L1-L1 [38e47169]
 %21 committed mod:app:rs/crates/ledger/src/memory.rs REQUIRES cap:app:rs/crates/ledger/src/lib.rs#Ledger @src:mod:app:rs/crates/ledger/src/memory.rs@{{hash}}#L1-L1 [d3ae0593]
 %22 committed class:app:rs/crates/ledger/src/memory.rs#MemoryLedger IMPLEMENTS interface:app:rs/crates/ledger/src/lib.rs#Ledger @src:mod:app:rs/crates/ledger/src/memory.rs@{{hash}}#L7-L7 [4dc51a8a]
+%23 committed app:rs IS Repository [15c95f22]
+%24 committed mod:app:rs/crates/checkout/src/cart.rs PART-OF app:rs @src:mod:app:rs/crates/checkout/src/cart.rs@{{hash}}#L1-L9 [2a35733f]
+%25 committed mod:app:rs/crates/checkout/src/main.rs PART-OF app:rs @src:mod:app:rs/crates/checkout/src/main.rs@{{hash}}#L1-L10 [d37d8605]
+%26 committed mod:app:rs/crates/ledger/src/lib.rs PART-OF app:rs @src:mod:app:rs/crates/ledger/src/lib.rs@{{hash}}#L1-L13 [4bb39e95]
+%27 committed mod:app:rs/crates/ledger/src/memory.rs PART-OF app:rs @src:mod:app:rs/crates/ledger/src/memory.rs@{{hash}}#L1-L11 [9bc2e070]
 > :? ?c IMPLEMENTS ?i
 3 matches
 %1 ?c = class:app:rs/crates/ledger/src/memory.rs#MemoryLedger, ?i = interface:app:rs/crates/ledger/src/lib.rs#Ledger  [4dc51a8a]
@@ -118,19 +128,39 @@ extractor:lsp-json on app:mono@r1:
 %9 committed doc:app:mono/package.json PROVIDES pkg:npm/mono @src:doc:app:mono/package.json@{{hash}}#L2-L2 [e86fb34b]
 %10 committed pkg:npm/typescript IS Package @src:doc:app:mono/package.json@{{hash}}#L6-L6 [2d37bee8]
 %11 committed doc:app:mono/package.json REQUIRES pkg:npm/typescript @src:doc:app:mono/package.json@{{hash}}#L6-L6 [f18490cb]
-%12 committed pkg:npm/@mono/core IS Package @src:doc:app:mono/packages/core/package.json@{{hash}}#L2-L2 [0868da58]
-%13 committed doc:app:mono/packages/core/package.json PROVIDES pkg:npm/@mono/core @src:doc:app:mono/packages/core/package.json@{{hash}}#L2-L2 [44e7c14d]
-%14 committed pkg:npm/@mono/web IS Package @src:doc:app:mono/packages/web/package.json@{{hash}}#L3-L3 [c45cab1a]
-%15 committed doc:app:mono/packages/web/package.json PROVIDES pkg:npm/@mono/web @src:doc:app:mono/packages/web/package.json@{{hash}}#L3-L3 [46e42c63]
-%16 committed doc:app:mono/packages/web/package.json REQUIRES pkg:npm/@mono/core @src:doc:app:mono/packages/web/package.json@{{hash}}#L6-L6 [a08f85cc]
-%17 committed pkg:npm/left-pad IS Package @src:doc:app:mono/packages/web/package.json@{{hash}}#L7-L7 [0f91847f]
-%18 committed doc:app:mono/packages/web/package.json REQUIRES pkg:npm/left-pad @src:doc:app:mono/packages/web/package.json@{{hash}}#L7-L7 [260accf6]
-%19 committed doc:app:mono/packages/core/tsconfig.json LINKS-TO doc:app:mono/tsconfig.base.json @src:doc:app:mono/packages/core/tsconfig.json@{{hash}}#L2-L2 [564542c1]
-%20 committed doc:app:mono/packages/web/tsconfig.json LINKS-TO doc:app:mono/tsconfig.base.json @src:doc:app:mono/packages/web/tsconfig.json@{{hash}}#L2-L2 [490566c4]
-%21 committed doc:app:mono/packages/web/tsconfig.json LINKS-TO doc:app:mono/packages/core/tsconfig.json @src:doc:app:mono/packages/web/tsconfig.json@{{hash}}#L4-L4 [df5aba03]
-%22 committed doc:app:mono/tsconfig.json LINKS-TO doc:app:mono/tsconfig.base.json @src:doc:app:mono/tsconfig.json@{{hash}}#L3-L3 [56284ff9]
-%23 committed doc:app:mono/tsconfig.json LINKS-TO doc:app:mono/packages/core/tsconfig.json @src:doc:app:mono/tsconfig.json@{{hash}}#L5-L5 [bc8b5b2e]
-%24 committed doc:app:mono/tsconfig.json LINKS-TO doc:app:mono/packages/web/tsconfig.json @src:doc:app:mono/tsconfig.json@{{hash}}#L5-L5 [ab08667d]
+%12 rejected by law/exists: Release does not exist: declare it (`X MUST IS Type`) or observe it before claiming about it
+%13 rejected by law/admits: extractor:lsp-json has no grant to write RELEASE-OF at observed: a bare verb means observed, so write the modality explicitly (for example LIKELY)
+%14 rejected by law/admits: extractor:lsp-json has no grant to write TAKES at observed: a bare verb means observed, so write the modality explicitly (for example LIKELY)
+%15 committed pkg:npm/@mono/core IS Package @src:doc:app:mono/packages/core/package.json@{{hash}}#L2-L2 [0868da58]
+%16 committed doc:app:mono/packages/core/package.json PROVIDES pkg:npm/@mono/core @src:doc:app:mono/packages/core/package.json@{{hash}}#L2-L2 [44e7c14d]
+%17 rejected by law/exists: Release does not exist: declare it (`X MUST IS Type`) or observe it before claiming about it
+%18 rejected by law/admits: extractor:lsp-json has no grant to write RELEASE-OF at observed: a bare verb means observed, so write the modality explicitly (for example LIKELY)
+%19 rejected by law/admits: extractor:lsp-json has no grant to write RELEASES at observed: a bare verb means observed, so write the modality explicitly (for example LIKELY)
+%20 committed pkg:npm/@mono/web IS Package @src:doc:app:mono/packages/web/package.json@{{hash}}#L3-L3 [c45cab1a]
+%21 committed doc:app:mono/packages/web/package.json PROVIDES pkg:npm/@mono/web @src:doc:app:mono/packages/web/package.json@{{hash}}#L3-L3 [46e42c63]
+%22 rejected by law/exists: Release does not exist: declare it (`X MUST IS Type`) or observe it before claiming about it
+%23 rejected by law/admits: extractor:lsp-json has no grant to write RELEASE-OF at observed: a bare verb means observed, so write the modality explicitly (for example LIKELY)
+%24 rejected by law/admits: extractor:lsp-json has no grant to write RELEASES at observed: a bare verb means observed, so write the modality explicitly (for example LIKELY)
+%25 committed doc:app:mono/packages/web/package.json REQUIRES pkg:npm/@mono/core @src:doc:app:mono/packages/web/package.json@{{hash}}#L6-L6 [a08f85cc]
+%26 committed pkg:npm/left-pad IS Package @src:doc:app:mono/packages/web/package.json@{{hash}}#L7-L7 [0f91847f]
+%27 committed doc:app:mono/packages/web/package.json REQUIRES pkg:npm/left-pad @src:doc:app:mono/packages/web/package.json@{{hash}}#L7-L7 [260accf6]
+%28 rejected by law/exists: Release does not exist: declare it (`X MUST IS Type`) or observe it before claiming about it
+%29 rejected by law/admits: extractor:lsp-json has no grant to write RELEASE-OF at observed: a bare verb means observed, so write the modality explicitly (for example LIKELY)
+%30 rejected by law/admits: extractor:lsp-json has no grant to write TAKES at observed: a bare verb means observed, so write the modality explicitly (for example LIKELY)
+%31 committed doc:app:mono/packages/core/tsconfig.json LINKS-TO doc:app:mono/tsconfig.base.json @src:doc:app:mono/packages/core/tsconfig.json@{{hash}}#L2-L2 [564542c1]
+%32 committed doc:app:mono/packages/web/tsconfig.json LINKS-TO doc:app:mono/tsconfig.base.json @src:doc:app:mono/packages/web/tsconfig.json@{{hash}}#L2-L2 [490566c4]
+%33 committed doc:app:mono/packages/web/tsconfig.json LINKS-TO doc:app:mono/packages/core/tsconfig.json @src:doc:app:mono/packages/web/tsconfig.json@{{hash}}#L4-L4 [df5aba03]
+%34 committed doc:app:mono/tsconfig.json LINKS-TO doc:app:mono/tsconfig.base.json @src:doc:app:mono/tsconfig.json@{{hash}}#L3-L3 [56284ff9]
+%35 committed doc:app:mono/tsconfig.json LINKS-TO doc:app:mono/packages/core/tsconfig.json @src:doc:app:mono/tsconfig.json@{{hash}}#L5-L5 [bc8b5b2e]
+%36 committed doc:app:mono/tsconfig.json LINKS-TO doc:app:mono/packages/web/tsconfig.json @src:doc:app:mono/tsconfig.json@{{hash}}#L5-L5 [ab08667d]
+%37 committed app:mono IS Repository [6bedb3fe]
+%38 committed doc:app:mono/package.json PART-OF app:mono @src:doc:app:mono/package.json@{{hash}}#L1-L8 [b1d3fac3]
+%39 committed doc:app:mono/packages/core/package.json PART-OF app:mono @src:doc:app:mono/packages/core/package.json@{{hash}}#L1-L4 [bebfbb22]
+%40 committed doc:app:mono/packages/core/tsconfig.json PART-OF app:mono @src:doc:app:mono/packages/core/tsconfig.json@{{hash}}#L1-L4 [058b7af0]
+%41 committed doc:app:mono/packages/web/package.json PART-OF app:mono @src:doc:app:mono/packages/web/package.json@{{hash}}#L1-L9 [36f9e221]
+%42 committed doc:app:mono/packages/web/tsconfig.json PART-OF app:mono @src:doc:app:mono/packages/web/tsconfig.json@{{hash}}#L1-L5 [9a29cbbc]
+%43 committed doc:app:mono/tsconfig.base.json PART-OF app:mono @src:doc:app:mono/tsconfig.base.json@{{hash}}#L1-L6 [1ec35eef]
+%44 committed doc:app:mono/tsconfig.json PART-OF app:mono @src:doc:app:mono/tsconfig.json@{{hash}}#L1-L6 [4abac03b]
 > :? ?a DEPENDS-ON doc:app:mono/packages/core/package.json
 1 match
 %1 ?a = doc:app:mono/packages/web/package.json  [e9992e62]
