@@ -43,7 +43,7 @@ use crate::program::{self, Layout};
 
 /// Where a page's globals are declared: the browser's global object.
 pub const WINDOW: &str = "window";
-use crate::{amd, csharp, rpc, rust, sdf, typescript, uri, Claims, Language, Lines, Names, Span, REQUEST_TIMEOUT};
+use crate::{amd, csharp, packages, rpc, rust, sdf, typescript, uri, Claims, Language, Lines, Names, Span, REQUEST_TIMEOUT};
 
 /// How long a server may take to load a tree before it is asked anything.
 pub const SETTLE_BOUND: Duration = Duration::from_secs(300);
@@ -131,6 +131,13 @@ pub struct Findings {
     /// Each declaration the language marks exported (`export`, `pub`), by
     /// its file and name, whoever uses it.
     pub marked: BTreeSet<(String, String)>,
+    /// A file, a package outside the tree it imports, the name it takes
+    /// (none for the package whole), and the first import
+    /// ([`crate::packages`]).
+    pub external: BTreeMap<(String, String, Option<String>), Span>,
+    /// A file that declares what a package of the tree exports, the
+    /// package, the exported name, and the entry's export.
+    pub published: BTreeMap<(String, String, String), Span>,
 }
 
 impl Findings {
@@ -251,7 +258,33 @@ impl Findings {
                 c.add(format!("{} REQUIRES {}", names.module(user), names.decl("cap", &r.path, &r.id.0)), Some(span.clone()));
             }
         }
+        self.packages(names, |f| owned.contains(f), &mut c);
         c
+    }
+
+    /// What files take from packages outside the tree and what the tree's
+    /// packages offer, for files and entries `keep` accepts.
+    fn packages(&self, names: &Names, keep: impl Fn(&str) -> bool, c: &mut Claims) {
+        let package = |p: &str| format!("pkg:npm/{}", crate::package_part(p));
+        for ((m, p, name), span) in self.external.iter().filter(|((m, _, _), _)| keep(m)) {
+            let needed = match name {
+                None => {
+                    c.add(format!("{} IS Package", package(p)), Some(span.clone()));
+                    package(p)
+                }
+                Some(n) => {
+                    let cap = format!("cap:{}#{}", package(p), crate::id_part(n));
+                    c.add(format!("{cap} IS Capability"), Some(span.clone()));
+                    cap
+                }
+            };
+            c.add(format!("{} REQUIRES {needed}", names.module(m)), Some(span.clone()));
+        }
+        for ((m, p, name), span) in self.published.iter().filter(|(_, s)| keep(&s.file)) {
+            let cap = format!("cap:{}#{}", package(p), crate::id_part(name));
+            c.add(format!("{cap} IS Capability"), Some(span.clone()));
+            c.add(format!("{} PROVIDES {cap}", names.module(m)), Some(span.clone()));
+        }
     }
 
     /// Offers each member whose class is offered.
@@ -347,6 +380,7 @@ impl Findings {
         for (file, project) in &self.projects {
             c.file_context(file, format!("@project:{}", crate::id_part(project)));
         }
+        self.packages(names, |_| true, &mut c);
         c
     }
 }
@@ -672,6 +706,7 @@ pub fn analyse(root: &Path, files: &[String], language: Language, server: &[Stri
         rpc::link(&mut findings, &project, files, &texts);
         findings.named = project.named(files.iter().filter(|f| f.ends_with(".js")).map(|f| (f, amd::tokens(&texts[f]))));
         findings.records = std::mem::take(&mut project.records);
+        packages::read(&mut findings, root, &crate::all_files(root)?, files, &texts);
     }
     Ok(findings)
 }

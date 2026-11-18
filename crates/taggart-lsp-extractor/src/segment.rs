@@ -413,7 +413,7 @@ fn options(chain: &[(String, Value)]) -> Options {
 }
 
 /// What a specifier names.
-enum Resolved {
+pub(crate) enum Resolved {
     Files(Vec<String>),
     /// Nothing of the tree: a package outside it, an asset.
     Outside,
@@ -422,20 +422,20 @@ enum Resolved {
 }
 
 /// Resolves module specifiers against the files of a tree.
-struct Specifiers<'a> {
+pub(crate) struct Specifiers<'a> {
     root: &'a Path,
     all: BTreeSet<&'a str>,
     configs: Vec<&'a String>,
     options: BTreeMap<String, Options>,
     /// Each package of the tree: its `package.json` name and directory.
-    packages: Vec<(String, String)>,
+    pub(crate) packages: Vec<(String, String)>,
 }
 
 const SOURCE_EXTENSIONS: [&str; 11] = ["", ".ts", ".tsx", ".d.ts", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".json"];
 const INDEXES: [&str; 6] = ["index.ts", "index.tsx", "index.d.ts", "index.js", "index.jsx", "index.mjs"];
 
 impl<'a> Specifiers<'a> {
-    fn new(root: &'a Path, all: &'a [String]) -> Specifiers<'a> {
+    pub(crate) fn new(root: &'a Path, all: &'a [String]) -> Specifiers<'a> {
         let configs: Vec<&String> = all.iter().filter(|f| program::is_config(f)).collect();
         let options = configs.iter().map(|c| (c.to_string(), options(&config_chain(root, c)))).collect();
         let mut packages = Vec::new();
@@ -470,7 +470,7 @@ impl<'a> Specifiers<'a> {
     }
 
     /// A package's entry points: what its `package.json` names, or its index.
-    fn entry(&self, dir: &str) -> Vec<String> {
+    pub(crate) fn entry(&self, dir: &str) -> Vec<String> {
         let manifest = join(dir, "package.json").unwrap_or_default();
         let value = std::fs::read_to_string(self.root.join(&manifest)).ok().and_then(|t| json::parse(&t).ok()).map(|n| n.to_value()).unwrap_or(Value::Null);
         let mut out = Vec::new();
@@ -486,7 +486,7 @@ impl<'a> Specifiers<'a> {
         out
     }
 
-    fn resolve(&self, from: &str, spec: &str) -> Resolved {
+    pub(crate) fn resolve(&self, from: &str, spec: &str) -> Resolved {
         if spec.starts_with("./") || spec.starts_with("../") || spec == "." || spec == ".." {
             return match join(parent(from), spec) {
                 Some(base) => Resolved::Files(self.candidates(&base)),

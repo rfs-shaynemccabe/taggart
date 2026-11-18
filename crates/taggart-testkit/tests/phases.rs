@@ -154,6 +154,12 @@ fn a_typescript_tree_in_segments_is_the_tree_in_one_pass() {
 }
 
 #[test]
+fn a_package_and_its_user_in_segments_are_each_the_tree_in_one_pass() {
+    equivalent("ts-logger", Language::TypeScript);
+    equivalent("ts-app", Language::TypeScript);
+}
+
+#[test]
 fn a_javascript_tree_in_segments_is_the_tree_in_one_pass() {
     equivalent("js-shop", Language::TypeScript);
 }

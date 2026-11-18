@@ -30,6 +30,7 @@ pub mod json;
 pub mod karma;
 pub mod language;
 pub mod lsp;
+pub mod packages;
 pub mod program;
 pub mod rpc;
 pub mod rust;

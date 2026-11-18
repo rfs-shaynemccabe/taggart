@@ -1,0 +1,10 @@
+{
+  "name": "@acme/logger",
+  "version": "0.15.0",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "source": "src/index.ts",
+  "dependencies": {
+    "pino": "^9.0.0"
+  }
+}

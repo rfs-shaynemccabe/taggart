@@ -10,7 +10,11 @@
 //!
 //! - `doc:<file> IS Document` for each file;
 //! - for a `package.json`, `pkg:npm/<name> IS Package`, which the document
-//!   `PROVIDES`, and `REQUIRES` of each package it depends on;
+//!   `PROVIDES`, and `REQUIRES` of each package it depends on; the
+//!   release line its `version` is on (`pkg:npm/<name>@<line>`), which it
+//!   `RELEASES`, and the lines each dependency's range `TAKES`
+//!   ([`release_line`], [`accepted_lines`]), which dialect/packages
+//!   declares;
 //! - `doc:<file> LINKS-TO doc:<file>` for each link.
 
 use std::collections::BTreeMap;
@@ -375,6 +379,61 @@ pub struct Findings {
 /// npm's dependency sections of a `package.json`.
 const DEPENDENCIES: [&str; 4] = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
 
+/// A version's numbers up to the first wildcard (`x`, `*`) or missing
+/// part, without a prerelease or build suffix: `[Some(1), Some(2), None]`
+/// for `1.2.x`.
+fn numbers(version: &str) -> Option<[Option<u64>; 3]> {
+    let core = version.trim().trim_start_matches(['v', '=']).split(['-', '+']).next()?;
+    let mut out = [None; 3];
+    for (i, part) in core.split('.').enumerate() {
+        if i > 2 {
+            return None;
+        }
+        if matches!(part, "x" | "X" | "*") {
+            break;
+        }
+        out[i] = Some(part.parse().ok()?);
+    }
+    out[0].is_some().then_some(out)
+}
+
+/// The line of releases one caret range takes: `2` for 2.10.1 (any 2.x),
+/// `0.15` for 0.15.0, `0.0.3` for 0.0.3.
+fn line_of(n: [Option<u64>; 3]) -> Option<String> {
+    match n {
+        [Some(0), Some(0), Some(patch)] => Some(format!("0.0.{patch}")),
+        [Some(0), Some(0) | None, _] => None,
+        [Some(0), Some(minor), _] => Some(format!("0.{minor}")),
+        [Some(major), _, _] => Some(major.to_string()),
+        _ => None,
+    }
+}
+
+/// The release line a published version is on.
+pub fn release_line(version: &str) -> Option<String> {
+    numbers(version).filter(|n| n.iter().all(Option::is_some)).and_then(line_of)
+}
+
+/// The release lines a dependency's range accepts, where it accepts whole
+/// lines: `^1.2.0`, `1.x` and `1.4.2` take `1`; `^0.15.0`, `~0.15.2` and
+/// `0.15.x` take `0.15`. A comparison (`>=1`), a tilde of a major
+/// release, a tag or a protocol (`workspace:*`, `file:`) takes none.
+pub fn accepted_lines(range: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for alt in range.split("||").map(str::trim) {
+        let line = match (alt.strip_prefix('^'), alt.strip_prefix('~')) {
+            (Some(v), _) => numbers(v).and_then(line_of),
+            (_, Some(v)) => numbers(v).filter(|n| matches!(n, [Some(0), Some(m), _] if *m > 0)).and_then(line_of),
+            _ if alt.starts_with(|c: char| c.is_ascii_digit() || c == 'v' || c == '=') => numbers(alt).and_then(line_of),
+            _ => None,
+        };
+        if let Some(l) = line.filter(|l| !out.contains(l)) {
+            out.push(l);
+        }
+    }
+    out
+}
+
 fn lines_of(s: &Value) -> Option<Lines> {
     Some(Lines::new(s.pointer("/range/start/line")?.as_u64()? as u32, s.pointer("/range/end/line")?.as_u64()? as u32))
 }
@@ -418,6 +477,14 @@ impl Findings {
                     let pkg = format!("pkg:npm/{}", package_part(name));
                     c.add(format!("{pkg} IS Package"), span.clone());
                     c.add(format!("{d} PROVIDES {pkg}"), span);
+                    let version = top("version");
+                    if let Some(line) = version.and_then(|v| v["detail"].as_str()).and_then(release_line) {
+                        let span = version.and_then(lines_of).map(|l| Span::new(path, l));
+                        let release = format!("{pkg}@{}", package_part(&line));
+                        c.add(format!("{release} IS Release"), span.clone());
+                        c.add(format!("{release} RELEASE-OF {pkg}"), span.clone());
+                        c.add(format!("{d} RELEASES {release}"), span);
+                    }
                 }
             }
             for section in DEPENDENCIES.iter().filter_map(|k| top(k)) {
@@ -426,7 +493,13 @@ impl Findings {
                     let span = lines_of(dep).map(|l| Span::new(path, l));
                     let pkg = format!("pkg:npm/{}", package_part(name));
                     c.add(format!("{pkg} IS Package"), span.clone());
-                    c.add(format!("{d} REQUIRES {pkg}"), span);
+                    c.add(format!("{d} REQUIRES {pkg}"), span.clone());
+                    for line in accepted_lines(dep["detail"].as_str().unwrap_or("")) {
+                        let release = format!("{pkg}@{}", package_part(&line));
+                        c.add(format!("{release} IS Release"), span.clone());
+                        c.add(format!("{release} RELEASE-OF {pkg}"), span.clone());
+                        c.add(format!("{d} TAKES {release}"), span.clone());
+                    }
                 }
             }
         }
@@ -528,9 +601,30 @@ mod tests {
     }
 
     #[test]
+    fn versions_are_on_release_lines_and_ranges_accept_them() {
+        assert_eq!(release_line("2.10.1").as_deref(), Some("2"));
+        assert_eq!(release_line("0.15.0").as_deref(), Some("0.15"));
+        assert_eq!(release_line("0.0.3").as_deref(), Some("0.0.3"));
+        assert_eq!(release_line("1.0.0-beta.2").as_deref(), Some("1"));
+        assert_eq!(release_line("1.x"), None);
+        let accepts = |r: &str| accepted_lines(r);
+        assert_eq!(accepts("^2.4.0"), ["2"]);
+        assert_eq!(accepts("^0.14.2"), ["0.14"]);
+        assert_eq!(accepts("^0.0.3"), ["0.0.3"]);
+        assert_eq!(accepts("~0.9.1"), ["0.9"]);
+        assert_eq!(accepts("0.9.x"), ["0.9"]);
+        assert_eq!(accepts("1.x || ^2.0.0 || ^2.1.0"), ["1", "2"]);
+        assert_eq!(accepts("1.4.2"), ["1"]);
+        assert_eq!(accepts("v0.3.1"), ["0.3"]);
+        for none in ["~1.2.3", ">=1.0.0", "*", "latest", "workspace:*", "file:../x", "git+https://x", "^0", "^0.0", "0.x", ""] {
+            assert!(accepts(none).is_empty(), "{none}");
+        }
+    }
+
+    #[test]
     fn package_manifests_become_packages() {
         let sym = |text: &str| symbols(&parse(text).unwrap()).as_array().unwrap().clone();
-        let web = "{\n  \"name\": \"@acme/web\",\n  \"dependencies\": {\n    \"@acme/core\": \"1.0.0\"\n  },\n  \"devDependencies\": { \"left pad\": \"1\" }\n}\n";
+        let web = "{\n  \"name\": \"@acme/web\",\n  \"dependencies\": {\n    \"@acme/core\": \"1.0.0\"\n  },\n  \"devDependencies\": { \"left pad\": \"workspace:*\" }\n}\n";
         let f = Findings {
             docs: [
                 ("packages/web/package.json".to_string(), Doc { last: 6, symbols: sym(web), links: vec![] }),
@@ -549,6 +643,9 @@ pkg:npm/@acme/web IS Package @src:doc:t/packages/web/package.json@f1#L2-L2
 doc:t/packages/web/package.json PROVIDES pkg:npm/@acme/web @src:doc:t/packages/web/package.json@f1#L2-L2
 pkg:npm/@acme/core IS Package @src:doc:t/packages/web/package.json@f1#L4-L4
 doc:t/packages/web/package.json REQUIRES pkg:npm/@acme/core @src:doc:t/packages/web/package.json@f1#L4-L4
+pkg:npm/@acme/core@1 IS Release @src:doc:t/packages/web/package.json@f1#L4-L4
+pkg:npm/@acme/core@1 RELEASE-OF pkg:npm/@acme/core @src:doc:t/packages/web/package.json@f1#L4-L4
+doc:t/packages/web/package.json TAKES pkg:npm/@acme/core@1 @src:doc:t/packages/web/package.json@f1#L4-L4
 pkg:npm/left_pad IS Package @src:doc:t/packages/web/package.json@f1#L6-L6
 doc:t/packages/web/package.json REQUIRES pkg:npm/left_pad @src:doc:t/packages/web/package.json@f1#L6-L6
 doc:t/tsconfig.json LINKS-TO doc:t/tsconfig.base.json @src:doc:t/tsconfig.json@f1#L2-L2"

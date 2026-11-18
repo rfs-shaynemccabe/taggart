@@ -1,0 +1,62 @@
+; dialect/packages: the release lines of npm packages, which manifests
+; publish and which their dependency ranges accept. Installed on top of
+; dialect/ingest in the ai-platform store.
+;
+; The store compares no versions, so the extractor names release lines
+; instead: the releases one caret range takes. A `package.json` whose
+; `version` is 2.10.1 RELEASES `pkg:npm/<name>@2`, 0.15.0 `@0.15`, and
+; 0.0.3 `@0.0.3`. A manifest TAKES each line a dependency's range takes whole:
+; `^0.14.2`, `~0.14.2`, `0.14.x` and `0.14.2` take `@0.14`; `>=1`, `*`,
+; tags and protocols (`workspace:*`, `file:`) take none.
+;
+; rule/stale-range finds a manifest that takes a line of a package some
+; manifest of the store releases, and not the line it releases now: on a
+; 0.x package, a minor release (0.14 to 0.15) is a new line, so a caret
+; range keeps the old one. The extractor reports every range a manifest
+; has, so TAKES is closed-world, and the finding is as certain as the
+; manifests it reads.
+;
+; Claims are admitted one at a time, in file order, so every type, relation
+; and attribute is declared before anything uses it.
+
+dialect/packages MUST IS Dialect
+  HAS version: 1
+  HAS gloss: "npm packages' release lines: what each manifest publishes, and what its dependency ranges take"
+  EXTENDS dialect/ingest
+
+Release MUST IS Type
+  HAS gloss: "A package's release line: the releases one caret range takes, such as pkg:npm/zod@3 or pkg:npm/@acme/x@0.15"
+StaleRange MUST IS Type
+  HAS gloss: "A manifest whose range for a package takes an older line, and not the line the package releases now"
+  EXTENDS Finding
+
+RELEASE-OF MUST IS Relation
+  HAS gloss: "Release line S is of package O"
+  DOMAIN Release
+  RANGE Package
+RELEASES MUST IS Relation
+  HAS gloss: "Manifest S publishes its package on release line O, as its version says"
+  DOMAIN Document
+  RANGE Release
+TAKES MUST IS Relation
+  HAS gloss: "Manifest S's dependency range takes the whole of release line O"
+  HAS property: closed-world
+  DOMAIN Document
+  RANGE Release
+
+; ---------------------------------------------------------------- extractors
+
+extractor:lsp-json MUST EMITS RELEASE-OF, RELEASES, TAKES
+extractor:lsp-json-decl MUST EMITS RELEASE-OF, RELEASES, TAKES
+
+RELEASE-OF MUST ASSERTED-BY extractor:lsp-json @modality:observed
+RELEASES MUST ASSERTED-BY extractor:lsp-json @modality:observed
+TAKES MUST ASSERTED-BY extractor:lsp-json @modality:observed
+RELEASE-OF MUST ASSERTED-BY extractor:lsp-json-decl @modality:observed
+RELEASES MUST ASSERTED-BY extractor:lsp-json-decl @modality:observed
+TAKES MUST ASSERTED-BY extractor:lsp-json-decl @modality:observed
+
+; ---------------------------------------------------------------- rules
+
+rule/stale-range MUST IS Rule
+  HAS rule: `?d TAKES ?old, ?old RELEASE-OF ?p, ?m RELEASES ?now, ?now RELEASE-OF ?p UNLESS ?d TAKES ?now => Finding(?d, ?now) IS StaleRange`
