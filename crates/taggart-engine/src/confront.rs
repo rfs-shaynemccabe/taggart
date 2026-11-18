@@ -82,19 +82,21 @@ impl<B: Backend> Engine<B> {
     /// Nodes `node` is under, nearest first: its types and their supertypes,
     /// and the scopes it is part of. Only observed and `MUST` claims count.
     fn above(&self, node: &str) -> Vec<String> {
-        self.walk(node, true)
+        self.walk(node, true).into_iter().map(|(n, _)| n).collect()
     }
 
     /// Nodes under `node`: its instances, subtypes, and parts.
     fn below(&self, node: &str) -> Vec<String> {
-        self.walk(node, false)
+        self.walk(node, false).into_iter().map(|(n, _)| n).collect()
     }
 
-    fn walk(&self, node: &str, up: bool) -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
+    /// The nodes reached, nearest first, each with its depth: 1 for a
+    /// direct type, supertype or scope.
+    fn walk(&self, node: &str, up: bool) -> Vec<(String, usize)> {
+        let mut out: Vec<(String, usize)> = Vec::new();
         let mut seen: HashSet<String> = HashSet::from([node.to_string()]);
-        let mut frontier = VecDeque::from([node.to_string()]);
-        while let Some(n) = frontier.pop_front() {
+        let mut frontier = VecDeque::from([(node.to_string(), 0)]);
+        while let Some((n, depth)) = frontier.pop_front() {
             let ids: Vec<ClaimId> = if up {
                 HIERARCHY.iter().flat_map(|r| self.stores.facts.with_subject_relation(&n, r)).collect()
             } else {
@@ -113,8 +115,8 @@ impl<B: Backend> Engine<B> {
                     _ => continue,
                 };
                 if seen.insert(next.clone()) {
-                    out.push(next.clone());
-                    frontier.push_back(next);
+                    out.push((next.clone(), depth + 1));
+                    frontier.push_back((next, depth + 1));
                 }
             }
         }
@@ -159,27 +161,30 @@ impl<B: Backend> Engine<B> {
     /// Norms on the triple's relation that reach it from above: a positive
     /// norm on something its subject is under, about its object; a negative
     /// norm on its subject or something above it, about its object or
-    /// something above it (ARCHITECTURE D6).
-    fn inherited_norms(&self, t: &Triple) -> Vec<(ClaimId, StoredClaim)> {
+    /// something above it (ARCHITECTURE D6). Each comes with how far up it
+    /// was written: the depth of its subject above the triple's subject, then
+    /// of its object above the triple's object.
+    fn inherited_norms(&self, t: &Triple) -> Vec<(ClaimId, StoredClaim, (usize, usize))> {
         if !self.inherits(&t.relation) {
             return Vec::new();
         }
-        let objects: Vec<String> = std::iter::once(t.object.clone()).chain(self.above(&t.object)).collect();
+        let objects: Vec<(String, usize)> = std::iter::once((t.object.clone(), 0)).chain(self.walk(&t.object, true)).collect();
         let mut out = Vec::new();
-        for a in std::iter::once(t.subject.clone()).chain(self.above(&t.subject)) {
+        for (a, depth) in std::iter::once((t.subject.clone(), 0)).chain(self.walk(&t.subject, true)) {
             // Of the subject's own norms only those about what its object is under reach it,
             // so they are found by triple: a busy subject has many claims on the relation.
             let norms = if a == t.subject {
-                let ids = objects[1..].iter().flat_map(|o| self.stores.facts.with_triple(&a, &t.relation, o)).collect();
+                let ids = objects[1..].iter().flat_map(|(o, _)| self.stores.facts.with_triple(&a, &t.relation, o)).collect();
                 self.norms_among(ids, &a, &t.relation)
             } else {
                 self.norms_about(&a, &t.relation)
             };
             for (id, s, o) in norms {
                 let on_triple = a == t.subject && o == t.object;
-                let reaches = if s.key.modality.is_negative() { objects.contains(&o) } else { a != t.subject && o == t.object };
+                let object_depth = objects.iter().find(|(x, _)| *x == o).map(|(_, d)| *d);
+                let reaches = if s.key.modality.is_negative() { object_depth.is_some() } else { a != t.subject && o == t.object };
                 if reaches && !on_triple {
-                    out.push((id, s));
+                    out.push((id, s, (depth, object_depth.unwrap_or(0))));
                 }
             }
         }
@@ -250,6 +255,10 @@ impl<B: Backend> Engine<B> {
     /// Live, non-suggested claims on a triple, then the norms it inherits,
     /// plus an observed absence if one applies. The second value holds the
     /// inherited norms' ids.
+    ///
+    /// A narrower norm overrides a broader one (D6): a norm on the triple
+    /// itself shadows every inherited norm, and of the inherited ones only
+    /// the nearest are confronted.
     fn sides(&self, t: &Triple) -> (Vec<Side>, BTreeSet<ClaimId>) {
         let mut sides: Vec<Side> = self
             .stores
@@ -268,9 +277,13 @@ impl<B: Backend> Engine<B> {
             .collect();
         let own = sides.first().map(|s| (s.claim.subject.clone(), s.claim.object.clone(), s.claim.contexts.clone()));
         let mut inherited = BTreeSet::new();
-        for (id, s) in self.inherited_norms(t) {
-            inherited.insert(id.clone());
-            sides.push(self.stored_side(id, s.claim));
+        if !sides.iter().any(|s| s.claim.modality.is_normative()) {
+            let reaching = self.inherited_norms(t);
+            let nearest = reaching.iter().map(|(_, _, d)| *d).min();
+            for (id, s, _) in reaching.into_iter().filter(|(_, _, d)| Some(*d) == nearest) {
+                inherited.insert(id.clone());
+                sides.push(self.stored_side(id, s.claim));
+            }
         }
         let observed = sides.iter().any(|s| s.claim.modality == Modality::Observed);
         if !observed && !sides.is_empty() && self.absent(t) {

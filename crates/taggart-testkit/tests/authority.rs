@@ -139,6 +139,34 @@ fn a_positive_norm_on_a_scope_reaches_its_parts_only_on_the_subject() {
 }
 
 #[test]
+fn a_norm_on_the_instance_overrides_the_one_it_inherits() {
+    let mut h = scoped();
+    let rule = h.say_one(OWNER, "Module MUST-NOT REQUIRES cap:x").id().cloned().unwrap();
+    h.observe("mod:checkout", "mod:checkout IS Module\nmod:checkout REQUIRES cap:x");
+    h.observe("mod:ledger", "mod:ledger IS Module\nmod:ledger REQUIRES cap:x");
+    assert_eq!(h.engine.about_claim("mod:checkout", "VIOLATES", &rule).len(), 1, "{:#?}", h.engine.warnings());
+
+    let exception = h.say_one(OWNER, "mod:checkout MAY REQUIRES cap:x").id().cloned().unwrap();
+    assert!(h.engine.about_claim("mod:checkout", "VIOLATES", &rule).is_empty(), "the exception shadows the type's norm");
+    assert_eq!(h.engine.about_claim("mod:checkout", "SATISFIES", &exception).len(), 1);
+    assert_eq!(h.engine.about_claim("mod:ledger", "VIOLATES", &rule).len(), 1, "other instances still inherit it");
+
+    assert!(h.say_one(OWNER, "mod:checkout MAY REQUIRES cap:x @ 0%").is_committed());
+    assert_eq!(h.engine.about_claim("mod:checkout", "VIOLATES", &rule).len(), 1, "withdrawing the exception restores the verdict");
+}
+
+#[test]
+fn the_nearest_scope_s_norm_decides() {
+    let mut h = scoped();
+    h.declare("path:/ MUST IS Directory\npath:web/ MUST PART-OF path:/\ncap:z MUST IS Capability");
+    let broad = h.say_one(OWNER, "path:/** MUST-NOT REQUIRES cap:z").id().cloned().unwrap();
+    let narrow = h.say_one(OWNER, "path:web/** MAY REQUIRES cap:z").id().cloned().unwrap();
+    h.observe("mod:checkout", "mod:checkout IS Module\nmod:checkout REQUIRES cap:z");
+    assert!(h.engine.about_claim("mod:checkout", "VIOLATES", &broad).is_empty(), "{:#?}", h.engine.warnings());
+    assert_eq!(h.engine.about_claim("mod:checkout", "SATISFIES", &narrow).len(), 1, "{:#?}", h.engine.warnings());
+}
+
+#[test]
 fn a_norm_conflict_escalates_to_the_owner_of_the_lowest_common_scope() {
     let mut h = scoped();
     assert!(h.say_one("user:alice", "mod:checkout MUST REQUIRES cap:x").is_committed());
