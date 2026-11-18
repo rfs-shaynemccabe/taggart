@@ -28,6 +28,10 @@ pub const USAGE: &str = "usage: taggart-hub [--dev] [--listen ADDR] [--data DIR]
 Also: JWT_SECRET (or ASM_PATH, a Secrets Manager secret holding OAuth.JWTSecret), JWT_ISSUER, JWT_AUDIENCE,
 TAGGART_HUB_AUTH_SERVER_URL (the Authentication-Server MCP clients sign in through; no sign-in without it),
 TAGGART_HUB_OAUTH_TABLE (a DynamoDB table for that sign-in; default DATA/oauth.json),
+TAGGART_HUB_TOKEN_SECRET (the key the hub signs its own access tokens with; default derived from the JWT secret),
+TAGGART_HUB_ACCESS_TTL, TAGGART_HUB_REFRESH_IDLE, TAGGART_HUB_REFRESH_MAX, TAGGART_HUB_ADMIN_MAX_AGE (seconds: how long
+an access token lives, a refresh token unused, a sign-in at most, and platform roles after the Entra sign-in;
+default 1 hour, 30 days, 90 days, 12 hours), TAGGART_HUB_SESSION_IDLE (seconds an MCP session lives unused; default 12 hours),
 TAGGART_HUB_SERVICE_IDENTITY (the audience of on-behalf tokens MCP takes, e.g. _svc:taggart-hub; none without it),
 TAGGART_HUB_TRUSTED_SERVICES (comma-separated services whose on-behalf tokens MCP takes),
 TAGGART_HUB_PUBLIC_URL, TAGGART_HUB_CODEARTIFACT_ROLE (a role to fetch the token as),
@@ -44,6 +48,12 @@ pub const HUB_PRINCIPAL: &str = "app:taggart-hub";
 
 /// The service that drives ingest, by default.
 pub const INGEST_SERVICE: &str = "_svc:taggart-ingest";
+
+const ACCESS_TTL: u64 = 3600;
+const REFRESH_IDLE: u64 = 30 * 24 * 3600;
+const REFRESH_MAX: u64 = 90 * 24 * 3600;
+const ADMIN_MAX_AGE: u64 = 12 * 3600;
+const SESSION_IDLE: u64 = 12 * 3600;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Taggartd {
@@ -84,6 +94,17 @@ pub struct Config {
     /// The DynamoDB table the sign-in keeps clients, logins and codes in;
     /// `DATA/oauth.json` when `None`.
     pub oauth_table: Option<String>,
+    /// The key the hub signs its own access tokens with; derived from the
+    /// platform JWT secret when `None`.
+    pub token_secret: Option<String>,
+    /// How long a hub access token lives.
+    pub access_ttl: Duration,
+    /// How long a refresh token lives unused.
+    pub refresh_idle: Duration,
+    /// How long a sign-in's refresh tokens go on being renewed, at most.
+    pub refresh_max: Duration,
+    /// How long after the Entra sign-in a hub token carries its platform roles.
+    pub admin_max_age: Duration,
     /// The on-behalf tokens MCP takes; none when `None`.
     pub on_behalf: Option<crate::auth::OnBehalf>,
     pub litestream: PathBuf,
@@ -234,6 +255,11 @@ impl Config {
             public_url: public_url.trim_end_matches('/').to_string(),
             auth_server_url: env("TAGGART_HUB_AUTH_SERVER_URL").map(|u| u.trim_end_matches('/').to_string()),
             oauth_table: env("TAGGART_HUB_OAUTH_TABLE"),
+            token_secret: env("TAGGART_HUB_TOKEN_SECRET"),
+            access_ttl: secs("TAGGART_HUB_ACCESS_TTL", ACCESS_TTL)?,
+            refresh_idle: secs("TAGGART_HUB_REFRESH_IDLE", REFRESH_IDLE)?,
+            refresh_max: secs("TAGGART_HUB_REFRESH_MAX", REFRESH_MAX)?,
+            admin_max_age: secs("TAGGART_HUB_ADMIN_MAX_AGE", ADMIN_MAX_AGE)?,
             on_behalf: env("TAGGART_HUB_SERVICE_IDENTITY")
                 .map(|audience| crate::auth::OnBehalf { audience, from: list(env("TAGGART_HUB_TRUSTED_SERVICES")) }),
             litestream: PathBuf::from(flag("--litestream").or_else(|| env("LITESTREAM")).unwrap_or_else(|| "litestream".into())),
@@ -246,7 +272,7 @@ impl Config {
             embed: has("--embed"),
             idle_stop: secs("TAGGART_HUB_IDLE_STOP", 30 * 60)?,
             max_running,
-            session_idle: Duration::from_secs(30 * 60),
+            session_idle: secs("TAGGART_HUB_SESSION_IDLE", SESSION_IDLE)?,
             kernels_dir: env("TAGGART_HUB_KERNELS_DIR").map(|d| absolute(PathBuf::from(d))),
             default_kernels: list(env("TAGGART_DEFAULT_KERNELS")).into_iter().map(|p| absolute(PathBuf::from(p))).collect(),
             audit: env("TAGGART_HUB_AUDIT").map(PathBuf::from),
@@ -275,6 +301,11 @@ impl Config {
             public_url: "http://localhost:3000".into(),
             auth_server_url: None,
             oauth_table: None,
+            token_secret: None,
+            access_ttl: Duration::from_secs(ACCESS_TTL),
+            refresh_idle: Duration::from_secs(REFRESH_IDLE),
+            refresh_max: Duration::from_secs(REFRESH_MAX),
+            admin_max_age: Duration::from_secs(ADMIN_MAX_AGE),
             on_behalf: None,
             litestream: PathBuf::from("litestream"),
             taggartd: Taggartd::Hub(hub.to_path_buf()),
@@ -286,7 +317,7 @@ impl Config {
             embed: false,
             idle_stop: Duration::from_secs(30 * 60),
             max_running: 16,
-            session_idle: Duration::from_secs(30 * 60),
+            session_idle: Duration::from_secs(SESSION_IDLE),
             kernels_dir: None,
             default_kernels: Vec::new(),
             audit: Some(dir.join("audit.log")),

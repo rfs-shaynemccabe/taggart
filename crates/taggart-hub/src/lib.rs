@@ -141,6 +141,8 @@ pub struct Hub {
     pub ingest: ingest::Ingest,
     /// The sign-in for MCP clients; `None` in dev mode or with no auth server.
     pub oauth: Option<Box<dyn oauth::OAuthStore>>,
+    /// The access tokens that sign-in mints; `None` when it is off.
+    pub tokens: Option<auth::HubTokens>,
     audit: Mutex<Option<File>>,
     /// The people whose invitations this process has claimed already.
     invitations_checked: Mutex<HashSet<String>>,
@@ -166,9 +168,12 @@ impl Hub {
         let registry = registry::open(&config.registry, runtime)?;
         let archive = archive::open(&config.archive, runtime)?;
         let ingest = ingest::Ingest::open(&config, runtime)?;
-        let oauth = match (&config.auth, &config.auth_server_url) {
-            (Auth::Jwt { .. }, Some(_)) => Some(oauth::open(config.oauth_table.as_deref(), config.data.join("oauth.json"), runtime)?),
-            _ => None,
+        let (oauth, tokens) = match (&config.auth, &config.auth_server_url) {
+            (Auth::Jwt { secret, .. }, Some(_)) => (
+                Some(oauth::open(config.oauth_table.as_deref(), config.data.join("oauth.json"), runtime)?),
+                Some(auth::HubTokens::new(secret, config.token_secret.as_deref(), &config.public_url)),
+            ),
+            _ => (None, None),
         };
         let audit = match &config.audit {
             Some(p) => Some(OpenOptions::new().create(true).append(true).open(p).map_err(|e| format!("{}: {e}", p.display()))?),
@@ -183,6 +188,7 @@ impl Hub {
             registry,
             archive,
             oauth,
+            tokens,
             audit: Mutex::new(audit),
             invitations_checked: Mutex::new(HashSet::new()),
             agents_recorded: Mutex::new(HashSet::new()),
@@ -323,7 +329,7 @@ pub async fn identify(hub: &Arc<Hub>, headers: &HeaderMap) -> Result<Identity, R
         api_key: h(auth::DEV_API_KEY_HEADER),
         via: h(auth::DEV_VIA_HEADER),
     };
-    let who = auth::identify(&hub.config.auth, h("authorization"), dev, hub.config.on_behalf.as_ref(), now() as i64).map_err(|why| unauthorized(hub, &why))?;
+    let who = auth::identify(&hub.config.auth, hub.tokens.as_ref(), h("authorization"), dev, hub.config.on_behalf.as_ref(), now() as i64).map_err(|why| unauthorized(hub, &why))?;
     if who.email.is_some() {
         let (h, w) = (hub.clone(), who.clone());
         if let Err(e) = blocking(move || h.claim_invitations(&w)).await {
@@ -387,6 +393,7 @@ pub fn router(hub: Arc<Hub>) -> Router {
         .route("/oauth/authorize", get(oauth::authorize))
         .route(oauth::CALLBACK_PATH, get(oauth::entra_callback))
         .route("/oauth/token", post(oauth::token))
+        .route("/oauth/revoke", post(oauth::revoke))
         .route("/mcp", post(mcp::post_unbound).get(mcp::get).delete(mcp::delete))
         .route("/mcp/s/{store}", post(mcp::post_bound).get(mcp::get).delete(mcp::delete))
         .route("/v1/me", get(admin::me))

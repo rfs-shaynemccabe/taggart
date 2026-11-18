@@ -9,7 +9,13 @@
 //! is answered as an event stream, any other as JSON, and notifications
 //! with 202. A session is the caller's alone (the person, with the same API
 //! key and through the same service), takes one request at a time, and is
-//! forgotten after 30 minutes without one.
+//! forgotten after 12 hours without one (`TAGGART_HUB_SESSION_IDLE`).
+//!
+//! Where the hub has a sign-in store, a session is also kept there (its
+//! caller, cap and store, by its id's hash), so one this process does not
+//! hold, after a restart or on another task, is rebuilt on its next
+//! request. The record's lifetime is renewed every few minutes of use,
+//! not on every request.
 //!
 //! No one reaches a store over MCP as themselves. A token exchanged for an
 //! API key that a store binds to a service member (`app:<name>`) acts as
@@ -28,6 +34,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::sse::{Event, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use taggart_mcp::server::Notify;
 use taggart_mcp::tools::Refusal;
@@ -42,6 +49,42 @@ use crate::supervisor::Hold;
 use crate::{identify, Hub, HubError, HubResult};
 
 pub const SESSION_HEADER: &str = "mcp-session-id";
+
+/// How often a session in use has its record's lifetime renewed.
+const RENEW_EVERY: Duration = Duration::from_secs(5 * 60);
+
+/// What a session is rebuilt from.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Record {
+    caller: String,
+    cap: Tier,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    store: Option<String>,
+    /// Started at `/mcp`, with the store-choosing tools.
+    unbound: bool,
+}
+
+/// A session's record, kept as `session` by `key`, its id's hash.
+struct Saved {
+    key: String,
+    record: Record,
+    written: Instant,
+}
+
+impl Saved {
+    /// Writes the record, renewing its lifetime. A failure is logged: the
+    /// session goes on, only not past this process.
+    fn write(&mut self, hub: &Hub) {
+        if let Some(store) = &hub.oauth {
+            let doc = serde_json::to_string(&self.record).expect("a session record serializes");
+            if let Err(e) = store.put("session", &self.key, &doc, hub.config.session_idle.as_secs()) {
+                eprintln!("taggart-hub: keeping an MCP session: {e}");
+            }
+        }
+        self.written = Instant::now();
+    }
+}
 
 /// The store a session talks to.
 struct Bound {
@@ -109,6 +152,7 @@ pub struct HubSession {
     /// in any store, capped.
     listed: Tier,
     bound: Option<Bound>,
+    saved: Option<Arc<Mutex<Saved>>>,
 }
 
 impl HubSession {
@@ -124,6 +168,11 @@ impl HubSession {
         let db = hub.supervisor.ensure(&store).map_err(HubError::unavailable)?;
         let daemon = Daemon::attach(db, &principal, tier.class());
         let hold = hub.supervisor.hold(&store.id);
+        if let Some(saved) = &self.saved {
+            let mut saved = saved.lock().expect("a session record's lock");
+            saved.record.store = Some(store.id.clone());
+            saved.write(&hub);
+        }
         Ok(self.bound.insert(Bound { store, principal, tier, daemon, _hold: hold }))
     }
 }
@@ -234,8 +283,34 @@ impl Extension<HubSession> for StoreTools {
 pub struct McpSession {
     /// [`Identity::caller`] of whoever started it.
     pub caller: String,
+    /// The platform roles it was opened with.
+    roles: Vec<String>,
     server: Mutex<Server<HubSession>>,
     last_used: Mutex<Instant>,
+    saved: Option<Arc<Mutex<Saved>>>,
+}
+
+impl McpSession {
+    fn renewal_due(&self) -> bool {
+        self.saved.as_ref().is_some_and(|s| s.lock().expect("a session record's lock").written.elapsed() >= RENEW_EVERY)
+    }
+
+    fn renew(&self, hub: &Hub) {
+        if let Some(saved) = &self.saved {
+            let mut saved = saved.lock().expect("a session record's lock");
+            if saved.written.elapsed() >= RENEW_EVERY {
+                saved.write(hub);
+            }
+        }
+    }
+}
+
+/// A session this process does not hold, looked up in the sign-in store.
+enum Restored {
+    Live(Arc<McpSession>),
+    /// Another caller's.
+    Another,
+    Gone,
 }
 
 #[derive(Default)]
@@ -244,10 +319,10 @@ pub struct Sessions {
 }
 
 impl Sessions {
-    fn insert(&self, session: McpSession) -> String {
-        let id = session_id();
-        self.map.lock().expect("the sessions' lock").insert(id.clone(), Arc::new(session));
-        id
+    fn insert(&self, id: &str, session: McpSession) -> Arc<McpSession> {
+        let session = Arc::new(session);
+        self.map.lock().expect("the sessions' lock").insert(id.to_string(), session.clone());
+        session
     }
 
     fn get(&self, id: &str) -> Option<Arc<McpSession>> {
@@ -281,10 +356,7 @@ impl Sessions {
 /// A session id no one can guess: 128 random bits.
 fn session_id() -> String {
     let mut bytes = [0u8; 16];
-    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-        use std::io::Read;
-        let _ = f.read_exact(&mut bytes);
-    }
+    getrandom::fill(&mut bytes).expect("the OS gives random bytes");
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -335,29 +407,54 @@ async fn post(hub: Arc<Hub>, store: Option<String>, q: HashMap<String, String>, 
         Ok(m) => m,
         Err(e) => return json_status(StatusCode::BAD_REQUEST, rpc_error(Value::Null, -32700, &format!("parse error: {e}"))),
     };
-    let session_id = headers.get(SESSION_HEADER).and_then(|v| v.to_str().ok()).map(String::from);
-    let (id, session, created) = match session_id {
-        Some(id) => match hub.sessions.get(&id) {
-            None => return json_status(StatusCode::NOT_FOUND, rpc_error(Value::Null, -32001, "no such session: it ended or expired; initialize a new one")),
-            Some(s) if s.caller != identity.caller() => {
-                return json_status(StatusCode::FORBIDDEN, rpc_error(Value::Null, -32001, "this session belongs to another caller"))
+    let presented = headers.get(SESSION_HEADER).and_then(|v| v.to_str().ok()).map(String::from);
+    let gone = || json_status(StatusCode::NOT_FOUND, rpc_error(Value::Null, -32001, "no such session: it ended or expired; initialize a new one"));
+    let another = || json_status(StatusCode::FORBIDDEN, rpc_error(Value::Null, -32001, "this session belongs to another caller"));
+    let (id, session, created) = match presented {
+        Some(id) => {
+            // A kept session is rebuilt when the caller's roles changed, so
+            // a platform role that lapsed does not live on in it.
+            let held = hub.sessions.get(&id).filter(|s| hub.oauth.is_none() || s.caller != identity.caller() || s.roles == identity.roles);
+            let session = match held {
+                Some(s) => s,
+                None => {
+                    let (h, i, sid) = (hub.clone(), identity.clone(), id.clone());
+                    match crate::blocking(move || restore(&h, &sid, i)).await {
+                        Ok(Restored::Live(s)) => s,
+                        Ok(Restored::Another) => return another(),
+                        Ok(Restored::Gone) => return gone(),
+                        Err(e) => return e.into_response(),
+                    }
+                }
+            };
+            if session.caller != identity.caller() {
+                return another();
             }
-            Some(s) => (id, s, false),
-        },
+            if session.renewal_due() {
+                let (h, s) = (hub.clone(), session.clone());
+                let _ = crate::blocking(move || {
+                    s.renew(&h);
+                    Ok(())
+                })
+                .await;
+            }
+            (id, session, false)
+        }
         None if is_initialize(&message) => {
             let cap = match q.get("tier").map(|t| Tier::parse(t)) {
                 None => Tier::Govern,
                 Some(Some(t)) => t,
                 Some(None) => return json_status(StatusCode::BAD_REQUEST, rpc_error(Value::Null, -32602, "`tier` is read, write or govern")),
             };
-            let hub2 = hub.clone();
-            let made = crate::blocking(move || open_session(&hub2, identity, cap, store)).await;
+            let (hub2, id) = (hub.clone(), session_id());
+            let sid = id.clone();
+            let made = crate::blocking(move || {
+                let unbound = store.is_none();
+                open_session(&hub2, &sid, identity, cap, store, unbound)
+            })
+            .await;
             match made {
-                Ok(session) => {
-                    let id = hub.sessions.insert(session);
-                    let s = hub.sessions.get(&id).expect("just inserted");
-                    (id, s, true)
-                }
+                Ok(session) => (id.clone(), hub.sessions.insert(&id, session), true),
                 Err(e) => return e.into_response(),
             }
         }
@@ -408,22 +505,45 @@ fn stream(session: Arc<McpSession>, message: Value) -> Response {
     Sse::new(events).into_response()
 }
 
-fn open_session(hub: &Arc<Hub>, identity: Identity, cap: Tier, store: Option<String>) -> Result<McpSession, HubError> {
+/// Session `id` for `identity`, capped at `cap` and bound to `store`.
+/// An `unbound` one has the store-choosing tools, and is opened unbound
+/// if `store` no longer takes the caller; any other fails then.
+fn open_session(hub: &Arc<Hub>, id: &str, identity: Identity, cap: Tier, store: Option<String>, unbound: bool) -> Result<McpSession, HubError> {
     let most = if hub.is_platform_admin(&identity) {
         Tier::Govern
     } else {
         hub.registry.memberships(&identity.principal)?.iter().map(|m| m.tier).max().unwrap_or(Tier::Read)
     };
-    let caller = identity.caller();
-    let mut session = HubSession { hub: Arc::downgrade(hub), identity, cap, listed: most.min(AGENT_TIER).min(cap), bound: None };
-    let server = match store {
-        Some(id) => {
-            session.bind(&id)?;
-            Server::new(session)
+    let (caller, roles) = (identity.caller(), identity.roles.clone());
+    let mut session = HubSession { hub: Arc::downgrade(hub), identity, cap, listed: most.min(AGENT_TIER).min(cap), bound: None, saved: None };
+    if let Some(s) = &store {
+        match session.bind(s) {
+            Ok(_) => {}
+            Err(e) if unbound => eprintln!("taggart-hub: a restored MCP session could not use {s} again, and starts with no store: {}", e.message),
+            Err(e) => return Err(e),
         }
-        None => Server::new(session).with_extension(StoreTools),
-    };
-    Ok(McpSession { caller, server: Mutex::new(server), last_used: Mutex::new(Instant::now()) })
+    }
+    let saved = hub.oauth.as_ref().map(|_| {
+        let record = Record { caller: caller.clone(), cap, store: session.bound.as_ref().map(|b| b.store.id.clone()), unbound };
+        let mut saved = Saved { key: crate::oauth::hash(id), record, written: Instant::now() };
+        saved.write(hub);
+        Arc::new(Mutex::new(saved))
+    });
+    session.saved = saved.clone();
+    let server = if unbound { Server::new(session).with_extension(StoreTools) } else { Server::new(session) };
+    Ok(McpSession { caller, roles, server: Mutex::new(server), last_used: Mutex::new(Instant::now()), saved })
+}
+
+/// Rebuilds session `id` from its record, if it is `identity`'s.
+fn restore(hub: &Arc<Hub>, id: &str, identity: Identity) -> HubResult<Restored> {
+    let Some(store) = hub.oauth.as_deref() else { return Ok(Restored::Gone) };
+    let Some(text) = store.get("session", &crate::oauth::hash(id))? else { return Ok(Restored::Gone) };
+    let record: Record = serde_json::from_str(&text).map_err(|e| HubError::internal(format!("a session record: {e}")))?;
+    if record.caller != identity.caller() {
+        return Ok(Restored::Another);
+    }
+    let session = open_session(hub, id, identity, record.cap, record.store, record.unbound)?;
+    Ok(Restored::Live(hub.sessions.insert(id, session)))
 }
 
 pub async fn get() -> Response {
@@ -437,15 +557,37 @@ pub async fn delete(State(hub): State<Arc<Hub>>, headers: HeaderMap) -> Response
         Ok(i) => i,
         Err(r) => return r,
     };
-    let Some(id) = headers.get(SESSION_HEADER).and_then(|v| v.to_str().ok()) else {
+    let Some(id) = headers.get(SESSION_HEADER).and_then(|v| v.to_str().ok()).map(String::from) else {
         return (StatusCode::BAD_REQUEST, "no Mcp-Session-Id").into_response();
     };
-    match hub.sessions.get(id) {
-        None => StatusCode::NOT_FOUND.into_response(),
-        Some(s) if s.caller != identity.caller() => StatusCode::FORBIDDEN.into_response(),
-        Some(_) => {
-            hub.sessions.remove(id);
-            StatusCode::NO_CONTENT.into_response()
+    let h = hub.clone();
+    let ended = crate::blocking(move || {
+        let key = crate::oauth::hash(&id);
+        let caller = match h.sessions.get(&id) {
+            Some(s) => Some(s.caller.clone()),
+            None => match h.oauth.as_deref() {
+                Some(store) => store
+                    .get("session", &key)?
+                    .map(|t| serde_json::from_str::<Record>(&t).map(|r| r.caller).map_err(|e| HubError::internal(format!("a session record: {e}"))))
+                    .transpose()?,
+                None => None,
+            },
+        };
+        match caller {
+            None => Ok(StatusCode::NOT_FOUND),
+            Some(c) if c != identity.caller() => Ok(StatusCode::FORBIDDEN),
+            Some(_) => {
+                h.sessions.remove(&id);
+                if let Some(store) = h.oauth.as_deref() {
+                    store.take("session", &key)?;
+                }
+                Ok(StatusCode::NO_CONTENT)
+            }
         }
+    })
+    .await;
+    match ended {
+        Ok(status) => status.into_response(),
+        Err(e) => e.into_response(),
     }
 }

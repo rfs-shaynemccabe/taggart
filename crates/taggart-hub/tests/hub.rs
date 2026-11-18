@@ -679,8 +679,19 @@ const CURSOR: &str = "cursor://anysphere.cursor-retrieval/oauth/callback";
 
 /// A platform JWT for the Entra user `oid`.
 fn platform_token(oid: &str) -> String {
-    let exp = taggart_hub::now() + 3600;
+    platform_token_lasting(oid, 3600)
+}
+
+/// A platform JWT for `oid` that expires in `secs`.
+fn platform_token_lasting(oid: &str, secs: u64) -> String {
+    let exp = taggart_hub::now() + secs;
     taggart_hub::auth::sign(&json!({ "oid": oid, "userPrincipal": format!("{oid}@example.com"), "exp": exp }), SECRET)
+}
+
+/// A hub configured as deployed: platform tokens, and its own sign-in.
+fn signing_in(c: &mut Config) {
+    c.auth = taggart_hub::config::Auth::Jwt { secret: SECRET.into(), issuer: None, audience: None };
+    c.auth_server_url = Some(AUTH_SERVER.into());
 }
 
 fn location(a: &Answer) -> url::Url {
@@ -745,6 +756,45 @@ impl TestHub {
         self.send_raw(Method::POST, "/oauth/token", &[], Some(("application/x-www-form-urlencoded", form)))
     }
 
+    fn refresh(&self, client: &str, token: &str) -> Answer {
+        let form = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("grant_type", "refresh_token")
+            .append_pair("refresh_token", token)
+            .append_pair("client_id", client)
+            .finish();
+        self.send_raw(Method::POST, "/oauth/token", &[], Some(("application/x-www-form-urlencoded", form)))
+    }
+
+    fn revoke(&self, client: &str, token: &str) -> Answer {
+        let form = url::form_urlencoded::Serializer::new(String::new()).append_pair("token", token).append_pair("client_id", client).finish();
+        self.send_raw(Method::POST, "/oauth/revoke", &[], Some(("application/x-www-form-urlencoded", form)))
+    }
+
+    /// Signs `oid` in through `client`: the token response.
+    fn sign_in(&self, client: &str, platform: &str) -> Answer {
+        let verifier = "a-verifier-0123456789-0123456789-0123456789";
+        let code = param(&self.come_back(&self.authorize(client, verifier, "s"), platform), "code").unwrap();
+        let a = self.redeem(client, &code, verifier);
+        assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+        a
+    }
+
+    fn register(&self) -> String {
+        let a = self.send(Method::POST, "/oauth/register", &[], Some(json!({ "client_name": "Cursor", "redirect_uris": [CURSOR] })));
+        assert_eq!(a.status, StatusCode::CREATED, "{}", a.text);
+        a.body["client_id"].as_str().unwrap().to_string()
+    }
+
+    /// An MCP message with `token`, in `session` if given.
+    fn mcp_as(&self, path: &str, token: &str, session: Option<&str>, message: Value) -> Answer {
+        let bearer = format!("Bearer {token}");
+        let mut headers = vec![("authorization", bearer.as_str()), ("accept", "application/json, text/event-stream")];
+        if let Some(s) = session {
+            headers.push(("mcp-session-id", s));
+        }
+        self.send(Method::POST, path, &headers, Some(message))
+    }
+
     fn initialize_as(&self, path: &str, token: &str) -> Answer {
         let message = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "0" } } });
         let bearer = format!("Bearer {token}");
@@ -756,8 +806,7 @@ impl TestHub {
 fn mcp_clients_sign_in_through_the_platform_and_membership_decides() {
     let dir = tempfile::tempdir().unwrap();
     let h = TestHub::new(dir.path(), |c| {
-        c.auth = taggart_hub::config::Auth::Jwt { secret: SECRET.into(), issuer: None, audience: None };
-        c.auth_server_url = Some(AUTH_SERVER.into());
+        signing_in(c);
         c.on_behalf = Some(taggart_hub::auth::OnBehalf { audience: "_svc:taggart-hub".into(), from: vec!["_svc:inference-server".into()] });
     });
     let root = format!("Bearer {}", platform_token("root"));
@@ -774,12 +823,15 @@ fn mcp_clients_sign_in_through_the_platform_and_membership_decides() {
     assert_eq!(a.body["issuer"], "http://localhost:3000", "{}", a.text);
     assert_eq!(a.body["token_endpoint"], "http://localhost:3000/oauth/token");
     assert_eq!(a.body["code_challenge_methods_supported"], json!(["S256"]));
+    assert_eq!(a.body["grant_types_supported"], json!(["authorization_code", "refresh_token"]));
+    assert_eq!(a.body["revocation_endpoint"], "http://localhost:3000/oauth/revoke");
 
     // Registration takes https, loopback http and private-use schemes.
     let a = h.send(Method::POST, "/oauth/register", &[], Some(json!({ "client_name": "Evil", "redirect_uris": ["http://evil.example/cb"] })));
     assert_eq!((a.status, a.body["error"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_redirect_uri")), "{}", a.text);
     let a = h.send(Method::POST, "/oauth/register", &[], Some(json!({ "client_name": "Cursor", "redirect_uris": [CURSOR, "http://127.0.0.1:5555/cb"], "logo_uri": "ignored" })));
     assert_eq!(a.status, StatusCode::CREATED, "{}", a.text);
+    assert_eq!(a.body["grant_types"], json!(["authorization_code", "refresh_token"]));
     let client = a.body["client_id"].as_str().unwrap().to_string();
 
     // A redirect URI the client did not register is never redirected to.
@@ -792,7 +844,7 @@ fn mcp_clients_sign_in_through_the_platform_and_membership_decides() {
     let back = location(&h.send(Method::GET, &format!("/oauth/authorize?{q}"), &[], None));
     assert_eq!((param(&back, "error").as_deref(), param(&back, "state").as_deref()), (Some("invalid_request"), Some("s0")));
 
-    // Ann signs in: the code redeems, once, for the platform token.
+    // Ann signs in: the code redeems, once, for the hub's own tokens.
     let verifier = "ann-verifier-0123456789-0123456789-0123456789";
     let callback = h.authorize(&client, verifier, "s1");
     let ann = platform_token("ann");
@@ -805,7 +857,9 @@ fn mcp_clients_sign_in_through_the_platform_and_membership_decides() {
     assert_eq!(a.status, StatusCode::BAD_REQUEST, "a login reference is used once: {}", a.text);
     let a = h.redeem(&client, &code, verifier);
     assert_eq!(a.status, StatusCode::OK, "{}", a.text);
-    assert_eq!(a.body["access_token"], ann.as_str());
+    let ann_access = a.body["access_token"].as_str().unwrap().to_string();
+    assert_ne!(ann_access, ann, "the platform token is never handed on");
+    assert!(a.body["refresh_token"].as_str().is_some_and(|r| !r.is_empty()), "{}", a.text);
     assert_eq!(a.body["token_type"], "Bearer");
     assert!(a.body["expires_in"].as_i64().unwrap() > 3500, "{}", a.text);
     assert_eq!(a.headers["cache-control"], "no-store");
@@ -832,8 +886,9 @@ fn mcp_clients_sign_in_through_the_platform_and_membership_decides() {
     let code = param(&h.come_back(&h.authorize(&client, verifier, "s5"), &bob), "code").unwrap();
     assert_eq!(h.redeem(&client, &code, verifier).status, StatusCode::OK);
     let store = format!("/mcp/s/{id}");
-    let a = h.initialize_as(&store, &ann);
+    let a = h.initialize_as(&store, &ann_access);
     assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+    assert_eq!(h.initialize_as(&store, &ann).status, StatusCode::OK, "platform tokens still work");
     let a = h.initialize_as(&store, &bob);
     assert_eq!(a.status, StatusCode::NOT_FOUND, "{}", a.text);
     assert!(a.text.contains(&format!("no store {id}")), "{}", a.text);
@@ -850,8 +905,98 @@ fn mcp_clients_sign_in_through_the_platform_and_membership_decides() {
     assert_eq!(a.status, StatusCode::UNAUTHORIZED, "{}", a.text);
     assert_eq!(h.initialize_as(&store, &obo("_svc:mallory")).status, StatusCode::UNAUTHORIZED);
 
+    // A refresh renews the sign-in however short-lived the platform token
+    // was, and rotates; a spent refresh token coming back ends the sign-in.
+    let first = h.sign_in(&client, &platform_token_lasting("ann", 20));
+    assert!(first.body["expires_in"].as_u64().unwrap() > 3500, "{}", first.text);
+    let r1 = first.body["refresh_token"].as_str().unwrap().to_string();
+    let a = h.refresh(&client, &r1);
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+    assert_eq!(a.headers["cache-control"], "no-store");
+    assert!(a.body["expires_in"].as_u64().unwrap() > 3500, "{}", a.text);
+    let (renewed, r2) = (a.body["access_token"].as_str().unwrap().to_string(), a.body["refresh_token"].as_str().unwrap().to_string());
+    assert_ne!(r2, r1);
+    assert_eq!(h.initialize_as(&store, &renewed).status, StatusCode::OK);
+    let a = h.refresh(&client, &r1);
+    assert_eq!((a.status, a.body["error"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_grant")), "{}", a.text);
+    let a = h.refresh(&client, &r2);
+    assert_eq!((a.status, a.body["error"].as_str()), (StatusCode::BAD_REQUEST, Some("invalid_grant")), "the whole sign-in ended: {}", a.text);
+    assert!(a.text.contains("ended"), "{}", a.text);
+
+    // A refresh token is its client's alone, and revoking one ends its sign-in.
+    let r3 = h.sign_in(&client, &ann).body["refresh_token"].as_str().unwrap().to_string();
+    assert_eq!(h.refresh("another-client", &r3).status, StatusCode::BAD_REQUEST);
+    let r4 = h.sign_in(&client, &ann).body["refresh_token"].as_str().unwrap().to_string();
+    assert_eq!(h.revoke(&client, &r4).status, StatusCode::OK);
+    assert_eq!(h.refresh(&client, &r4).status, StatusCode::BAD_REQUEST);
+    assert_eq!(h.revoke(&client, "never-issued").status, StatusCode::OK, "revocation tells nobody which tokens were live");
+    let a = h.refresh(&client, "");
+    assert_eq!(a.body["error"], "invalid_request", "{}", a.text);
+
     let audit = std::fs::read_to_string(dir.path().join("audit.log")).unwrap();
     assert!(audit.contains("\"action\":\"sign_in\"") && audit.contains("person:ann"), "{audit}");
+    for action in ["refresh", "refresh_reuse", "revoke"] {
+        assert!(audit.contains(&format!("\"action\":\"{action}\"")), "{action}: {audit}");
+    }
+    for token in [&r1, &r2, &r3, &r4, &renewed, &ann_access] {
+        assert!(!audit.contains(token.as_str()), "no token is audited");
+    }
+}
+
+#[test]
+fn mcp_sessions_outlive_the_process_that_opened_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let rpc = |id: u64, method: &str, params: Value| json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+    let (id, access, unbound, bound) = {
+        let h = TestHub::new(dir.path(), signing_in);
+        let root = format!("Bearer {}", platform_token("root"));
+        let a = h.send(Method::POST, "/v1/stores", &[("authorization", &root)], Some(json!({ "name": "Kept" })));
+        assert_eq!(a.status, StatusCode::CREATED, "{}", a.text);
+        let id = a.body["id"].as_str().unwrap().to_string();
+        let a = h.send(Method::PUT, &format!("/v1/stores/{id}/members/person:ann"), &[("authorization", &root)], Some(json!({ "tier": "read" })));
+        assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+        let client = h.register();
+        let access = h.sign_in(&client, &platform_token("ann")).body["access_token"].as_str().unwrap().to_string();
+
+        let a = h.initialize_as("/mcp", &access);
+        assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+        let unbound = a.headers["mcp-session-id"].to_str().unwrap().to_string();
+        let a = h.mcp_as("/mcp", &access, Some(&unbound), rpc(2, "tools/call", json!({ "name": "use_store", "arguments": { "store": id } })));
+        assert_eq!(a.body["result"]["isError"], json!(false), "{}", a.text);
+        let a = h.initialize_as(&format!("/mcp/s/{id}"), &access);
+        let bound = a.headers["mcp-session-id"].to_str().unwrap().to_string();
+
+        // Forgotten by this process, a session is rebuilt, bound where it was.
+        h.hub.sessions.clear();
+        let a = h.mcp_as("/mcp", &access, Some(&unbound), rpc(3, "tools/call", json!({ "name": "current_store", "arguments": {} })));
+        assert_eq!(a.body["result"]["structuredContent"]["current"]["store"], id.as_str(), "{}", a.text);
+        assert_eq!(h.hub.sessions.len(), 1);
+
+        // Another caller does not get it back.
+        let bob = h.sign_in(&client, &platform_token("bob")).body["access_token"].as_str().unwrap().to_string();
+        h.hub.sessions.clear();
+        let a = h.mcp_as("/mcp", &bob, Some(&unbound), rpc(4, "tools/list", json!({})));
+        assert_eq!(a.status, StatusCode::FORBIDDEN, "{}", a.text);
+        let a = h.send(Method::DELETE, "/mcp", &[("authorization", &format!("Bearer {bob}")), ("mcp-session-id", &unbound)], None);
+        assert_eq!(a.status, StatusCode::FORBIDDEN, "{}", a.text);
+        (id, access, unbound, bound)
+    };
+
+    // A restart loses nothing either.
+    let h = TestHub::new(dir.path(), signing_in);
+    assert!(h.hub.sessions.is_empty());
+    let a = h.mcp_as(&format!("/mcp/s/{id}"), &access, Some(&bound), rpc(5, "tools/call", json!({ "name": "head", "arguments": {} })));
+    assert_eq!(a.status, StatusCode::OK, "{}", a.text);
+    assert_eq!(a.body["result"]["isError"], json!(false), "{}", a.text);
+    let a = h.mcp_as("/mcp", &access, Some(&unbound), rpc(6, "tools/call", json!({ "name": "current_store", "arguments": {} })));
+    assert_eq!(a.body["result"]["structuredContent"]["current"]["store"], id.as_str(), "{}", a.text);
+
+    // Ended, it stays ended.
+    let a = h.send(Method::DELETE, "/mcp", &[("authorization", &format!("Bearer {access}")), ("mcp-session-id", &unbound)], None);
+    assert_eq!(a.status, StatusCode::NO_CONTENT, "{}", a.text);
+    h.hub.sessions.clear();
+    let a = h.mcp_as("/mcp", &access, Some(&unbound), rpc(7, "tools/list", json!({})));
+    assert_eq!(a.status, StatusCode::NOT_FOUND, "{}", a.text);
 }
 
 const SAM: &str = "person:sam";
