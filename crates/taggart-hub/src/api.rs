@@ -475,10 +475,15 @@ pub struct Task {
     /// Its finish was counted toward the phase.
     #[serde(default, skip_serializing_if = "is_false")]
     pub counted: bool,
-    /// Made because a task of an earlier job failed over the same head: it
-    /// runs though the extractor completed a run there.
+    /// Made because a task of an earlier job failed over the same head, or
+    /// ran there under another build: it runs though the extractor
+    /// completed a run there.
     #[serde(default, skip_serializing_if = "is_false")]
     pub retry: bool,
+    /// The extractor's `HAS implementation:` when the task was made. A run
+    /// completed under another (a new build) is due again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub implementation: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub op: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

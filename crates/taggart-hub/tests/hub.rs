@@ -1038,6 +1038,18 @@ fn a_service_reads_a_repository_in_phases() {
     assert!(h.hub.ingest.queue.take().is_empty());
     assert_eq!(h.head(&id), head);
 
+    // A new build of the extractors, which the first job's tasks ran before:
+    // the same commit is read again, every segment of it, and only once.
+    let tasks: Vec<_> = h.hub.registry.tasks(&id, &job).unwrap().into_iter().map(|t| taggart_hub::api::Task { implementation: Some("an older build".into()), ..t }).collect();
+    h.hub.registry.put_tasks(&tasks).unwrap();
+    let again = h.ingest(&id, t, "a1a1a1a", 1_000).expect("a new build reads the commit again");
+    h.drive(&id);
+    let reread = h.job(&id, &again);
+    assert_eq!(reread["status"], "done", "{reread:#}");
+    assert_eq!(reread["tasks"]["declare"]["total"], first["tasks"]["declare"]["total"], "{reread:#}");
+    assert_eq!(reread["tasks"]["link"]["total"], first["tasks"]["link"]["total"], "{reread:#}");
+    assert_eq!(h.ingest(&id, t, "a1a1a1a", 1_000), None, "read under this build already");
+
     // One file changed: one decl task, and the links of its segment.
     write_file(t, "shop/src/bill.ts", "import { Ledger } from \"./ledger\";\n\nexport function bill(l: Ledger): number {\n  return l.total() + 1;\n}\n");
     let job = h.ingest(&id, t, "b2b2b2b", 2_000).unwrap();

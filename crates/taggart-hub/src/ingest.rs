@@ -21,9 +21,12 @@
 //!    `done`, and the last of a phase opens the next.
 //!
 //! An extraction is due where the extractor has not completed a run over
-//! the node's head, or its last run there failed a task: reading a commit
-//! again runs nothing, and a commit that changes one segment's files runs
-//! that segment's decl pass and the link passes of it and its dependents.
+//! the node's head, its last run there failed a task, or it ran there
+//! under another `HAS implementation:` than the extractor pins now: reading
+//! a commit again runs nothing until a new build of an extractor ships,
+//! which reads every segment again, and a commit that changes one
+//! segment's files runs that segment's decl pass and the link passes of it
+//! and its dependents.
 //! A link pass with a refused claim fails its task, so that the edge is
 //! linked again next time rather than missing for good. One commit of a
 //! repository runs at a time, and a waiting commit is superseded by a
@@ -486,11 +489,16 @@ fn check(mut r: IngestRequest) -> HubResult<IngestRequest> {
 pub async fn ingest(State(hub): State<Arc<Hub>>, IngestCaller(who): IngestCaller, UrlPath(id): UrlPath<String>, Json(body): Json<IngestRequest>) -> HubResult<(StatusCode, Json<IngestAccepted>)> {
     blocking(move || {
         let r = check(body)?;
-        let (_, member) = hub.ingest_member(&who, &id)?;
+        let (store, member) = hub.ingest_member(&who, &id)?;
+        let done = hub.registry.jobs(&id)?.into_iter().find(|j| j.node == r.node && j.rev == r.rev && j.status == JobStatus::Done);
+        let reread = match &done {
+            Some(j) => due(&hub, &store, j)?,
+            None => false,
+        };
         let _g = hub.ingest.lock();
         let same: Vec<Job> = hub.registry.jobs(&id)?.into_iter().filter(|j| j.node == r.node && j.rev == r.rev).collect();
         let accepted = |job: &Job, status| IngestAccepted { job: job.id.clone(), status, upload_url: None, upload_headers: BTreeMap::new() };
-        if let Some(done) = same.iter().find(|j| j.status == JobStatus::Done) {
+        if let Some(done) = same.iter().find(|j| j.status == JobStatus::Done).filter(|_| !reread) {
             return Ok((StatusCode::OK, Json(accepted(done, JobStatus::Unchanged))));
         }
         let mut job = match same.into_iter().find(|j| !j.status.finished()) {
@@ -917,23 +925,43 @@ fn finish(hub: &Hub, job: &Job, why: String) -> HubResult<IngestStep> {
     Ok(step(fresh, None, None))
 }
 
+/// Whether a done commit has an extraction due again: an extractor of its
+/// segments, or the cluster, was built anew since it read them.
+fn due(hub: &Hub, store: &Store, job: &Job) -> HubResult<bool> {
+    let mut d = hub.attach(store, &job.principal, Class::Read)?;
+    let nodes = segments(&mut d, &job.node)?;
+    Ok(plan(hub, &mut d, job, &nodes)?.is_ok_and(|tasks| !tasks.is_empty()))
+}
+
+/// What `extractor` pins as its `HAS implementation:`.
+fn implementation(d: &mut Daemon, extractor: &str) -> HubResult<Option<String>> {
+    let pins = values(d, &format!("{extractor} MUST HAS implementation: ?i"), "i")?;
+    Ok((!pins.is_empty()).then(|| pins.into_iter().collect::<Vec<_>>().join(" ")))
+}
+
 /// The tasks a commit needs: each extraction due over its segment nodes,
 /// and the cluster over its tree. An extractor the store does not declare
 /// is an error.
 fn plan(hub: &Hub, d: &mut Daemon, job: &Job, nodes: &BTreeSet<String>) -> HubResult<Result<Vec<Task>, String>> {
     let declared = values(d, "?e MUST IS Extractor", "e")?;
-    let failed: HashSet<(String, String, String)> = hub
+    let earlier: Vec<Task> = hub
         .registry
         .jobs(&job.store)?
         .into_iter()
-        .filter(|j| j.node == job.node && j.id != job.id)
+        .filter(|j| j.node == job.node)
         .map(|j| hub.registry.tasks(&job.store, &j.id))
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
         .flatten()
-        .filter(|t| t.status == TaskStatus::Failed)
-        .map(|t| (t.extractor, t.node, t.rev))
         .collect();
+    let failed: HashSet<(&str, &str, &str)> =
+        earlier.iter().filter(|t| t.status == TaskStatus::Failed).map(|t| (t.extractor.as_str(), t.node.as_str(), t.rev.as_str())).collect();
+    let read: HashSet<(&str, &str, &str, Option<&str>)> = earlier
+        .iter()
+        .filter(|t| t.status == TaskStatus::Done)
+        .map(|t| (t.extractor.as_str(), t.node.as_str(), t.rev.as_str(), t.implementation.as_deref()))
+        .collect();
+    let mut pins: BTreeMap<String, Option<String>> = BTreeMap::new();
     let mut wanted: Vec<(JobPhase, String, String)> = Vec::new();
     for node in nodes {
         let Some(extractor) = segment::extractor(node, &job.node) else { continue };
@@ -949,8 +977,14 @@ fn plan(hub: &Hub, d: &mut Daemon, job: &Job, nodes: &BTreeSet<String>) -> HubRe
     let mut tasks = Vec::new();
     for (phase, extractor, node) in wanted {
         let (Some(head), ran) = last_run(d, &extractor, &node)? else { continue };
-        let retry = failed.contains(&(extractor.clone(), node.clone(), head.clone()));
-        if ran.as_deref() == Some(head.as_str()) && !retry {
+        if !pins.contains_key(&extractor) {
+            let pin = implementation(d, &extractor)?;
+            pins.insert(extractor.clone(), pin);
+        }
+        let pin = pins[&extractor].clone();
+        let retry = failed.contains(&(extractor.as_str(), node.as_str(), head.as_str()));
+        let rebuilt = pin.is_some() && !read.contains(&(extractor.as_str(), node.as_str(), head.as_str(), pin.as_deref()));
+        if ran.as_deref() == Some(head.as_str()) && !retry && !rebuilt {
             continue;
         }
         let letter = match phase {
@@ -969,7 +1003,8 @@ fn plan(hub: &Hub, d: &mut Daemon, job: &Job, nodes: &BTreeSet<String>) -> HubRe
             status: TaskStatus::Pending,
             sent: false,
             counted: false,
-            retry,
+            retry: retry || rebuilt,
+            implementation: pin,
             op: None,
             error: None,
             claims: BTreeMap::new(),
